@@ -68,6 +68,11 @@ export class Ragdoll {
     this.pose = this.restPose();
   }
 
+  // Sliding (slide tackle): the body skims over the grass instead of gripping it
+  setSliding(on) {
+    for (const p of Object.values(this.parts)) p.collider.setFriction(on ? 0.12 : p.friction);
+  }
+
   // Re-read muscle strength from the player's attributes (call after an upgrade)
   applyAttributes() {
     this.gains = gainsFor(ATTRIBUTES.strength);
@@ -96,7 +101,7 @@ export class Ragdoll {
       geom = new THREE.SphereGeometry(shape.r, 20, 14);
     }
     cdesc.setDensity(DENSITY).setFriction(shape.friction ?? 0.8).setCollisionGroups(GROUP_RAGDOLL);
-    world.createCollider(cdesc, body);
+    const collider = world.createCollider(cdesc, body);
 
     const mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
     mesh.castShadow = true;
@@ -105,7 +110,7 @@ export class Ragdoll {
 
     // smallest half-size of the part, used to tell when it's resting on the ground
     const reach = shape.type === 'box' ? Math.min(shape.hx, shape.hy, shape.hz) : shape.r;
-    this.parts[name] = { body, mesh, start: pos.slice(), reach };
+    this.parts[name] = { body, mesh, start: pos.slice(), reach, collider, friction: shape.friction ?? 0.8 };
   }
 
   addJoint(name, a, b, anchor, type, gainKey) {

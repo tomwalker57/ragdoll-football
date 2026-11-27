@@ -61,7 +61,14 @@ const KICK_TAP_POWER = 0.4;   // snap power from a quick tap (full charge = 1)
 const COCK_HIP = 0.5;         // rad the thigh draws back at full charge (ground kicks)
 const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const RUN_KICK_SWING = 1.0;   // rad: the thigh swings through to here on a running kick
-const GLIDE_TIME = 0.6;      // s: how long running momentum takes to fade after pressing R1 / L1
+// Slide (L1 + left stick back while running fast)
+const SLIDE_MIN_SPEED = 2.2;  // m/s needed to slide
+const SLIDE_DECEL = 3.0;      // m/s lost per second sliding
+const SLIDE_MAX_TIME = 1.6;   // s
+const SLIDE_LEAN_BACK = 0.5;  // rad the torso leans back (relative to the hips)
+const SLIDE_UPRIGHT_HELP = 0.15; // balance help kept during a slide: half-sitting, not flat on your back
+const RECOVER_TIME = 1.0;     // s of help getting back up afterwards
+const GLIDE_TIME = 0.6;     // s: how long running momentum takes to fade after pressing R1 / L1
 const PIVOT_RATE = 1.8;    // rad/s turning by hopping on one leg (a leg held up, L1 + right stick)
 const PIVOT_HOP = 1.1;      // m/s little hop that lets the standing foot turn
 const PIVOT_HOP_EVERY = 0.32; // s between hops
@@ -105,6 +112,9 @@ export class BodyController {
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
+    this.slide = null;
+    this.recover = 0;
+    this.player.setSliding(false);
     this.faceTarget = null;
     this.heading = 0;
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee };
@@ -160,6 +170,17 @@ export class BodyController {
       this.glide = { vx: v.x, vz: v.z, t: 0 };
     }
     if (layer === 'walk' || this.inJump) this.glide = null;
+    // Slide: running fast, hold L1 and pull the (controller) left stick back
+    // against your run -> lean back and slide in on your run-up
+    if (layer === 'body' && !this.slide && !P.airborne && speedNow > SLIDE_MIN_SPEED && -s.ry < -0.6) {
+      const v = P.parts.pelvis.body.linvel();
+      const fwdSpeed = v.x * -Math.sin(this.heading) + v.z * -Math.cos(this.heading);
+      if (fwdSpeed > SLIDE_MIN_SPEED) {
+        this.slide = { t: 0, vx: v.x, vz: v.z };
+        this.glide = null;
+        P.setSliding(true);
+      }
+    }
     if (layer === 'body' && this.layer !== 'body') {
       // remember where the legs were, so body leans happen on top of that position
       this.legHold = {};
@@ -221,7 +242,29 @@ export class BodyController {
     this.prevJump = jumpHeld;
     let turning = 0;
 
-    if (this.jumpTimer > 0) {
+    if (this.slide) {
+      // Slide tackle / sliding finish: lead leg out front, the other tucked,
+      // leaning back, skimming along the grass on the run-up
+      const sl = this.slide; sl.t += dt;
+      const sp0 = Math.hypot(sl.vx, sl.vz);
+      const target = Math.max(0, sp0 - SLIDE_DECEL * sl.t);
+      if (!s.body || target < 0.4 || sl.t > SLIDE_MAX_TIME) {
+        this.slide = null; P.setSliding(false); this.recover = RECOVER_TIME;
+      } else {
+        this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt);
+        const tt = Math.min(1, dt * 12);
+        p.hipR.x = lerp(p.hipR.x, 1.3, tt); p.kneeR = lerp(p.kneeR, -0.15, tt); p.ankleR.x = lerp(p.ankleR.x, 0.1, tt);
+        p.hipL.x = lerp(p.hipL.x, 0.7, tt); p.kneeL = lerp(p.kneeL, -1.8, tt); p.ankleL.x = lerp(p.ankleL.x, 0.3, tt);
+        p.hipL.z = lerp(p.hipL.z, -STANCE.hipZ, tt); p.hipR.z = lerp(p.hipR.z, STANCE.hipZ, tt);
+      }
+    } else if (this.recover > 0) {
+      // Getting back up after a slide: legs under you, hips helped up
+      this.recover -= dt;
+      this.crouch = 0;
+      this.manualLeg('L', 0, 0, 0, t);
+      this.manualLeg('R', 0, 0, 0, t);
+      this.movement.supportHips(dt, 0.9);
+    } else if (this.jumpTimer > 0) {
       // Take-off: legs extend with a push from the toes
       this.jumpTimer -= dt;
       if ((this.jumpTimer <= 0 || !P.touchingGround()) && this.takeoffSpin) {
@@ -404,7 +447,9 @@ export class BodyController {
     if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
-        const tuck = 1 + AIR_TUCK_BOOST * Math.max(s.l2, s.r2);
+        // tuck = the header lean forward (controller right stick up): curling
+        // up spins you faster. L2 / R2 stay as kicks (jumping kicks).
+        const tuck = 1 + AIR_TUCK_BOOST * Math.max(0, -s.ly);
         const target = {
           pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
           roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
@@ -467,6 +512,7 @@ export class BodyController {
       armL = armR = RUN_JUMP_ARMS; elbow = 0.5; spread = 0.3; runLean = -0.1;
     }
 
+    if (this.slide) { leanX = SLIDE_LEAN_BACK; runLean = 0; }
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX + runLean, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, 0, t);
@@ -492,8 +538,9 @@ export class BodyController {
     const leanMag = Math.min(1, Math.hypot(leanF, leanR));
     P.assist(assistLevel * A.balance, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
-      helpScale: layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
-      keepWeightOverFeet: (layer !== 'walk' || this.standing) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
+      // (a slide lets you go down; getting up afterwards gets extra help)
+      helpScale: this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
+      keepWeightOverFeet: !this.slide && ((layer !== 'walk' || this.standing) || this.recover > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
     });
@@ -503,9 +550,12 @@ export class BodyController {
   // thigh twist), plus the whole-body lean; triggers still bend the knees.
   holdLegs(s, t, legLean) {
     const p = this.player.pose, hold = this.legHold;
+    // in the air, the header lean forward (controller right stick up) also tucks the legs in
+    const tuck = this.player.airborne ? Math.max(0, -s.ly) : 0;
+    this.tuck = tuck;
     for (const leg of ['L', 'R']) {
       const ln = legLean(leg);
-      p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX, t);
+      p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX + 1.1 * tuck, t);
       p['hip' + leg].y = lerp(p['hip' + leg].y, hold['hip' + leg].y, t);
       p['hip' + leg].z = lerp(p['hip' + leg].z, hold['hip' + leg].z + ln.hipZ, t);
       p['ankle' + leg].x = lerp(p['ankle' + leg].x, hold['ankle' + leg].x + ln.ankleX, t);
@@ -515,7 +565,7 @@ export class BodyController {
     for (const [leg, trig] of [['L', s.l2], ['R', s.r2]]) {
       const charge = this.kickCharge(leg, trig);
       if (this.snapKick(leg, trig, p['hip' + leg])) continue;
-      const knee = this.kneeBase[leg] - trig * 1.8 - COCK_KNEE * charge;
+      const knee = this.kneeBase[leg] - trig * 1.8 - COCK_KNEE * charge - 1.5 * tuck;
       p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.5, 0), t);
     }
   }

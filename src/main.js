@@ -188,7 +188,7 @@ function frame() {
     showToast(`Game speed ${Math.round(SPEEDS[speedIndex] * 100)}%`, 'D-pad ← slower · → faster');
   }
 
-  if (simulating) acc = 0;
+  if (simulating || window.game?.paused) acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {
     controller.step(s, STEP, assistLevel); // pose targets + balance assist
     player.applyPose();

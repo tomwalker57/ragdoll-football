@@ -88,10 +88,13 @@ export class AssistedMovement {
     // Nothing carries you through the air: no push or support while airborne
     if (this.player.airborne) return;
     this.carry(moveX, moveZ, dt, heading);
-    const hipHeight = HIP_HEIGHT - SQUAT.drop * squat;
+    this.supportHips(dt, HIP_HEIGHT - SQUAT.drop * squat);
+  }
 
-    // Hold the hips at walking height so the player doesn't sink into a crouch
-    // (only pushes up, never pulls down, and never more than ~1.2x body weight)
+  // Hold the hips at a height so the player doesn't sink into a crouch (only
+  // pushes up, never pulls down, never more than ~1.2x body weight). Also
+  // used to help the player back up after a slide.
+  supportHips(dt, hipHeight = HIP_HEIGHT) {
     const pelvis = this.player.parts.pelvis.body;
     const v = pelvis.linvel();
     const y = pelvis.translation().y;
