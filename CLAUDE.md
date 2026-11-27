@@ -26,20 +26,22 @@ should feel earned and funny.
 - "Balance assist" is an optional helper torque keeping pelvis/torso upright. It's adjustable and should be able to fade to zero for expert play.
 
 ## Controls (PS4 controller via browser Gamepad API, standard mapping)
-- Hold X + left stick: assisted walking (`src/movement.js` — automatic step cycle, a push towards the target speed, and hip-height support). Releasing X returns the legs to manual control. Walking is deliberately easy; the skill is in striking.
-- Left stick: left leg (up = swing forward up to ~110 deg, outwards = open the hip up to ~80 deg for side volleys)
-- Right stick: right leg
-- L2 / R2: bend left / right knee (analog). A lifted leg straightens on its own, so releasing the trigger snaps it through the ball.
-- L1 / R1: lean torso back / forward
-- Triangle (Space): hold to crouch, release to jump (~0.5 m). Legs stay controllable in the air (scissor kicks).
-- D-pad up/down: balance assist more/less
-- Options: reset
-Keyboard fallback is listed in the on-screen HUD (Shift = X).
+Control **layers**: hold a button to change what the sticks do (shown as a coloured badge at the top of the screen). While in UPPER/WHOLE BODY the legs hold their last position, so moves can be chained (raise leg -> R1 rotate back = overhead kick).
+- **LEGS (default):** left/right stick = left/right leg (up = swing forward up to ~110 deg, outwards = open the hip up to ~80 deg for side volleys). L2/R2 bend the knees; a lifted leg straightens on its own, so releasing the trigger snaps it through the ball.
+- **Hold L1, UPPER BODY:** left stick = lean torso (fold forward ~75 deg, back ~30 deg, sideways), right stick x = twist shoulders vs hips, right stick y = head nod (headers), L2/R2 = raise arms.
+- **Hold R1, WHOLE BODY:** left stick = tilt the whole body. On the ground a partial push is a controlled lean, a full push commits to a dive/fall. In the air it spins the body around its centre of mass (`Ragdoll.airSpin`, "air control", scaled by assist, min 30%): overhead kicks, bullet headers, flips. Right stick x = turn on the spot (shuffle steps).
+- **Hold X, WALK:** left stick = move (world/camera-relative), right stick x = turn. `src/movement.js`: automatic step cycle in the body's frame, push towards target speed, hip-height support, brake on release.
+- Triangle (Space): hold to crouch, release to jump (~0.5 m). Works in any layer except walk.
+- D-pad up/down: balance assist more/less. Options: reset. Share (H): hide/show the controls panel.
+Keyboard: WASD/IJKL = sticks, Q/E = L2/R2, Z = L1, C = R1, Shift = X, Space = Triangle.
+
+Facing: the controller keeps a `heading` (0 = towards goal). The balance assist turns the pelvis towards it on the ground; in the air the heading follows the body. Camera stays looking at the goal (by design, revisit when the ball arrives).
 
 Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the screen based on what the player is doing (falling, leaning, straight-leg swing, first walk, first kick). A full guided tutorial is planned once the ball exists.
 
 ## Design rules
-- Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles.
+- Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles, organised into hold-to-switch layers.
+- Lots of freedom, not too easy: every football motion (volleys, headers, scissor/overhead kicks, dives) must be achievable with practice; the assist makes basics forgiving but shouldn't do the move for you.
 - Keep the core loop tight: ball crossed in -> one attempt -> score/reset.
 - Original game: no real clubs, players, kits or branding.
 

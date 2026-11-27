@@ -182,9 +182,14 @@ export class Ragdoll {
     const airborne = grounded.length === 0;
     const uprightScale = airborne ? 0.2 : 1;
 
-    const fwd = new THREE.Vector3(0, 0, -1);
+    // While spinning in the air on purpose, don't fight it at all
+    const spinning = airborne && opts.airSpin;
+    const uprightK = spinning ? 0 : uprightScale * (opts.tiltStrength ?? 1);
+    const heading = opts.heading ?? 0;
+    const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
     for (const [name, kp, tilt] of [['pelvis', 900, pelvisTilt], ['torso', 900, torsoTilt]]) {
-      const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(tilt.x, 0, tilt.z));
+      // tilt is relative to the way the body faces
+      const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(tilt.x, heading, tilt.z, 'YXZ'));
       const body = this.parts[name].body;
       const r = body.rotation();
       const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
@@ -192,25 +197,28 @@ export class Ragdoll {
       const axis = new THREE.Vector3().crossVectors(bodyUp, up);
       const sin = axis.length();
       const angle = Math.atan2(sin, bodyUp.dot(up));
-      const torque = sin > 1e-6 ? axis.multiplyScalar((kp * level * uprightScale * angle) / sin) : new THREE.Vector3();
+      const torque = sin > 1e-6 ? axis.multiplyScalar((kp * level * uprightK * angle) / sin) : new THREE.Vector3();
 
-      if (name === 'pelvis') {
-        // keep facing -Z
-        const bodyFwd = fwd.clone().applyQuaternion(q);
+      if (name === 'pelvis' && !airborne) {
+        // face the controlled heading
+        const bodyFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
         bodyFwd.y = 0;
         if (bodyFwd.lengthSq() > 1e-4) {
           bodyFwd.normalize();
           const yawErr = Math.atan2(new THREE.Vector3().crossVectors(bodyFwd, fwd).y, bodyFwd.dot(fwd));
-          torque.y += 150 * level * yawErr;
+          torque.y += 400 * level * yawErr;
         }
       }
       body.applyTorqueImpulse({ x: torque.x * dt, y: torque.y * dt, z: torque.z * dt }, true);
 
       // Damping applied directly to velocity (stable at any strength)
       const w = body.angvel();
-      const damp = 1 - 0.12 * level * uprightScale;
-      body.setAngvel({ x: w.x * damp, y: w.y * (1 - 0.06 * level), z: w.z * damp }, true);
+      const damp = 1 - 0.12 * level * uprightK;
+      const yawDamp = airborne ? 1 : 1 - 0.1 * level;
+      body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
+
+    if (spinning) this.airSpin(opts.airSpin, dt, Math.max(0.3, level));
 
     // Keep the centre of mass over the planted feet (a real player shifts
     // their weight onto the standing leg before kicking)
@@ -230,6 +238,37 @@ export class Ragdoll {
       if (mag > max) { fx *= max / mag; fz *= max / mag; }
       this.parts.pelvis.body.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);
     }
+  }
+
+  // Gameplay "air control": rotate the whole body as one piece around its
+  // centre of mass (pitch = forwards/backwards flip, roll = sideways).
+  // input.pitch: +1 = rotate backwards, input.roll: +1 = roll to the right.
+  airSpin(input, dt, strength) {
+    const MAX_RATE = 7; // rad/s at full stick
+    const r = this.parts.torso.body.rotation();
+    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const target = right.multiplyScalar(input.pitch * MAX_RATE).add(fwd.multiplyScalar(input.roll * MAX_RATE));
+    const w = this.parts.torso.body.angvel();
+    const k = Math.min(1, 10 * dt) * strength;
+    const d = new THREE.Vector3(target.x - w.x, target.y - w.y, target.z - w.z).multiplyScalar(k);
+
+    const { com } = this.centreOfMass();
+    for (const p of Object.values(this.parts)) {
+      const t = p.body.translation(), v = p.body.linvel(), av = p.body.angvel();
+      const rel = new THREE.Vector3(t.x - com.x, t.y - com.y, t.z - com.z);
+      const dv = new THREE.Vector3().crossVectors(d, rel); // rigid rotation velocity
+      p.body.setLinvel({ x: v.x + dv.x, y: v.y + dv.y, z: v.z + dv.z }, true);
+      p.body.setAngvel({ x: av.x + d.x, y: av.y + d.y, z: av.z + d.z }, true);
+    }
+  }
+
+  // Which way the pelvis faces, as a heading angle (0 = towards the goal, -Z)
+  yaw() {
+    const r = this.parts.pelvis.body.rotation();
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    return Math.atan2(-f.x, -f.z);
   }
 
   // Which feet are touching (or almost touching) the ground: e.g. ['L', 'R']

@@ -12,6 +12,15 @@
       background: rgba(0,0,0,0.45); padding: 10px 14px; border-radius: 8px; pointer-events: none;
       max-width: 340px; white-space: pre-line;
     }
+    #mode {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+      color: #fff; font-size: 15px; font-weight: 700; letter-spacing: 0.08em;
+      padding: 6px 14px; border-radius: 999px; pointer-events: none;
+      background: rgba(0,0,0,0.5);
+    }
+    #mode.upper { background: #b5651d; }
+    #mode.body { background: #7a3fb5; }
+    #mode.walk { background: #2a7a3a; }
     #hint {
       position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
       color: #fff; font-size: 18px; font-weight: 600; text-align: center;
@@ -23,6 +32,7 @@
 </head>
 <body>
   <div id="hud">Loading…</div>
+  <div id="mode">LEGS</div>
   <div id="hint"></div>
   <script type="module" src="/src/main.js"></script>
 </body>

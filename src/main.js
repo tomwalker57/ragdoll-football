@@ -124,31 +124,45 @@ function fixedBox(hx, hy, hz, x, y, z) {
 const player = new Ragdoll(RAPIER, world, scene);
 const input = new Input();
 const movement = new AssistedMovement(player);
-const hints = new Hints(player);
 let assistLevel = 1.0;
 
 const controller = new BodyController(player, movement);
+const hints = new Hints(player, controller);
 
 // ---------- HUD ----------
 const hud = document.getElementById('hud');
 const hintEl = document.getElementById('hint');
+const modeEl = document.getElementById('mode');
+let showControls = true;
 function drawHud(s, dt) {
   const pad = input.padName ? `Controller: ${input.padName.slice(0, 40)}` : 'Controller: none (press a button on it)';
-  hud.textContent =
+  hud.textContent = !showControls
+    ? `RAGDOLL FOOTBALL\n${pad}\nBalance assist: ${Math.round(assistLevel * 100)}%\nShare (or H): show controls`
+    :
 `RAGDOLL FOOTBALL
 ${pad}
 Balance assist: ${Math.round(assistLevel * 100)}%
 
-PS4                Keyboard
-X + L stick  walk    Shift + WASD
-L stick  left leg    W A S D
-R stick  right leg   I J K L
-  (up = swing, out = open hip)
-L2 / R2  bend knee   Q / E
-L1 / R1  lean b / f  Z / C
-Triangle hold+let go: jump   Space
+LEGS (default)
+  L / R stick  left / right leg
+    (up = swing, out = open hip)
+  L2 / R2      bend knee
+HOLD L1  UPPER BODY
+  L stick lean · R stick twist / head
+  L2 / R2 raise arms
+HOLD R1  WHOLE BODY
+  L stick tilt (spins you in the air)
+  R stick turn round
+HOLD X   WALK  L stick move · R stick turn
+Triangle hold + let go: jump
+
+Keyboard: WASD / IJKL sticks, Q E knees,
+Z = L1, C = R1, Shift = X, Space = jump
 D-pad ↑↓ assist      2 / 1
-Options  reset       R`;
+Options  reset       R
+Share (or H): hide this panel`;
+  const layerName = { legs: 'LEGS', upper: 'UPPER BODY', body: 'WHOLE BODY', walk: 'WALK' }[controller.layer];
+  if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
   const hint = hints.update(s, dt);
   if (hintEl.textContent !== hint) hintEl.textContent = hint;
 }
@@ -166,6 +180,7 @@ function frame() {
   if (s.pressed.reset) { player.reset(); controller.reset(); }
   if (s.pressed.assistUp) assistLevel = Math.min(1, assistLevel + 0.1);
   if (s.pressed.assistDown) assistLevel = Math.max(0, assistLevel - 0.1);
+  if (s.pressed.toggleHelp) showControls = !showControls;
 
   while (acc >= STEP) {
     controller.step(s, STEP, assistLevel); // pose targets + balance assist

@@ -1,6 +1,14 @@
-// Turns controller input into joint targets (the "pose") every physics step:
-// athletic stance, manual leg control, automatic counterbalance (torso + arms),
-// assisted walking and jumping. Then asks the ragdoll's balance assist to help.
+// Turns controller input into joint targets (the "pose") every physics step,
+// then asks the ragdoll's balance assist to help.
+//
+// Control layers (hold a button to change what the sticks do):
+//   nothing  LEGS        left/right stick = left/right leg, L2/R2 = knees
+//   L1       UPPER BODY  left stick = lean torso, right stick = twist (x) + head nod (y), L2/R2 = arms
+//   R1       WHOLE BODY  left stick = tilt whole body (spins you in the air), right stick x = turn, L2/R2 = knees
+//   X        WALK        left stick = move, right stick x = turn
+// Triangle = jump (hold to crouch, release) in any layer except walk.
+// While in UPPER / WHOLE BODY the legs hold whatever position they were in,
+// so you can e.g. raise a leg, then switch to R1 and rotate back for an overhead kick.
 import { STANCE } from './ragdoll.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -11,6 +19,12 @@ const HIP_FWD = 1.9;   // rad, stick fully up (high swing for volleys)
 const HIP_BACK = 0.8;  // rad, stick fully down (back-lift / wind-up)
 const HIP_OUT = 1.4;   // rad, stick outwards (open the hip for side volleys, ~80 deg)
 const HIP_IN = 0.35;   // rad, stick across the body
+
+// Upper body range (L1 layer)
+const LEAN_FWD = 1.3, LEAN_BACK = 0.5,LEAN_SIDE = 0.7, TWIST = 0.9, NOD = 0.7;
+// Whole body (R1 layer)
+const BODY_TILT_BACK = 1.2, BODY_TILT_FWD = 1.0, BODY_TILT_SIDE = 0.8;
+const TURN_RATE = 2.6;   // rad/s turning on the spot / while walking
 
 // Jump
 const JUMP_TIME = 0.22;   // seconds of explosive leg extension
@@ -23,9 +37,12 @@ export class BodyController {
   constructor(player, movement) {
     this.player = player;
     this.movement = movement;
+    this.layer = 'legs';
+    this.heading = 0;      // which way the body should face (rad, 0 = towards goal)
     this.crouch = 0;       // 0..1 while the jump button is held
     this.jumpTimer = 0;    // >0 during take-off
     this.prevJump = false;
+    this.kneeBase = { L: STANCE.knee, R: STANCE.knee }; // knee bend without trigger
     // tunables (kept on the instance so they can be tweaked live from the console)
     this.jumpBoost = JUMP_BOOST;
     this.jumpSpeed = JUMP_SPEED;
@@ -35,20 +52,30 @@ export class BodyController {
   reset() {
     this.crouch = 0;
     this.jumpTimer = 0;
+    this.heading = 0;
+    this.kneeBase = { L: STANCE.knee, R: STANCE.knee };
   }
 
   step(s, dt, assistLevel) {
     const P = this.player;
     const p = P.pose;
     const t = Math.min(1, dt * 14);
+    const layer = s.move ? 'walk' : s.l1 > 0.5 ? 'upper' : s.r1 > 0.5 ? 'body' : 'legs';
+    this.layer = layer;
+    const airborne = P.groundedFeet().length === 0;
+    // In the air you can't steer your facing; adopt wherever the body points
+    // so there's no snap on landing.
+    if (airborne) this.heading = P.yaw();
 
     // ---------- legs ----------
     P.legBoost = 1;
-    const jumpReleased = this.prevJump && !s.jump;
-    this.prevJump = s.jump;
+    const jumpHeld = s.jump && layer !== 'walk';
+    const jumpReleased = this.prevJump && !jumpHeld;
+    this.prevJump = jumpHeld;
+    let turning = 0;
 
     if (this.jumpTimer > 0) {
-      // Take-off: legs snap straight with extra strength, toes push
+      // Take-off: legs extend with a push from the toes
       this.jumpTimer -= dt;
       P.legBoost = this.jumpBoost;
       for (const leg of ['L', 'R']) {
@@ -57,7 +84,7 @@ export class BodyController {
         p['knee' + leg] = this.jumpKnee;
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
-    } else if (s.jump) {
+    } else if (jumpHeld) {
       // Load up: crouch deeper the longer it's held
       this.crouch = Math.min(1, this.crouch + dt * 3);
       const c = this.crouch;
@@ -69,53 +96,94 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + 0.3 * c, t);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ, t);
       }
-    } else if (jumpReleased && this.crouch > 0.25 && P.groundedFeet().length > 0) {
+    } else if (jumpReleased && this.crouch > 0.25 && !airborne) {
       this.jumpTimer = JUMP_TIME;
-      const help = this.jumpSpeed * this.crouch * Math.max(0.4, assistLevel);
-      P.launch(help);
+      P.launch(this.jumpSpeed * this.crouch * Math.max(0.4, assistLevel));
       this.crouch = 0;
-    } else if (s.move) {
+    } else if (layer === 'walk') {
       this.crouch = 0;
-      this.movement.update(s, dt, Math.min(1, dt * 20));
+      turning = s.rx;
+      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
+    } else if (layer === 'body' && Math.abs(s.rx) > 0.05 && !airborne) {
+      // turn on the spot with little shuffle steps
+      this.crouch = 0;
+      turning = s.rx;
+      this.movement.update(0, 0, dt, Math.min(1, dt * 20), this.heading, turning);
     } else {
       this.crouch = 0;
       this.movement.idle(dt);
-      this.manualLeg('L', -s.lx, s.ly, s.l2, t);
-      this.manualLeg('R', s.rx, s.ry, s.r2, t);
+      if (layer === 'legs') {
+        this.manualLeg('L', -s.lx, s.ly, s.l2, t);
+        this.manualLeg('R', s.rx, s.ry, s.r2, t);
+      } else if (layer === 'body') {
+        // legs hold their position, triggers still bend the knees
+        p.kneeL = lerp(p.kneeL, clamp(this.kneeBase.L - s.l2 * 1.8, -2.4, 0), t);
+        p.kneeR = lerp(p.kneeR, clamp(this.kneeBase.R - s.r2 * 1.8, -2.4, 0), t);
+      }
+      // 'upper': legs simply hold
     }
+    if (!airborne) this.heading -= turning * TURN_RATE * dt; // stick right = turn right
 
     // ---------- automatic counterbalance (torso + arms) ----------
     // Only for manual leg moves (kicks, volleys); walking and jumping have
     // their own body shape.
-    const manual = !s.move && !s.jump && this.jumpTimer <= 0 ? 1 : 0;
+    const manual = layer !== 'walk' && !jumpHeld && this.jumpTimer <= 0 ? 1 : 0;
     const swingL = manual * Math.max(0, p.hipL.x - STANCE.hipX);
     const swingR = manual * Math.max(0, p.hipR.x - STANCE.hipX);
     const abdL = manual * Math.max(0, -p.hipL.z - STANCE.hipZ); // how far each leg is opened outwards
     const abdR = manual * Math.max(0, p.hipR.z - STANCE.hipZ);
 
-    // Lean forward over a kick, lean away from a leg lifted sideways, plus the
-    // player's own lean (R1 forward, L1 back)
-    const spineX = STANCE.spineX + (s.l1 - s.r1) * 0.6 - 0.2 * (swingL + swingR);
-    const spineZ = 0.3 * (abdR - abdL);
-    p.spine.x = lerp(p.spine.x, spineX, t);
-    p.spine.z = lerp(p.spine.z, spineZ, t);
+    // Torso: automatic lean forward over a kick / away from a sideways leg,
+    // plus the player's own lean, twist and head in the UPPER BODY layer
+    let leanX = 0, leanZ = 0, twist = 0, nod = 0;
+    if (layer === 'upper') {
+      leanX = s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD; // stick up = lean forward
+      leanZ = -s.lx * LEAN_SIDE;                             // stick right = lean right
+      twist = -s.rx * TWIST;                                 // stick right = shoulders turn right
+      nod = s.ry * NOD;                                      // stick up = head forward (headers)
+    }
+    p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) + leanX, t);
+    p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
+    p.spine.y = lerp(p.spine.y, twist, t);
+    p.neck.x = lerp(p.neck.x, nod, t);
 
-    // Arms: swing opposite to the kicking leg, spread out for balance
-    const spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR);
-    p.shoulderL.x = lerp(p.shoulderL.x, 0.7 * swingR - 0.3 * swingL, t);
-    p.shoulderR.x = lerp(p.shoulderR.x, 0.7 * swingL - 0.3 * swingR, t);
-    p.shoulderL.z = lerp(p.shoulderL.z, -spread, t);
-    p.shoulderR.z = lerp(p.shoulderR.z, spread, t);
+    // Arms: swing opposite to the kicking leg and spread out for balance;
+    // in the UPPER BODY layer L2/R2 raise them
+    const raiseL = layer === 'upper' ? s.l2 : 0, raiseR = layer === 'upper' ? s.r2 : 0;
+    const spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR) + (airborne ? 0.5 : 0);
+    p.shoulderL.x = lerp(p.shoulderL.x, 0.7 * swingR - 0.3 * swingL + 0.4 * raiseL, t);
+    p.shoulderR.x = lerp(p.shoulderR.x, 0.7 * swingL - 0.3 * swingR + 0.4 * raiseR, t);
+    p.shoulderL.z = lerp(p.shoulderL.z, -(spread + 2.2 * raiseL), t);
+    p.shoulderR.z = lerp(p.shoulderR.z, spread + 2.2 * raiseR, t);
 
     // ---------- balance assist ----------
-    // Whole body tilts away from a sideways leg lift (side volley shape);
-    // the torso target follows the spine so the assist never fights a lean.
-    const pelvisTilt = { x: 0, z: 0.3 * (abdR - abdL) };
-    const torsoTilt = { x: p.spine.x, z: pelvisTilt.z + p.spine.z };
-    P.assist(assistLevel, dt, pelvisTilt, torsoTilt, { keepWeightOverFeet: !s.move && this.jumpTimer <= 0 });
+    // Whole body tilts away from a sideways leg lift (side volley shape) and,
+    // in the WHOLE BODY layer, wherever the left stick says.
+    let tiltX = 0, tiltZ = 0.3 * (abdR - abdL);
+    let committed = false; // stick pushed all the way = commit to a dive / fall
+    if (layer === 'body') {
+      const mag = Math.min(1, Math.hypot(s.lx, s.ly));
+      committed = mag > 0.85 && !airborne;
+      // partial push = controlled lean (up to ~0.45 rad), full push = big tilt
+      const amount = committed ? 1 : 0.45 / BODY_TILT_BACK;
+      const bx = (s.ly > 0 ? s.ly * BODY_TILT_BACK : s.ly * BODY_TILT_FWD) * amount; // stick down = lean back
+      const bz = -s.lx * BODY_TILT_SIDE * amount;
+      tiltX += bx; tiltZ += bz;
+    }
+    const pelvisTilt = { x: tiltX, z: tiltZ };
+    const torsoTilt = { x: tiltX + p.spine.x, z: tiltZ + p.spine.z };
+    P.assist(assistLevel, dt, pelvisTilt, torsoTilt, {
+      heading: this.heading,
+      // a deliberate whole-body lean gets extra strength so you can really tip over
+      tiltStrength: committed ? 3 : 1,
+      // big deliberate leans (diving, falling back for an overhead kick) are allowed to leave the feet
+      keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !committed,
+      // air spin: stick down = rotate backwards, stick right = roll right
+      airSpin: layer === 'body' && airborne ? { pitch: s.ly, roll: s.lx } : null,
+    });
   }
 
-  // out: + = leg opens outwards, fwdStick: stick Y (up is negative), trigger: knee bend
+  // out: + = leg opens outwards, stickY: stick Y (up is negative), trigger: knee bend
   manualLeg(leg, out, stickY, trigger, t) {
     const p = this.player.pose;
     const sign = leg === 'R' ? 1 : -1;
@@ -130,7 +198,8 @@ export class BodyController {
 
     // A lifted leg straightens by itself (so releasing the trigger snaps it
     // through the ball); the trigger bends it.
-    const knee = lerp(STANCE.knee, -0.15, mag) - trigger * 1.8;
+    this.kneeBase[leg] = lerp(STANCE.knee, -0.15, mag);
+    const knee = this.kneeBase[leg] - trigger * 1.8;
     p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.4, 0), t);
 
     // Ankle: keeps the foot flat while standing, points the toe (laces) when the leg is up
