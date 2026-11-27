@@ -40,9 +40,11 @@ const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
 const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
 const BODY_LEAN_SPINE = 0.35;  // spine joins in
 // Air control in BODY mode (right stick)
-const AIR_FLIP_ACCEL = 17;  // rad/s^2 of pitch rotation built at full stick
-                            // (stick alone ~3/4 flip; a full flip also needs the take-off lean)
-const AIR_ROLL_ACCEL = 12;  // rad/s^2 of roll
+const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate control:
+                            // half stick ~ a diving header, full + tuck ~ a flip)
+const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
+const AIR_UPRIGHT = 3.0;    // 1/s: without L1, a jump eases you back upright in the air
+const AIR_TUCK_BOOST = 0.7;// tucking (L2/R2) spins you up to 70% faster
 const AIR_FLIP_MAX = 10;    // rad/s cap
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -106,20 +108,27 @@ export class BodyController {
     const p = P.pose;
     const t = Math.min(1, dt * 14);
     this.lastDt = dt;
-    const layer = s.move ? 'walk' : s.body ? 'body' : 'legs';
+    // MOVE ('walk') is the default; hold R1 for LEGS, L1 for BODY. L1 wins if
+    // both are held, so you can set a leg with R1 and then lean / spin with L1.
+    const layer = s.body ? 'body' : s.legs ? 'legs' : 'walk';
+    const moveStick = layer === 'walk' ? Math.min(1, Math.hypot(s.lx, s.ly)) : 0;
+    const speedNow = (() => { const v = P.parts.pelvis.body.linvel(); return Math.hypot(v.x, v.z); })();
+    // standing still in MOVE mode = normal athletic stance with full balance help
+    this.standing = layer === 'walk' && moveStick < 0.12 && Math.abs(s.rx) < 0.12 && this.movement.amp < 0.08;
     // In BODY mode the left stick moves your whole mass (lean / turn / flips)
     // and the right stick the smaller parts (upper body, head) - the same
     // "left = whole you, right = details" feel as MOVE mode. The code below is
     // written in terms of the right stick for whole-body moves, so swap here.
     if (layer === 'body') s = { ...s, lx: s.rx, ly: s.ry, rx: s.lx, ry: s.ly };
-    if (this.layer === 'walk' && layer !== 'walk' && !s.jump) {
+    const stoppedMoving = (this.layer === 'walk' && layer !== 'walk')
+      || (layer === 'walk' && (this.prevMoveStick ?? 0) > 0.3 && moveStick < 0.12);
+    if (stoppedMoving && !s.jump && speedNow > 1.8) {
       // stopped moving at speed: run it out for a few steps instead of tripping
-      const v = P.parts.pelvis.body.linvel();
-      const sp = Math.hypot(v.x, v.z);
-      if (sp > 1.8) this.runOut = RUN_OUT_TIME * Math.min(2, sp / 3);
+      this.runOut = RUN_OUT_TIME * Math.min(2, speedNow / 3);
     }
+    this.prevMoveStick = moveStick;
     if (layer === 'walk') { // no snap kicks / kick charge while walking
-      this.snap = {}; this.charge = { L: 0, R: 0 };
+      this.snap = {}; this.charge = { L: 0, R: 0 }; this.prevTrig = {};
       P.jointBoost.kneeL = P.jointBoost.kneeR = P.jointBoost.hipL = P.jointBoost.hipR = 1;
     }
     if (layer === 'body' && this.layer !== 'body') {
@@ -154,7 +163,7 @@ export class BodyController {
     }
     // While walking (and not jumping) the walking support carries the body,
     // so a stride with both feet up never counts as being in the air.
-    P.updateContact(dt, (layer === 'walk' || this.runOut > 0) && !this.inJump);
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0) && !this.inJump);
     const airborne = P.airborne;
     this.movement.noBrake = this.inJump || s.jump; // keep momentum through a jump
     // BODY right stick y = whole-body lean, done purely with joints:
@@ -208,7 +217,7 @@ export class BodyController {
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
       } // (running jump: the legs keep their stride pose)
-    } else if (jumpHeld && layer === 'walk' && !airborne) {
+    } else if (jumpHeld && layer === 'walk' && !airborne && (moveStick > 0.2 || speedNow > 1)) {
       // Running jump: keep running while the jump charges, then take off
       // from the stride on release, with the whole run-up.
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
@@ -244,7 +253,7 @@ export class BodyController {
         -TAKEOFF_SPIN_MAX, TAKEOFF_SPIN_MAX);
       // (a running jump never spins you by itself - running form leans you,
       // and that shouldn't become a flip; rotate with L1 + left stick instead)
-      const running = layer === 'walk' || this.chargedMoving;
+      const running = this.chargedMoving;
       this.lastTakeoff = { power: jp, leanBack: lean.back, leanRight: lean.right, running };
       this.takeoffSpin = running
         ? { pitch: 0, roll: 0, heading: this.heading }
@@ -253,7 +262,7 @@ export class BodyController {
       this.inJumpTime = 0;
       this.leftGround = false;
       // running jump if you were moving while it charged (whichever button you let go first)
-      this.runningJump = layer === 'walk' || this.chargedMoving;
+      this.runningJump = this.chargedMoving;
       this.chargedMoving = false;
       // the leg that's further forward in the stride becomes the driving knee
       this.driveLeg = p.hipL.x > p.hipR.x ? 'L' : 'R';
@@ -267,7 +276,7 @@ export class BodyController {
       }
       P.launch(lift * Math.max(0.4, assistLevel), this.takeoffSpin);
       this.crouch = 0;
-    } else if (this.runOut > 0 && layer !== 'walk' && !airborne) {
+    } else if (this.runOut > 0 && (layer !== 'walk' || moveStick < 0.12) && !airborne) {
       // after landing a running jump: a few automatic steps, slowing down
       this.runOut -= dt;
       this.crouch = 0;
@@ -277,6 +286,13 @@ export class BodyController {
       const sp = Math.hypot(v.x, v.z);
       const mag = sp > 0.2 ? Math.min(1, sp / 3) * Math.min(1, this.runOut / RUN_OUT_TIME) * 0.8 : 0;
       this.movement.update(sp > 0.2 ? (v.x / sp) * mag : 0, sp > 0.2 ? (v.z / sp) * mag : 0, dt, Math.min(1, dt * 20), this.heading, 0);
+    } else if (layer === 'walk' && (airborne || this.standing)) {
+      // MOVE mode standing still, or in the air: normal stance - in the air
+      // that brings the feet under you ready to land (no running in mid-air)
+      this.crouch = 0;
+      this.movement.idle(dt);
+      this.manualLeg('L', 0, 0, 0, t);
+      this.manualLeg('R', 0, 0, 0, t);
     } else if (layer === 'walk') {
       this.crouch = 0;
       turning = s.rx;
@@ -310,18 +326,27 @@ export class BodyController {
     if (!airborne) this.heading -= turning * TURN_RATE * A.agility * dt; // stick right = turn right
 
     // ---------- air control (BODY layer, in the air) ----------
-    // Right stick builds whole-body rotation gradually (up = front flip, down =
-    // backflip, sideways = roll). With the stick centred the current rotation
-    // is held, so the rotation earned at take-off is kept and swinging the
-    // torso (left stick, headers) doesn't tip the whole body the other way.
-    // (starts the moment the feet leave the ground on a jump, once the take-off spin is set)
+    // Only with L1 held. The (controller) left stick sets HOW FAST you rotate:
+    // a little push = slow lean into a diving header, let go and you stay at
+    // that angle; full push held all the way (+ tuck on L2/R2) = a flip.
+    // Up = forwards, down = backwards, sideways = roll. On top of any rotation
+    // earned at take-off. Torso moves (right stick) don't tip the whole body.
+    // (starts the moment the feet leave the ground, once the take-off spin is set)
     const inAir = airborne || (this.inJump && !this.takeoffSpin && !P.touchingGround());
     if (inAir) {
-      if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading);
+      if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
-        this.airSpin.pitch = clamp(this.airSpin.pitch + s.ry * AIR_FLIP_ACCEL * A.airControl * dt, -AIR_FLIP_MAX, AIR_FLIP_MAX);
-        this.airSpin.roll = clamp(this.airSpin.roll + s.rx * AIR_ROLL_ACCEL * A.airControl * dt, -AIR_FLIP_MAX, AIR_FLIP_MAX);
-        P.steerSpin(this.airSpin, this.heading, Math.min(1, AIR_HOLD * dt));
+        const tuck = 1 + AIR_TUCK_BOOST * Math.max(s.l2, s.r2);
+        const target = {
+          pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+        };
+        P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt));
+      } else if (layer === 'walk' && this.inJump) {
+        // No L1 = no rotation: a plain (running) jump just keeps you upright,
+        // easing any lean from the run-up out so you land on your feet.
+        const lean = P.torsoLean(this.heading);
+        P.steerSpin({ pitch: -AIR_UPRIGHT * lean.back, roll: -AIR_UPRIGHT * lean.right }, this.heading, Math.min(1, AIR_HOLD * dt));
       }
     } else {
       this.airSpin = null;
@@ -391,7 +416,7 @@ export class BodyController {
     P.assist(assistLevel * A.balance, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
       helpScale: layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
-      keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !leaningJump,
+      keepWeightOverFeet: (layer !== 'walk' || this.standing) && this.jumpTimer <= 0 && !leaningJump,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
     });

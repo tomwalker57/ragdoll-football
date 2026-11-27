@@ -33,7 +33,7 @@ export class Hints {
     this.time += dt;
     const p = this.player.pose;
     const layer = this.controller.layer;
-    if (s.move && Math.hypot(s.lx, s.ly) > 0.3) this.hasWalked = true;
+    if (layer === 'walk' && Math.hypot(s.lx, s.ly) > 0.3) this.hasWalked = true;
     if (layer === 'legs' && (p.hipL.x > 1.2 || p.hipR.x > 1.2 || p.hipR.z > 0.8 || p.hipL.z < -0.8)) this.hasKicked = true;
     if (s.jump) this.hasJumped = true;
     if (layer in this.layerTime) this.layerTime[layer] += dt;
@@ -50,16 +50,16 @@ export class Hints {
     const rules = [
       [fallen, "You're down! Press Options (or R) to get back up."],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'BODY: left stick moves your whole body (lean, turn - and in the air dive / flip / roll). Right stick leans your upper body for headers.'],
+        'BODY: left stick moves your whole body (lean, turn - in the air: push a little to dive, hold fully to flip). Right stick leans your upper body for headers.'],
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the right stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the right stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
-      [!this.hasWalked && this.time < 20, 'Hold R1 (or Shift) + left stick to walk (push fully to jog), right stick to turn.'],
-      [this.hasWalked && !this.hasKicked && layer === 'legs',
-        'Kick: hold R2, push the right stick up (or out to the side for a side volley), then let go of R2.'],
-      [this.hasKicked && !this.hasJumped && layer === 'legs', 'Jump: tap X (or Space) for a hop, hold it longer for a bigger jump.'],
-      [this.hasJumped && this.layerTime.body === 0 && layer === 'legs',
-        'Hold L1 (or Z) for BODY control: lean for headers, lean your whole body, turn round. Lean while jumping to rotate.'],
+      [!this.hasWalked && this.time < 20, 'Left stick to run (push further to go faster), right stick to turn. X to jump.'],
+      [this.hasWalked && !this.hasKicked && layer === 'walk' && this.controller.standing,
+        'Hold R1 (or Shift) to control your LEGS. Kick: hold R2, push the right stick up, let go of R2.'],
+      [this.hasKicked && !this.hasJumped && layer !== 'body', 'Jump: tap X (or Space) for a hop, hold it longer for a bigger jump - or run and jump.'],
+      [this.hasJumped && this.layerTime.body === 0 && layer !== 'body',
+        'Hold L1 (or Z) for BODY control: headers, leaning, and diving / flipping in the air.'],
     ];
 
     const active = rules.find(([cond]) => cond);

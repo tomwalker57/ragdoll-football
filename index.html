@@ -66,8 +66,16 @@
       <div class="setting"><span>Game speed <b id="speed">100%</b></span><span class="key">D-pad ← → &nbsp;(keys 9 / 0)</span></div>
     </div>
     <div id="controls" class="card">
+      <div class="sec walk" data-layer="walk">
+        <h3>MOVE <span>default</span></h3>
+        <div class="ctl">
+          <div>L stick</div><div>run - speed follows the stick. Flat out in a straight line builds to a sprint</div>
+          <div>R stick</div><div>↔ turn</div>
+          <div>+ hold X</div><div>crouched run, let go = running jump (faster = bigger). No rotation in the air without L1</div>
+        </div>
+      </div>
       <div class="sec legs" data-layer="legs">
-        <h3>LEGS <span>default</span></h3>
+        <h3>LEGS <span>hold R1</span></h3>
         <div class="ctl">
           <div>L / R stick</div><div>left / right leg: up = swing, out = open hip</div>
           <div>L2 / R2</div><div>bend knee - hold longer to cock it further. Let go = snap kick (thigh stays, shin fires out; longer hold = harder). Held: the leg swings far behind / across for heel, roundhouse and scorpion kicks</div>
@@ -76,33 +84,25 @@
       <div class="sec body" data-layer="body">
         <h3>BODY <span>hold L1</span></h3>
         <div class="ctl">
-          <div>L stick</div><div>whole body - ground: ↕ lean · ↔ turn (leg held up: hop round on one foot)<br>air: ↕ dive / front flip / back flip · ↔ roll</div>
+          <div>L stick</div><div>whole body - ground: ↕ lean · ↔ turn (leg held up: hop round on one foot)<br>air: rotate - push a little to dive, hold fully (+ tuck) to flip, let go to hold your angle</div>
           <div>R stick</div><div>upper body lean, head follows (headers)</div>
           <div>L2 / R2</div><div>bend knees / tuck · let go = snap kick</div>
-        </div>
-      </div>
-      <div class="sec walk" data-layer="walk">
-        <h3>MOVE <span>hold R1</span></h3>
-        <div class="ctl">
-          <div>L stick</div><div>speed follows the stick: walk → jog. Flat out in a straight line builds to a sprint</div>
-          <div>R stick</div><div>↔ turn</div>
-          <div>+ hold X</div><div>crouched run, let go = running jump (faster run = bigger jump)</div>
         </div>
       </div>
       <div class="sec">
         <h3>OTHER</h3>
         <div class="ctl">
-          <div>X</div><div>jump: tap = hop, hold = bigger. Lean (L1) while jumping to rotate</div>
+          <div>X</div><div>jump: tap = hop, hold = bigger</div>
           <div>D-pad ↑↓</div><div>balance assist</div>
           <div>D-pad ←→</div><div>game speed</div>
           <div>Options</div><div>reset</div>
           <div>Share</div><div>hide this panel</div>
         </div>
       </div>
-      <div class="small">Keyboard: WASD / IJKL = sticks · Q E = L2 R2 · Z = L1 (body) · Shift = R1 (move) · Space = X (jump) · 1/2 assist · 9/0 speed · R reset · H hide</div>
+      <div class="small">Keyboard: WASD / IJKL = sticks · Q E = L2 R2 · Z = L1 (body) · Shift = R1 (legs) · Space = X (jump) · 1/2 assist · 9/0 speed · R reset · H hide</div>
     </div>
   </div>
-  <div id="mode">LEGS</div>
+  <div id="mode">MOVE</div>
   <div id="toast"></div>
   <div id="hint"></div>
   <script type="module" src="/src/main.js"></script>

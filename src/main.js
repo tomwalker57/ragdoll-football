@@ -216,7 +216,7 @@ function frame() {
 // While a sim runs, the normal game loop is paused.
 let simulating = false;
 function blankInput() {
-  return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, move: false, jump: false, pressed: {} };
+  return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false, pressed: {} };
 }
 window.game = {
   player, world, input, controller, movement, attributes: ATTRIBUTES,

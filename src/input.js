@@ -29,8 +29,9 @@ export class Input {
 
   read() {
     const s = {
-      // body = hold L1 (BODY layer), move = hold R1 (walk / jog), jump = X
-      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, move: false, jump: false,
+      // default = MOVE (run with the left stick); legs = hold R1 (LEGS layer),
+      // body = hold L1 (BODY layer), jump = X
+      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false,
       pressed: { reset: false, assistUp: false, assistDown: false, toggleHelp: false, slower: false, faster: false },
     };
 
@@ -47,7 +48,7 @@ export class Input {
       const b = (i) => (pad.buttons[i] ? pad.buttons[i].value : 0);
       s.l2 = b(BTN.L2); s.r2 = b(BTN.R2);
       s.body = b(BTN.L1) > 0.5;
-      s.move = b(BTN.R1) > 0.5;
+      s.legs = b(BTN.R1) > 0.5;
       s.jump = b(BTN.CROSS) > 0.5;
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.toggleHelp = b(BTN.SHARE) > 0.5;
@@ -66,7 +67,7 @@ export class Input {
     s.l2 = Math.max(s.l2, k('KeyQ'));
     s.r2 = Math.max(s.r2, k('KeyE'));
     s.body = s.body || !!k('KeyZ');
-    s.move = s.move || !!(k('ShiftLeft') || k('ShiftRight') || k('KeyC'));
+    s.legs = s.legs || !!(k('ShiftLeft') || k('ShiftRight') || k('KeyC'));
     s.jump = s.jump || !!k('Space');
     buttons.reset = buttons.reset || !!k('KeyR');
     buttons.toggleHelp = buttons.toggleHelp || !!k('KeyH');
