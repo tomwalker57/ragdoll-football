@@ -69,8 +69,9 @@ const CROUCH_RATE = 1.4;         // power gained per second of holding
 const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
 const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
 const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
-const JUMP_SPEED_RUN = [1.4, 3.0]; // running take-off, plus RUN_SPEED_TO_LIFT x run speed
-const RUN_SPEED_TO_LIFT = 0.5;    // m/s of extra lift per m/s of running speed // running take-off (from the stride, no crouch)
+const JUMP_SPEED_RUN = [1.8, 3.6]; // running take-off, plus RUN_SPEED_TO_LIFT x run speed
+                                   // (base high enough that a backpedal jump beats a standing one)
+const RUN_SPEED_TO_LIFT = 0.35;   // m/s of extra lift per m/s of running speed // running take-off (from the stride, no crouch)
 const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 // Rotation: leaning when you jump turns into spin, like a real take-off.
 const TAKEOFF_SPIN = 16;         // rad/s of spin per radian of lean, at full power
@@ -241,8 +242,13 @@ export class BodyController {
       const lean = { back: agree(wl.back, tl.back), right: agree(wl.right, tl.right) };
       const spinFrom = (a) => clamp(Math.sign(a) * Math.max(0, Math.abs(a) - LEAN_DEADZONE) * TAKEOFF_SPIN * jp,
         -TAKEOFF_SPIN_MAX, TAKEOFF_SPIN_MAX);
-      this.lastTakeoff = { power: jp, leanBack: lean.back, leanRight: lean.right };
-      this.takeoffSpin = { pitch: spinFrom(lean.back), roll: spinFrom(lean.right), heading: this.heading };
+      // (a running jump never spins you by itself - running form leans you,
+      // and that shouldn't become a flip; rotate with L1 + left stick instead)
+      const running = layer === 'walk' || this.chargedMoving;
+      this.lastTakeoff = { power: jp, leanBack: lean.back, leanRight: lean.right, running };
+      this.takeoffSpin = running
+        ? { pitch: 0, roll: 0, heading: this.heading }
+        : { pitch: spinFrom(lean.back), roll: spinFrom(lean.right), heading: this.heading };
       this.inJump = true;
       this.inJumpTime = 0;
       this.leftGround = false;
