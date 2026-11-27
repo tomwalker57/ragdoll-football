@@ -3,13 +3,19 @@
 // Let go of the button and the legs are back under full manual control.
 
 import { STANCE } from './ragdoll.js';
+import { ATTRIBUTES as A } from './attributes.js';
 
-// Walk -> jog: pushing the stick past JOG_FROM blends into a jog
+// Speed follows the stick: walk up to JOG_FROM, then a jog. Holding the stick
+// fully in a straight line builds momentum towards a sprint; turning sharply or
+// easing off loses it. Speeds come from the player's attributes.
 const JOG_FROM = 0.75;
-const STEP_HZ = [1.8, 2.6];   // steps per second per leg [walk, jog]
-const SPEED = [1.4, 3.0];     // m/s [walk at JOG_FROM, full jog]
-const STRIDE = [0.45, 0.6];   // hip swing (rad) [walk, jog]
-const PUSH = 3.0;        // how firmly the body is pushed towards the target speed (1/s)
+const STEP_HZ = [1.8, 2.6, 3.3];   // steps per second per leg [walk, jog, sprint]
+const STRIDE = [0.45, 0.6, 0.75];  // hip swing (rad) [walk, jog, sprint]
+const MOMENTUM_BUILD = 0.45;       // per second (x acceleration attribute): ~2 s to full sprint
+const MOMENTUM_LOSE = 0.8;         // per second when easing off
+const MOMENTUM_TURN_LOSE = 2.5;    // per second while turning sharply (/ agility)
+const STRAIGHT = Math.cos(0.45);   // within ~25 deg of the way you're going counts as straight
+const PUSH = 6.0;        // how firmly the body is pushed towards the target speed (1/s)
 const HIP_HEIGHT = 0.92; // pelvis height held while walking
 // Crouched run (holding X on the move): extra joint bend + lower hips at full squat
 const SQUAT = { hip: 0.35, knee: -0.6, ankle: 0.3, drop: 0.16 };
@@ -19,6 +25,7 @@ export class AssistedMovement {
     this.player = player;
     this.phase = 0;
     this.amp = 0;   // 0..1, how big the steps are right now
+    this.momentum = 0; // 0..1, jog -> sprint
     this.totalMass = Object.values(player.parts).reduce((m, p) => m + p.body.mass(), 0);
   }
 
@@ -30,18 +37,20 @@ export class AssistedMovement {
   update(moveX, moveZ, dt, lerpT, heading = 0, turn = 0, squat = 0) {
     const pose = this.player.pose;
     const stick = Math.min(1, Math.hypot(moveX, moveZ));
-    const want = Math.max(stick, 0.6 * Math.min(1, Math.abs(turn)));
+    // (steps are never tiny while moving: small shuffles can't unstick planted feet)
+    const want = Math.max(stick > 0.05 ? Math.max(0.5, stick) : 0, 0.6 * Math.min(1, Math.abs(turn)));
     this.amp += (want - this.amp) * Math.min(1, dt * 4);
     const jog = Math.max(0, (stick - JOG_FROM) / (1 - JOG_FROM)); // 0 = walk, 1 = full jog
     this.jog = jog;
-    const hz = STEP_HZ[0] + (STEP_HZ[1] - STEP_HZ[0]) * jog;
-    const stride = STRIDE[0] + (STRIDE[1] - STRIDE[0]) * jog;
+    const m = this.momentum * jog;
+    const hz = STEP_HZ[0] + (STEP_HZ[1] - STEP_HZ[0]) * jog + (STEP_HZ[2] - STEP_HZ[1]) * m;
+    const stride = STRIDE[0] + (STRIDE[1] - STRIDE[0]) * jog + (STRIDE[2] - STRIDE[1]) * m;
     if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * hz * (0.5 + 0.5 * this.amp);
 
     // Direction of travel relative to the body, scaled by how far the stick is pushed
     // body forward = (-sin h, 0, -cos h), body right = (cos h, 0, -sin h)
     const sh = Math.sin(heading), ch = Math.cos(heading);
-    const scale = stick > 1e-3 ? (this.amp * Math.min(1, stick / Math.max(want, 1e-3))) / stick : 0;
+    const scale = stick > 1e-3 ? this.amp / stick : 0; // full step in the stick's direction
     const fwd = (moveX * -sh + moveZ * -ch) * scale;  // + = the way the body faces
     const side = (moveX * ch + moveZ * -sh) * scale;  // + = body's right
 
@@ -82,11 +91,20 @@ export class AssistedMovement {
   carry(moveX, moveZ, dt) {
     const stick = Math.min(1, Math.hypot(moveX, moveZ));
     const jog = Math.max(0, (stick - JOG_FROM) / (1 - JOG_FROM));
-    // speed: walk speed up to JOG_FROM, then blend up to jog speed
-    const speed = stick > 1e-3
-      ? (Math.min(stick, JOG_FROM) / JOG_FROM * SPEED[0] + jog * (SPEED[1] - SPEED[0])) / stick
-      : 0;
     const v = this.player.parts.pelvis.body.linvel();
+
+    // Momentum: builds while running flat out in a straight line
+    const vh = Math.hypot(v.x, v.z);
+    const straight = stick > 0.01 && vh > 1.5 && (moveX * v.x + moveZ * v.z) / (stick * vh) > STRAIGHT;
+    if (jog > 0.95 && straight) this.momentum += MOMENTUM_BUILD * A.acceleration * dt;
+    else if (!straight && vh > 1.5 && stick > 0.5) this.momentum -= (MOMENTUM_TURN_LOSE / A.agility) * dt;
+    else this.momentum -= MOMENTUM_LOSE * dt;
+    this.momentum = Math.max(0, Math.min(1, this.momentum));
+
+    // speed: walk up to JOG_FROM, then jog, then momentum takes it towards a sprint
+    const target = Math.min(stick, JOG_FROM) / JOG_FROM * A.walkSpeed
+      + jog * (A.jogSpeed - A.walkSpeed + this.momentum * (A.sprintSpeed - A.jogSpeed));
+    const speed = stick > 1e-3 ? target / stick : 0;
     const dvx = moveX * speed - v.x;
     const dvz = moveZ * speed - v.z;
     const k = this.totalMass * PUSH * dt * 0.5;
@@ -107,5 +125,6 @@ export class AssistedMovement {
       }
     }
     this.amp += (0 - this.amp) * Math.min(1, dt * 3);
+    if (!this.noBrake) this.momentum = Math.max(0, this.momentum - 2 * dt);
   }
 }

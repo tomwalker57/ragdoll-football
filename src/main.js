@@ -5,6 +5,7 @@ import { Input } from './input.js';
 import { AssistedMovement } from './movement.js';
 import { Hints } from './hints.js';
 import { BodyController } from './controller.js';
+import { ATTRIBUTES } from './attributes.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -187,6 +188,7 @@ function frame() {
     showToast(`Game speed ${Math.round(SPEEDS[speedIndex] * 100)}%`, 'D-pad ← slower · → faster');
   }
 
+  if (simulating) acc = 0;
   while (acc >= STEP) {
     controller.step(s, STEP, assistLevel); // pose targets + balance assist
     player.applyPose();
@@ -207,7 +209,33 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// Exposed for debugging in the browser console
-window.game = { player, world, input, controller, get assist() { return assistLevel; }, set assist(v) { assistLevel = v; } };
+// Exposed for debugging in the browser console.
+// game.sim(seconds, inputs, onStep) runs the physics directly (no rendering),
+// so automated tests are deterministic and work even when the page is hidden.
+// inputs: an input-state object, or a function (t) => input-state.
+// While a sim runs, the normal game loop is paused.
+let simulating = false;
+function blankInput() {
+  return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, move: false, jump: false, pressed: {} };
+}
+window.game = {
+  player, world, input, controller, movement, attributes: ATTRIBUTES,
+  get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
+  reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
+  sim(seconds, inputs = {}, onStep = null) {
+    simulating = true;
+    const n = Math.round(seconds / STEP);
+    for (let i = 0; i < n; i++) {
+      const t = i * STEP;
+      const s = Object.assign(blankInput(), typeof inputs === 'function' ? inputs(t) : inputs);
+      controller.step(s, STEP, assistLevel);
+      player.applyPose();
+      world.step();
+      if (onStep) onStep(t);
+    }
+    player.syncMeshes();
+    simulating = false;
+  },
+};
 
 requestAnimationFrame(frame);

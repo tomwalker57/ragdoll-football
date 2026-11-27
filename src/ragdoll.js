@@ -1,6 +1,7 @@
 // Active ragdoll: rigid body parts joined by joints, driven by joint motors
 // towards a target "pose". The player changes the pose; physics does the rest.
 import * as THREE from 'three';
+import { ATTRIBUTES } from './attributes.js';
 
 // Collision groups: (memberships << 16) | filter
 // Ragdoll parts are in group 2 and only collide with group 1 (world, ball),
@@ -15,7 +16,8 @@ const DENSITY = 1000; // roughly human tissue, kg/m^3
 export const MUSCLE_STRENGTH = 8;
 
 // Relative motor strength per joint: [stiffness, damping] (acceleration-based, so
-// mass-independent). Scaled by MUSCLE_STRENGTH below.
+// mass-independent). Scaled by MUSCLE_STRENGTH and the player's strength
+// attribute for that body area (attributes.js).
 const BASE_GAINS = {
   spine: [2500, 120],
   neck: [800, 50],
@@ -25,9 +27,13 @@ const BASE_GAINS = {
   shoulder: [300, 30],
   elbow: [200, 20],
 };
-const GAINS = Object.fromEntries(
-  Object.entries(BASE_GAINS).map(([k, [s, d]]) => [k, [s * MUSCLE_STRENGTH, d * Math.sqrt(MUSCLE_STRENGTH)]]),
-);
+const BODY_AREA = { spine: 'core', neck: 'neck', hip: 'legs', knee: 'legs', ankle: 'legs', shoulder: 'arms', elbow: 'arms' };
+function gainsFor(strength) {
+  return Object.fromEntries(Object.entries(BASE_GAINS).map(([k, [s, d]]) => {
+    const m = MUSCLE_STRENGTH * (strength[BODY_AREA[k]] ?? 1);
+    return [k, [s * m, d * Math.sqrt(m)]];
+  }));
+}
 
 // Athletic ready stance: feet wider than hips, knees and hips softly bent,
 // slight forward lean. Lower centre of gravity = easier to stay upright.
@@ -55,9 +61,16 @@ export class Ragdoll {
     this.parts = {};
     this.joints = {};
     this.legBoost = 1; // temporary leg strength multiplier (jump take-off)
+    this.jointBoost = {}; // temporary per-joint strength multipliers, e.g. { kneeR: 3 } for a snap kick
+    this.applyAttributes();
     this.build();
     this.totalMass = Object.values(this.parts).reduce((m, p) => m + p.body.mass(), 0);
     this.pose = this.restPose();
+  }
+
+  // Re-read muscle strength from the player's attributes (call after an upgrade)
+  applyAttributes() {
+    this.gains = gainsFor(ATTRIBUTES.strength);
   }
 
   // ---------- construction ----------
@@ -105,7 +118,7 @@ export class Ragdoll {
       : R.JointData.spherical(a1, a2);
     const joint = world.createImpulseJoint(data, parts[a].body, parts[b].body, true);
     joint.setContactsEnabled(false);
-    this.joints[name] = { joint, type, gains: GAINS[gainKey], isLeg: LEG_JOINTS.has(gainKey) };
+    this.joints[name] = { joint, type, gainKey, isLeg: LEG_JOINTS.has(gainKey) };
   }
 
   build() {
@@ -156,8 +169,9 @@ export class Ragdoll {
     const { JointAxis } = this.R;
     for (const [name, j] of Object.entries(this.joints)) {
       const t = this.pose[name];
-      const boost = j.isLeg ? this.legBoost : 1;
-      const k = j.gains[0] * boost, d = j.gains[1] * Math.sqrt(boost);
+      const boost = (j.isLeg ? this.legBoost : 1) * (this.jointBoost[name] ?? 1);
+      const [k0, d0] = this.gains[j.gainKey];
+      const k = k0 * boost, d = d0 * Math.sqrt(boost);
       if (j.type === 'revolute') {
         j.joint.configureMotorPosition(t, k, d);
       } else {
