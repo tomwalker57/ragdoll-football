@@ -4,6 +4,7 @@ import { Ragdoll, GROUP_WORLD } from './ragdoll.js';
 import { Input } from './input.js';
 import { AssistedMovement } from './movement.js';
 import { Hints } from './hints.js';
+import { BodyController } from './controller.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -126,29 +127,7 @@ const movement = new AssistedMovement(player);
 const hints = new Hints(player);
 let assistLevel = 1.0;
 
-// Smoothly follow the controls rather than snapping (feels more like muscles)
-const lerp = (a, b, t) => a + (b - a) * t;
-function updatePose(s, dt) {
-  const p = player.pose;
-  const t = Math.min(1, dt * 14);
-  // Torso lean: R1 forward, L1 back (works while moving too)
-  p.spine.x = lerp(p.spine.x, (s.l1 - s.r1) * 0.5, t);
-
-  if (s.move) {
-    movement.update(s, dt, Math.min(1, dt * 20));
-    return;
-  }
-  movement.idle(dt);
-  // Hips: stick up = swing leg forward (big range), down = back (small range), sideways = out/in
-  const hipPitch = (y) => (y < 0 ? -y * 1.6 : -y * 0.6);
-  p.hipL.x = lerp(p.hipL.x, hipPitch(s.ly), t);
-  p.hipL.z = lerp(p.hipL.z, s.lx * 0.7, t);
-  p.hipR.x = lerp(p.hipR.x, hipPitch(s.ry), t);
-  p.hipR.z = lerp(p.hipR.z, s.rx * 0.7, t);
-  // Knees: triggers bend (shin swings backwards)
-  p.kneeL = lerp(p.kneeL, -s.l2 * 2.2, t);
-  p.kneeR = lerp(p.kneeR, -s.r2 * 2.2, t);
-}
+const controller = new BodyController(player, movement);
 
 // ---------- HUD ----------
 const hud = document.getElementById('hud');
@@ -162,10 +141,12 @@ Balance assist: ${Math.round(assistLevel * 100)}%
 
 PS4                Keyboard
 X + L stick  walk    Shift + WASD
-L stick  left hip    W A S D
-R stick  right hip   I J K L
-L2 / R2  bend knees  Q / E
+L stick  left leg    W A S D
+R stick  right leg   I J K L
+  (up = swing, out = open hip)
+L2 / R2  bend knee   Q / E
 L1 / R1  lean b / f  Z / C
+Triangle hold+let go: jump   Space
 D-pad ↑↓ assist      2 / 1
 Options  reset       R`;
   const hint = hints.update(s, dt);
@@ -182,14 +163,13 @@ function frame() {
   acc += dt;
 
   const s = input.read();
-  if (s.pressed.reset) player.reset();
+  if (s.pressed.reset) { player.reset(); controller.reset(); }
   if (s.pressed.assistUp) assistLevel = Math.min(1, assistLevel + 0.1);
   if (s.pressed.assistDown) assistLevel = Math.max(0, assistLevel - 0.1);
 
   while (acc >= STEP) {
-    updatePose(s, STEP);
+    controller.step(s, STEP, assistLevel); // pose targets + balance assist
     player.applyPose();
-    player.assist(assistLevel, STEP);
     world.step();
     acc -= STEP;
   }
@@ -208,6 +188,6 @@ function frame() {
 }
 
 // Exposed for debugging in the browser console
-window.game = { player, world, input, get assist() { return assistLevel; }, set assist(v) { assistLevel = v; } };
+window.game = { player, world, input, controller, get assist() { return assistLevel; }, set assist(v) { assistLevel = v; } };
 
 requestAnimationFrame(frame);

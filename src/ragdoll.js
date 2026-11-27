@@ -29,6 +29,18 @@ const GAINS = Object.fromEntries(
   Object.entries(BASE_GAINS).map(([k, [s, d]]) => [k, [s * MUSCLE_STRENGTH, d * Math.sqrt(MUSCLE_STRENGTH)]]),
 );
 
+// Athletic ready stance: feet wider than hips, knees and hips softly bent,
+// slight forward lean. Lower centre of gravity = easier to stay upright.
+export const STANCE = {
+  hipX: 0.4,    // hip flex (rad)
+  hipZ: 0.22,   // each leg opened outwards (rad) -> feet ~40 cm apart
+  knee: -0.8,   // knee bend (rad)
+  ankleX: 0.4,  // keeps the foot flat given the hip + knee bend
+  spineX: -0.1, // slight forward lean
+};
+
+const LEG_JOINTS = new Set(['hip', 'knee', 'ankle']);
+
 const SKIN = 0xe0ac69;
 const SHIRT = 0x2f6fd6;
 const SHORTS = 0xf2f2f2;
@@ -42,7 +54,9 @@ export class Ragdoll {
     this.scene = scene;
     this.parts = {};
     this.joints = {};
+    this.legBoost = 1; // temporary leg strength multiplier (jump take-off)
     this.build();
+    this.totalMass = Object.values(this.parts).reduce((m, p) => m + p.body.mass(), 0);
     this.pose = this.restPose();
   }
 
@@ -89,7 +103,7 @@ export class Ragdoll {
       : R.JointData.spherical(a1, a2);
     const joint = world.createImpulseJoint(data, parts[a].body, parts[b].body, true);
     joint.setContactsEnabled(false);
-    this.joints[name] = { joint, type, gains: GAINS[gainKey] };
+    this.joints[name] = { joint, type, gains: GAINS[gainKey], isLeg: LEG_JOINTS.has(gainKey) };
   }
 
   build() {
@@ -124,14 +138,15 @@ export class Ragdoll {
   // Target angles in radians. Spherical joints: {x, y, z} rotations about the
   // world axes at rest (x = pitch, z = roll). Revolute joints: a single angle about X.
   restPose() {
+    const S = STANCE;
     return {
-      spine: { x: 0, y: 0, z: 0 },
+      spine: { x: S.spineX, y: 0, z: 0 },
       neck: { x: 0, y: 0, z: 0 },
-      hipL: { x: 0, y: 0, z: 0 }, hipR: { x: 0, y: 0, z: 0 },
-      kneeL: 0, kneeR: 0,
-      ankleL: { x: 0, y: 0, z: 0 }, ankleR: { x: 0, y: 0, z: 0 },
-      shoulderL: { x: 0, y: 0, z: -0.25 }, shoulderR: { x: 0, y: 0, z: 0.25 },
-      elbowL: 0.3, elbowR: 0.3,
+      hipL: { x: S.hipX, y: 0, z: -S.hipZ }, hipR: { x: S.hipX, y: 0, z: S.hipZ },
+      kneeL: S.knee, kneeR: S.knee,
+      ankleL: { x: S.ankleX, y: 0, z: S.hipZ }, ankleR: { x: S.ankleX, y: 0, z: -S.hipZ },
+      shoulderL: { x: 0, y: 0, z: -0.35 }, shoulderR: { x: 0, y: 0, z: 0.35 },
+      elbowL: 0.4, elbowR: 0.4,
     };
   }
 
@@ -139,7 +154,8 @@ export class Ragdoll {
     const { JointAxis } = this.R;
     for (const [name, j] of Object.entries(this.joints)) {
       const t = this.pose[name];
-      const [k, d] = j.gains;
+      const boost = j.isLeg ? this.legBoost : 1;
+      const k = j.gains[0] * boost, d = j.gains[1] * Math.sqrt(boost);
       if (j.type === 'revolute') {
         j.joint.configureMotorPosition(t, k, d);
       } else {
@@ -155,21 +171,28 @@ export class Ragdoll {
 
   // ---------- balance assist ----------
 
-  // Extra torque that tips the pelvis and torso back towards upright (and
-  // facing the goal). level 0 = off, 1 = full help.
-  assist(level, dt) {
+  // Helps the player stay on their feet. level 0 = off, 1 = full help.
+  //  - tips pelvis and torso towards a target tilt (so it works *with* leans
+  //    and side-volley shapes instead of always forcing straight up)
+  //  - keeps the body's weight over whichever feet are on the ground
+  //  - relaxes in the air so scissor / bicycle kicks are possible
+  assist(level, dt, pelvisTilt = { x: 0, z: 0 }, torsoTilt = { x: 0, z: 0 }, opts = {}) {
     if (level <= 0) return;
-    const up = new THREE.Vector3(0, 1, 0);
+    const grounded = this.groundedFeet();
+    const airborne = grounded.length === 0;
+    const uprightScale = airborne ? 0.2 : 1;
+
     const fwd = new THREE.Vector3(0, 0, -1);
-    for (const [name, kp] of [['pelvis', 900], ['torso', 900]]) {
+    for (const [name, kp, tilt] of [['pelvis', 900, pelvisTilt], ['torso', 900, torsoTilt]]) {
+      const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(tilt.x, 0, tilt.z));
       const body = this.parts[name].body;
       const r = body.rotation();
       const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-      const bodyUp = up.clone().applyQuaternion(q);
+      const bodyUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
       const axis = new THREE.Vector3().crossVectors(bodyUp, up);
       const sin = axis.length();
       const angle = Math.atan2(sin, bodyUp.dot(up));
-      const torque = sin > 1e-6 ? axis.multiplyScalar((kp * level * angle) / sin) : new THREE.Vector3();
+      const torque = sin > 1e-6 ? axis.multiplyScalar((kp * level * uprightScale * angle) / sin) : new THREE.Vector3();
 
       if (name === 'pelvis') {
         // keep facing -Z
@@ -185,8 +208,50 @@ export class Ragdoll {
 
       // Damping applied directly to velocity (stable at any strength)
       const w = body.angvel();
-      const damp = 1 - 0.12 * level;
+      const damp = 1 - 0.12 * level * uprightScale;
       body.setAngvel({ x: w.x * damp, y: w.y * (1 - 0.06 * level), z: w.z * damp }, true);
+    }
+
+    // Keep the centre of mass over the planted feet (a real player shifts
+    // their weight onto the standing leg before kicking)
+    if (opts.keepWeightOverFeet && !airborne) {
+      const { com, vel } = this.centreOfMass();
+      let sx = 0, sz = 0;
+      for (const leg of grounded) {
+        const f = this.parts['foot' + leg].body.translation();
+        sx += f.x; sz += f.z;
+      }
+      sx /= grounded.length; sz /= grounded.length;
+      const M = this.totalMass;
+      let fx = M * level * (20 * (sx - com.x) - 5 * vel.x);
+      let fz = M * level * (20 * (sz - com.z) - 5 * vel.z);
+      const max = M * 6;
+      const mag = Math.hypot(fx, fz);
+      if (mag > max) { fx *= max / mag; fz *= max / mag; }
+      this.parts.pelvis.body.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);
+    }
+  }
+
+  // Which feet are touching (or almost touching) the ground: e.g. ['L', 'R']
+  groundedFeet() {
+    return ['L', 'R'].filter((leg) => this.parts['foot' + leg].body.translation().y < 0.09);
+  }
+
+  centreOfMass() {
+    const com = { x: 0, y: 0, z: 0 }, vel = { x: 0, y: 0, z: 0 };
+    for (const p of Object.values(this.parts)) {
+      const m = p.body.mass(), t = p.body.translation(), v = p.body.linvel();
+      com.x += t.x * m; com.y += t.y * m; com.z += t.z * m;
+      vel.x += v.x * m; vel.y += v.y * m; vel.z += v.z * m;
+    }
+    for (const k of ['x', 'y', 'z']) { com[k] /= this.totalMass; vel[k] /= this.totalMass; }
+    return { com, vel };
+  }
+
+  // Jump help: give every body part the same extra upward speed
+  launch(upSpeed) {
+    for (const p of Object.values(this.parts)) {
+      p.body.applyImpulse({ x: 0, y: upSpeed * p.body.mass(), z: 0 }, true);
     }
   }
 

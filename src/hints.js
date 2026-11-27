@@ -26,23 +26,26 @@ export class Hints {
     this.time += dt;
     const p = this.player.pose;
     if (s.move && Math.hypot(s.lx, s.ly) > 0.3) this.hasWalked = true;
-    if (!s.move && (p.hipL.x > 1.0 || p.hipR.x > 1.0)) this.hasKicked = true;
+    if (!s.move && (p.hipL.x > 1.2 || p.hipR.x > 1.2 || p.hipR.z > 0.8 || p.hipL.z < -0.8)) this.hasKicked = true;
+    if (s.jump) this.hasJumped = true;
 
     const fallen = this.player.headHeight < 0.7;
     const lean = this.torsoLean();
-    const straightSwing = !s.move && ['L', 'R'].some((leg) =>
-      p['hip' + leg].x > 0.6 && p['knee' + leg] > -0.3 &&
-      this.player.parts['foot' + leg].body.translation().y < 0.09);
+    const airborne = this.player.groundedFeet().length === 0; // leaning in the air is intended (scissor kicks)
+    // Leg asked to swing high but the foot is still stuck on the grass
+    const straightSwing = !s.move && !s.jump && ['L', 'R'].some((leg) =>
+      p['hip' + leg].x > 1.2 && this.player.parts['foot' + leg].body.translation().y < 0.09);
 
     // Highest priority first
     const rules = [
       [fallen, "You're down! Press Options (or R) to get back up."],
-      [lean > 0.3, 'Tipping backwards! Hold R1 (or C) to lean forward into it.'],
-      [lean < -0.4, 'Leaning too far forward. Ease off R1, or tap L1 (or Z).'],
-      [straightSwing, 'Your foot is stuck on the grass. Bend the knee first (R2 / L2), then swing the leg.'],
+      [lean > 0.3 && !airborne, 'Tipping backwards! Hold R1 (or C) to lean forward into it.'],
+      [lean < -0.4 && !airborne,'Leaning too far forward. Ease off R1, or tap L1 (or Z).'],
+      [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
       [!this.hasWalked && this.time < 20, 'Hold X (or Shift) + left stick to walk. Let go of X to control your legs again.'],
       [this.hasWalked && !this.hasKicked && !s.move,
-        'Kick: hold R2 to bend the right knee, push the right stick up, then let go of R2.'],
+        'Kick: hold R2, push the right stick up (or out to the side for a side volley), then let go of R2.'],
+      [this.hasKicked && !this.hasJumped && !s.move, 'Jump: hold Triangle (or Space) to crouch, let go to spring up.'],
     ];
 
     const active = rules.find(([cond]) => cond);

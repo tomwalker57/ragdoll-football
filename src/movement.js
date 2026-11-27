@@ -2,10 +2,12 @@
 // stepping cycle and a gentle push carries the body in the stick direction.
 // Let go of the button and the legs are back under full manual control.
 
-const STEP_HZ = 1.8;     // steps per second per leg at full stick
+import { STANCE } from './ragdoll.js';
+
+const STEP_HZ = 1.8;    // steps per second per leg at full stick
 const SPEED = 1.4;       // m/s at full stick
 const PUSH = 3.0;        // how firmly the body is pushed towards the target speed (1/s)
-const HIP_HEIGHT = 0.95; // pelvis height held while walking (standing is 1.0)
+const HIP_HEIGHT = 0.92; // pelvis height held while walking
 
 export class AssistedMovement {
   constructor(player) {
@@ -27,14 +29,19 @@ export class AssistedMovement {
     const side = stick > 1e-3 ? (s.lx / stick) * this.amp : 0; // + = player's right
 
     for (const [leg, offset] of [['L', 0], ['R', Math.PI]]) {
+      const sign = leg === 'R' ? 1 : -1;
       const sn = Math.sin(this.phase + offset);
       const c = Math.cos(this.phase + offset);
       const lift = Math.max(0, sn) * this.amp;   // foot in the air for half the cycle
       const hip = pose['hip' + leg];
       // swing phase moves the foot from back to front, stance phase pushes it back
-      hip.x += (lift * 0.5 + fwd * 0.45 * -c - hip.x) * lerpT;
-      hip.z += (side * 0.3 * -c - hip.z) * lerpT;
-      pose['knee' + leg] += (-0.9 * lift - pose['knee' + leg]) * lerpT;
+      // (walking uses a slightly narrower, taller version of the ready stance)
+      hip.x += (STANCE.hipX * 0.6 + lift * 0.5 + fwd * 0.45 * -c - hip.x) * lerpT;
+      hip.z += (sign * STANCE.hipZ * 0.6 + side * 0.3 * -c - hip.z) * lerpT;
+      pose['knee' + leg] += (STANCE.knee * 0.6 - 0.9 * lift - pose['knee' + leg]) * lerpT;
+      const ankle = pose['ankle' + leg];
+      ankle.x += (STANCE.ankleX * 0.6 - ankle.x) * lerpT;
+      ankle.z += (-sign * STANCE.hipZ * 0.6 - ankle.z) * lerpT;
     }
 
     // Push pelvis + torso towards the target ground speed (also acts as a brake)
@@ -50,13 +57,21 @@ export class AssistedMovement {
     // (only pushes up, never pulls down, and never more than ~1.2x body weight)
     const pelvis = this.player.parts.pelvis.body;
     const y = pelvis.translation().y;
-    const up = this.totalMass * (60 * (HIP_HEIGHT - y) - 10 * v.y);
+    const up = this.totalMass * (150 * (HIP_HEIGHT - y) - 15 * v.y);
     const support = Math.max(0, Math.min(up, this.totalMass * 12));
     pelvis.applyImpulse({ x: 0, y: support * dt, z: 0 }, true);
   }
 
-  // Called when not moving, so the next step cycle starts small
+  // Called when not moving: shrinks the step cycle and, just after letting go,
+  // brakes the body so the player stops instead of falling forward.
   idle(dt) {
-    this.amp += (0 - this.amp) * Math.min(1, dt * 6);
+    if (this.amp > 0.02) {
+      const v = this.player.parts.pelvis.body.linvel();
+      const k = this.totalMass * PUSH * 1.5 * dt * 0.5 * this.amp;
+      for (const name of ['pelvis', 'torso']) {
+        this.player.parts[name].body.applyImpulse({ x: -v.x * k, y: 0, z: -v.z * k }, true);
+      }
+    }
+    this.amp += (0 - this.amp) * Math.min(1, dt * 3);
   }
 }
