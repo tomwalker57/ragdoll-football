@@ -14,7 +14,9 @@ const STRIDE = [0.45, 0.6, 0.75];  // hip swing (rad) [walk, jog, sprint]
 const MOMENTUM_BUILD = 0.45;       // per second (x acceleration attribute): ~2 s to full sprint
 const MOMENTUM_LOSE = 0.8;         // per second when easing off
 const MOMENTUM_TURN_LOSE = 2.5;    // per second while turning sharply (/ agility)
-const STRAIGHT = Math.cos(0.45);   // within ~25 deg of the way you're going counts as straight
+const SIDE_SPEED = 0.75;           // sideways speed as a fraction of forwards
+const BACK_SPEED = 0.55;           // backwards speed as a fraction of forwards
+const STRAIGHT = Math.cos(0.45);  // within ~25 deg of the way you're going counts as straight
 const PUSH = 6.0;        // how firmly the body is pushed towards the target speed (1/s)
 const HIP_HEIGHT = 0.92; // pelvis height held while walking
 // Crouched run (holding X on the move): extra joint bend + lower hips at full squat
@@ -62,17 +64,24 @@ export class AssistedMovement {
       const hip = pose['hip' + leg];
       // swing phase moves the foot from back to front, stance phase pushes it back
       // (walking uses a slightly narrower, taller version of the ready stance)
-      hip.x += (STANCE.hipX * 0.6 + SQUAT.hip * squat + lift * (0.5 + 0.2 * jog) + fwd * stride * -c - hip.x) * lerpT;
+      // running form: the faster you go, the higher the knee drives and the
+      // more the heel kicks up behind you early in the swing
+      const run = jog * this.amp, sprint = m * this.amp;
+      const kneeDrive = lift * (0.5 + 0.35 * run + 0.35 * sprint);
+      const heelKick = (0.9 * run + 0.5 * sprint) * Math.max(0, sn) * Math.max(0, c);
+      hip.x += (STANCE.hipX * 0.6 + SQUAT.hip * squat + kneeDrive + fwd * stride * -c - hip.x) * lerpT;
       hip.z += (sign * STANCE.hipZ * 0.6 + side * 0.3 * -c - hip.z) * lerpT;
-      pose['knee' + leg] += (STANCE.knee * 0.6 + SQUAT.knee * squat - 0.9 * lift - pose['knee' + leg]) * lerpT;
+      pose['knee' + leg] += (STANCE.knee * 0.6 + SQUAT.knee * squat - 0.9 * lift - heelKick - pose['knee' + leg]) * lerpT;
+      // push off the toes at the end of the stance phase
+      const toePush = -0.35 * run * Math.max(0, -sn) * Math.max(0, -c);
       const ankle = pose['ankle' + leg];
-      ankle.x += (STANCE.ankleX * 0.6 + SQUAT.ankle * squat - ankle.x) * lerpT;
+      ankle.x += (STANCE.ankleX * 0.6 + SQUAT.ankle * squat + toePush - ankle.x) * lerpT;
       ankle.z += (-sign * STANCE.hipZ * 0.6 - ankle.z) * lerpT;
     }
 
     // Nothing carries you through the air: no push or support while airborne
     if (this.player.airborne) return;
-    this.carry(moveX, moveZ, dt);
+    this.carry(moveX, moveZ, dt, heading);
     const hipHeight = HIP_HEIGHT - SQUAT.drop * squat;
 
     // Hold the hips at walking height so the player doesn't sink into a crouch
@@ -85,18 +94,42 @@ export class AssistedMovement {
     pelvis.applyImpulse({ x: 0, y: support * dt, z: 0 }, true);
   }
 
+  // Running form for the upper body: arm swing (opposite arm to leg), elbow
+  // bend and forward lean, all growing with speed. Used by the controller.
+  upperBodyForm() {
+    const run = (this.jog ?? 0) * this.amp, sprint = this.momentum * (this.jog ?? 0) * this.amp;
+    const swing = (0.25 + 0.45 * run + 0.3 * sprint) * this.amp;
+    const c = Math.cos(this.phase);
+    return {
+      shoulderL: swing * c,    // left arm forward as the right leg comes through
+      shoulderR: -swing * c,
+      elbow: 0.4 + 0.9 * run + 0.3 * sprint,
+      lean: -(0.08 * this.amp + 0.12 * run + 0.15 * sprint),
+    };
+  }
+
   // Keep the body at the speed the stick asks for (pushes pelvis + torso; also
   // acts as a brake). Used while walking, and while crouching for a running jump
   // so the run-up isn't lost.
-  carry(moveX, moveZ, dt) {
-    const stick = Math.min(1, Math.hypot(moveX, moveZ));
+  carry(moveX, moveZ, dt, heading = null) {
+    const raw = Math.hypot(moveX, moveZ);
+    if (raw > 1) { moveX /= raw; moveZ /= raw; } // never ask for more than a full stick
+    const stick = Math.min(1, raw);
     const jog = Math.max(0, (stick - JOG_FROM) / (1 - JOG_FROM));
     const v = this.player.parts.pelvis.body.linvel();
 
-    // Momentum: builds while running flat out in a straight line
+    // Running backwards / sideways is slower than forwards
+    let dirFactor = 1, forwards = true;
+    if (heading !== null && stick > 0.01) {
+      const along = (moveX * -Math.sin(heading) + moveZ * -Math.cos(heading)) / stick; // +1 = the way you face
+      dirFactor = along >= 0 ? SIDE_SPEED + (1 - SIDE_SPEED) * along : SIDE_SPEED + (BACK_SPEED - SIDE_SPEED) * -along;
+      forwards = along > 0.7;
+    }
+
+    // Momentum: builds while running flat out, forwards, in a straight line
     const vh = Math.hypot(v.x, v.z);
     const straight = stick > 0.01 && vh > 1.5 && (moveX * v.x + moveZ * v.z) / (stick * vh) > STRAIGHT;
-    if (jog > 0.95 && straight) this.momentum += MOMENTUM_BUILD * A.acceleration * dt;
+    if (jog > 0.95 && straight && forwards) this.momentum += MOMENTUM_BUILD * A.acceleration * dt;
     else if (!straight && vh > 1.5 && stick > 0.5) this.momentum -= (MOMENTUM_TURN_LOSE / A.agility) * dt;
     else this.momentum -= MOMENTUM_LOSE * dt;
     this.momentum = Math.max(0, Math.min(1, this.momentum));
@@ -104,7 +137,7 @@ export class AssistedMovement {
     // speed: walk up to JOG_FROM, then jog, then momentum takes it towards a sprint
     const target = Math.min(stick, JOG_FROM) / JOG_FROM * A.walkSpeed
       + jog * (A.jogSpeed - A.walkSpeed + this.momentum * (A.sprintSpeed - A.jogSpeed));
-    const speed = stick > 1e-3 ? target / stick : 0;
+    const speed = stick > 1e-3 ? (target * dirFactor) / stick : 0;
     const dvx = moveX * speed - v.x;
     const dvz = moveZ * speed - v.z;
     const k = this.totalMass * PUSH * dt * 0.5;

@@ -46,12 +46,17 @@ const AIR_ROLL_ACCEL = 12;  // rad/s^2 of roll
 const AIR_FLIP_MAX = 10;    // rad/s cap
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
-const RUN_OUT_TIME = 0.6;     // s of automatic steps after landing a running jump
+const RUN_JUMP_ARMS = 1.7;  // rad: both arms thrown up and forward on a running take-off
+const RUN_OUT_TIME = 0.6;    // s of automatic steps after landing a running jump
 // Snap kick (release L2 / R2 in LEGS mode)
 const SNAP_TIME = 0.3;      // s the thigh is held while the shin fires out
 const SNAP_KNEE = -0.05;    // knee target: almost straight
 const SNAP_BOOST = 3.0;     // knee strength multiplier during the snap (x kickPower attribute)
 const SNAP_HIP_HOLD = 3.0;  // hip strength multiplier during the snap, so the thigh stays put
+const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to full)
+const KICK_TAP_POWER = 0.4;   // snap power from a quick tap (full charge = 1)
+const COCK_HIP = 0.5;         // rad the thigh draws back at full charge (ground kicks)
+const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const PIVOT_RATE = 1.8;    // rad/s turning by hopping on one leg (a leg held up, L1 + right stick)
 const PIVOT_HOP = 1.1;      // m/s little hop that lets the standing foot turn
 const PIVOT_HOP_EVERY = 0.32; // s between hops
@@ -64,8 +69,8 @@ const CROUCH_RATE = 1.4;         // power gained per second of holding
 const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
 const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
 const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
-const JUMP_SPEED_RUN = [1.2, 2.6]; // running take-off, plus RUN_SPEED_TO_LIFT x run speed
-const RUN_SPEED_TO_LIFT = 0.4;     // m/s of extra lift per m/s of running speed // running take-off (from the stride, no crouch)
+const JUMP_SPEED_RUN = [1.4, 3.0]; // running take-off, plus RUN_SPEED_TO_LIFT x run speed
+const RUN_SPEED_TO_LIFT = 0.5;    // m/s of extra lift per m/s of running speed // running take-off (from the stride, no crouch)
 const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 // Rotation: leaning when you jump turns into spin, like a real take-off.
 const TAKEOFF_SPIN = 16;         // rad/s of spin per radian of lean, at full power
@@ -107,16 +112,27 @@ export class BodyController {
       const sp = Math.hypot(v.x, v.z);
       if (sp > 1.8) this.runOut = RUN_OUT_TIME * Math.min(2, sp / 3);
     }
-    if (layer !== 'legs') { // a snap kick only lives in LEGS mode
-      this.snap = {}; P.jointBoost.kneeL = P.jointBoost.kneeR = P.jointBoost.hipL = P.jointBoost.hipR = 1;
+    if (layer === 'walk') { // no snap kicks / kick charge while walking
+      this.snap = {}; this.charge = { L: 0, R: 0 };
+      P.jointBoost.kneeL = P.jointBoost.kneeR = P.jointBoost.hipL = P.jointBoost.hipR = 1;
     }
     if (layer === 'body' && this.layer !== 'body') {
       // remember where the legs were, so body leans happen on top of that position
       this.legHold = {};
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, y: p[j].y, z: p[j].z };
-      // is a leg raised / out of the stance? (then turning = hopping round on the other leg)
+    }
+    if (layer === 'body') {
+      // is a leg raised / out of the stance / cocked? (then turning = hopping
+      // round on the other leg, keeping that leg where it is)
       const off = (leg) => Math.abs(p['hip' + leg].x - STANCE.hipX) + Math.abs(Math.abs(p['hip' + leg].z) - STANCE.hipZ);
-      this.legRaised = Math.max(off('L'), off('R')) > 0.35;
+      const footUp = (leg) => P.parts['foot' + leg].body.translation().y > 0.15;
+      const cocked = (s.l2 > 0.5) !== (s.r2 > 0.5); // exactly one knee drawn up on a trigger
+      const raisedNow = Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R') || cocked;
+      // sticky while L1 is held, so the hops themselves don't switch it off
+      this.legRaised = (this.layer === 'body' && this.legRaisedPrev) || raisedNow;
+      this.legRaisedPrev = this.legRaised;
+    } else {
+      this.legRaisedPrev = false;
     }
     this.layer = layer;
     // A jump is "in progress" from take-off until the body touches down again
@@ -168,7 +184,16 @@ export class BodyController {
       }
       const jp = this.jumpPower;
       // A running take-off comes from the stride: the legs just carry on
-      if (!this.runningJump) {
+      if (this.runningJump) {
+        // one-footed take-off: the swing knee drives up, the other leg pushes off the toes
+        const tt = Math.min(1, dt * 25);
+        for (const leg of ['L', 'R']) {
+          const drive = leg === this.driveLeg;
+          p['hip' + leg].x = lerp(p['hip' + leg].x, drive ? 1.4 : -0.15, tt);
+          p['knee' + leg] = lerp(p['knee' + leg], drive ? -1.7 : -0.15, tt);
+          p['ankle' + leg].x = lerp(p['ankle' + leg].x, drive ? 0 : -0.6, tt);
+        }
+      } else {
       P.legBoost = lerp(JUMP_BOOST[0], JUMP_BOOST[1], jp);
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
@@ -219,6 +244,8 @@ export class BodyController {
       // running jump if you were moving while it charged (whichever button you let go first)
       this.runningJump = layer === 'walk' || this.chargedMoving;
       this.chargedMoving = false;
+      // the leg that's further forward in the stride becomes the driving knee
+      this.driveLeg = p.hipL.x > p.hipR.x ? 'L' : 'R';
       let lift;
       if (this.runningJump) {
         // the faster you're running, the bigger the jump (height and length)
@@ -233,9 +260,12 @@ export class BodyController {
       // after landing a running jump: a few automatic steps, slowing down
       this.runOut -= dt;
       this.crouch = 0;
+      // keep stepping in the direction of travel with a stick amount that
+      // shrinks to zero, so the body eases to a stop (never speeds up)
       const v = P.parts.pelvis.body.linvel();
-      const f = Math.max(0, this.runOut / RUN_OUT_TIME) / 3; // ease to a stop (3 m/s = full stick)
-      this.movement.update(v.x * f, v.z * f, dt, Math.min(1, dt * 20), this.heading, 0);
+      const sp = Math.hypot(v.x, v.z);
+      const mag = sp > 0.2 ? Math.min(1, sp / 3) * Math.min(1, this.runOut / RUN_OUT_TIME) * 0.8 : 0;
+      this.movement.update(sp > 0.2 ? (v.x / sp) * mag : 0, sp > 0.2 ? (v.z / sp) * mag : 0, dt, Math.min(1, dt * 20), this.heading, 0);
     } else if (layer === 'walk') {
       this.crouch = 0;
       turning = s.rx;
@@ -310,17 +340,31 @@ export class BodyController {
       leanZ = -s.lx * LEAN_SIDE;                                   // stick right = lean right
       head = HEAD_FOLLOW * upper;                                  // the head follows (headers)
     }
-    p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX, t);
+    // Arms: swing opposite to the kicking leg and spread out for balance
+    let spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR) + (airborne ? 0.5 : 0);
+    let armL = 0.7 * swingR - 0.3 * swingL, armR = 0.7 * swingL - 0.3 * swingR, elbow = 0.4, runLean = 0;
+    // Running form: arms pump opposite to the legs, elbows bend, body leans into it
+    if ((layer === 'walk' || this.runOut > 0) && !airborne && this.jumpTimer <= 0) {
+      const f = this.movement.upperBodyForm();
+      armL = f.shoulderL; armR = f.shoulderR; elbow = f.elbow; runLean = f.lean;
+      spread = 0.2;
+    }
+    // Running jump: both arms throw up and forward to help the take-off
+    if (this.runningJump && this.inJump && (this.jumpTimer > 0 || airborne)) {
+      armL = armR = RUN_JUMP_ARMS; elbow = 0.5; spread = 0.3; runLean = -0.1;
+    }
+
+    p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX + runLean, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, 0, t);
     p.neck.x = lerp(p.neck.x, head, t);
 
-    // Arms: swing opposite to the kicking leg and spread out for balance
-    const spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR) + (airborne ? 0.5 : 0);
-    p.shoulderL.x = lerp(p.shoulderL.x, 0.7 * swingR - 0.3 * swingL, t);
-    p.shoulderR.x = lerp(p.shoulderR.x, 0.7 * swingL - 0.3 * swingR, t);
+    p.shoulderL.x = lerp(p.shoulderL.x, armL, t);
+    p.shoulderR.x = lerp(p.shoulderR.x, armR, t);
     p.shoulderL.z = lerp(p.shoulderL.z, -spread, t);
     p.shoulderR.z = lerp(p.shoulderR.z, spread, t);
+    p.elbowL = lerp(p.elbowL, elbow, t);
+    p.elbowR = lerp(p.elbowR, elbow, t);
 
     // ---------- balance assist ----------
     // The assist only ever helps you stay up; it never follows the sticks.
@@ -354,8 +398,49 @@ export class BodyController {
       p['ankle' + leg].x = lerp(p['ankle' + leg].x, hold['ankle' + leg].x + ln.ankleX, t);
       p['ankle' + leg].z = lerp(p['ankle' + leg].z, hold['ankle' + leg].z + ln.ankleZ, t);
     }
-    p.kneeL = lerp(p.kneeL, clamp(this.kneeBase.L - s.l2 * 1.8, -2.4, 0), t);
-    p.kneeR = lerp(p.kneeR, clamp(this.kneeBase.R - s.r2 * 1.8, -2.4, 0), t);
+    // knees: triggers bend / charge, releasing fires the snap kick (same as LEGS)
+    for (const [leg, trig] of [['L', s.l2], ['R', s.r2]]) {
+      const charge = this.kickCharge(leg, trig);
+      if (this.snapKick(leg, trig, p['hip' + leg])) continue;
+      const knee = this.kneeBase[leg] - trig * 1.8 - COCK_KNEE * charge;
+      p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.5, 0), t);
+    }
+  }
+
+  // Kick charge (0..1): builds while the trigger is held, like the jump.
+  kickCharge(leg, trigger) {
+    this.charge ??= { L: 0, R: 0 };
+    if (trigger > 0.5) this.charge[leg] = Math.min(1, this.charge[leg] + this.lastDt * KICK_CHARGE_RATE);
+    return this.charge[leg];
+  }
+
+  // Snap kick: letting go of a held trigger freezes the thigh where it is and
+  // fires the shin + foot out from the knee (the striking motion). Power comes
+  // from how long the trigger was held. Returns true while the snap is running
+  // (it has set this leg's knee / ankle / hip targets).
+  snapKick(leg, trigger, hip) {
+    const P = this.player, p = P.pose;
+    this.snap ??= {}; this.prevTrig ??= {};
+    if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
+      const c = this.charge?.[leg] ?? 0;
+      this.snap[leg] = { time: SNAP_TIME, x: hip.x, y: hip.y, z: hip.z, power: lerp(KICK_TAP_POWER, 1, c) };
+      this.charge[leg] = 0;
+    }
+    if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
+    this.prevTrig[leg] = trigger;
+    const snap = this.snap[leg];
+    if (snap && snap.time > 0) {
+      snap.time -= this.lastDt;
+      hip.x = snap.x; hip.y = snap.y; hip.z = snap.z;       // thigh stays put
+      p['knee' + leg] = SNAP_KNEE;                           // shin fires out
+      p['ankle' + leg].x = -0.45;                            // toe pointed (laces)
+      P.jointBoost['knee' + leg] = SNAP_BOOST * A.kickPower * snap.power;
+      P.jointBoost['hip' + leg] = SNAP_HIP_HOLD;             // brace the thigh against the recoil
+      return true;
+    }
+    P.jointBoost['knee' + leg] = 1;
+    P.jointBoost['hip' + leg] = 1;
+    return false;
   }
 
   // out: + = leg opens outwards, stickY: stick Y (up is negative), trigger: knee bend
@@ -375,36 +460,22 @@ export class BodyController {
     const pitch = (fwd > 0 ? fwd * HIP_FWD : fwd * backMax) * flex;
     const abd = (out > 0 ? out * HIP_OUT : out * inMax) * flex;
     const hip = p['hip' + leg];
-    hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch, -1.5, 2.0), t);
+    // charging the kick draws the thigh back (ground kicks; less so for volleys)
+    const charge = this.kickCharge(leg, trigger);
+    const cock = COCK_HIP * charge * (1 - Math.max(0, fwd));
+    hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch - cock, -1.5, 2.0), t);
     hip.z = lerp(hip.z, sign * clamp(STANCE.hipZ + abd, -1.1, 1.5), t);
     const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
     hip.y = lerp(hip.y, sign * twist, t);
 
-    // A lifted leg straightens by itself; the trigger bends it.
+    // A lifted leg straightens by itself; the trigger bends it. Holding the
+    // trigger longer charges the kick: the leg cocks further back (thigh draws
+    // back on a ground kick, knee folds tighter).
     this.kneeBase[leg] = lerp(STANCE.knee, -0.15, mag);
-    const knee = this.kneeBase[leg] - trigger * 1.8;
+    const knee = this.kneeBase[leg] - trigger * 1.8 - COCK_KNEE * charge;
 
-    // Snap kick: letting go of a held trigger freezes the thigh where it is
-    // and fires the shin + foot out hard from the knee (the striking motion).
-    this.snap ??= {}; this.prevTrig ??= {};
-    if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
-      this.snap[leg] = { time: SNAP_TIME, x: hip.x, y: hip.y, z: hip.z };
-    }
-    if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
-    this.prevTrig[leg] = trigger;
-    const snap = this.snap[leg];
-    if (snap && snap.time > 0) {
-      snap.time -= this.lastDt;
-      hip.x = snap.x; hip.y = snap.y; hip.z = snap.z;       // thigh stays put
-      p['knee' + leg] = SNAP_KNEE;                           // shin fires out
-      p['ankle' + leg].x = -0.45;                            // toe pointed (laces)
-      this.player.jointBoost['knee' + leg] = SNAP_BOOST * A.kickPower;
-      this.player.jointBoost['hip' + leg] = SNAP_HIP_HOLD; // brace the thigh against the recoil
-      return;
-    }
-    this.player.jointBoost['knee' + leg] = 1;
-    this.player.jointBoost['hip' + leg] = 1;
-    p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.4, 0), t);
+    if (this.snapKick(leg, trigger, hip)) return;
+    p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.5, 0), t);
 
     // Ankle: keeps the foot flat while standing, points the toe (laces) when the leg is up
     const ankle = p['ankle' + leg];
