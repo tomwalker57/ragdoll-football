@@ -4,7 +4,7 @@
 // Control layers (hold a button to change what the sticks do):
 //   nothing  LEGS        left/right stick = left/right leg, L2/R2 = knees
 //   L1       UPPER BODY  left stick = lean torso, right stick = twist (x) + head nod (y), L2/R2 = arms
-//   R1       WHOLE BODY  left stick = tilt whole body (spins you in the air), right stick x = turn, L2/R2 = knees
+//   R1       WHOLE BODY  left stick = lean via ankles/hips/spine (arch/pike in the air), right stick x = turn, L2/R2 = knees
 //   X        WALK        left stick = move, right stick x = turn
 // Triangle = jump (hold to crouch, release) in any layer except walk.
 // While in UPPER / WHOLE BODY the legs hold whatever position they were in,
@@ -22,10 +22,11 @@ const HIP_IN = 0.35;   // rad, stick across the body
 
 // Upper body range (L1 layer)
 const LEAN_FWD = 1.3, LEAN_BACK = 0.5,LEAN_SIDE = 0.7, TWIST = 0.9, NOD = 0.7;
-// Whole body (R1 layer)
-const BODY_TILT_BACK = 1.2, BODY_TILT_FWD = 1.0, BODY_TILT_SIDE = 0.8;
-const WEIGHT_SHIFT = 0.12;        // m the weight moves off-centre with a partial R1 lean
-const WEIGHT_SHIFT_JUMP = 0.2;  // m while charging a jump (sets up flips)
+// Whole body (R1 layer): lean made only from joint angles (rad at full stick)
+const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
+const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
+const BODY_LEAN_SIDE = 0.25;   // hips + ankles roll for a sideways lean
+const BODY_LEAN_SPINE = 0.35;  // spine joins in
 const TURN_RATE = 2.6;  // rad/s turning on the spot / while walking
 
 // Jump: power = how long Triangle was held (0..1). A tap is a little hop,
@@ -67,8 +68,22 @@ export class BodyController {
     const p = P.pose;
     const t = Math.min(1, dt * 14);
     const layer = s.move ? 'walk' : s.l1 > 0.5 ? 'upper' : s.r1 > 0.5 ? 'body' : 'legs';
+    if (layer === 'body' && this.layer !== 'body') {
+      // remember where the legs were, so R1 leans happen on top of that position
+      this.legHold = {};
+      for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, z: p[j].z };
+    }
     this.layer = layer;
     const airborne = !P.touchingGround();
+    // WHOLE BODY (R1) left stick, done purely with joints:
+    //  on the ground: lean from the ankles + hips + spine (like shifting your weight)
+    //  in the air: change body shape (arch back / pike forward) - no extra spin
+    const leanF = layer === 'body' ? -s.ly : 0; // + = forward
+    const leanR = layer === 'body' ? s.lx : 0;  // + = to the right
+    const legLean = (leg) => airborne
+      ? { hipX: (leanF > 0 ? 1.0 : 0.6) * leanF, hipZ: 0, ankleX: 0, ankleZ: 0 }
+      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
+          ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: BODY_LEAN_SIDE * leanR };
     // In the air you can't steer your facing; adopt wherever the body points
     // so there's no snap on landing.
     if (airborne) this.heading = P.yaw();
@@ -104,11 +119,12 @@ export class BodyController {
       const c = this.crouch;
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
-        p['hip' + leg].x = lerp(p['hip' + leg].x, STANCE.hipX + 0.5 * c, t);
-        p['hip' + leg].z = lerp(p['hip' + leg].z, sign * STANCE.hipZ, t);
+        const ln = legLean(leg); // holding R1 while charging = leaning crouch (sets up rotation)
+        p['hip' + leg].x = lerp(p['hip' + leg].x, STANCE.hipX + 0.5 * c + ln.hipX, t);
+        p['hip' + leg].z = lerp(p['hip' + leg].z, sign * STANCE.hipZ + ln.hipZ, t);
         p['knee' + leg] = lerp(p['knee' + leg], STANCE.knee - 0.8 * c, t);
-        p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + 0.3 * c, t);
-        p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ, t);
+        p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + 0.3 * c + ln.ankleX, t);
+        p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ + ln.ankleZ, t);
       }
     } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && !airborne) {
       const jp = this.crouch;
@@ -138,7 +154,14 @@ export class BodyController {
         this.manualLeg('L', -s.lx, s.ly, s.l2, t);
         this.manualLeg('R', s.rx, s.ry, s.r2, t);
       } else if (layer === 'body') {
-        // legs hold their position, triggers still bend the knees
+        // legs hold their position plus the lean; triggers still bend the knees
+        for (const leg of ['L', 'R']) {
+          const ln = legLean(leg), hold = this.legHold;
+          p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX, t);
+          p['hip' + leg].z = lerp(p['hip' + leg].z, hold['hip' + leg].z + ln.hipZ, t);
+          p['ankle' + leg].x = lerp(p['ankle' + leg].x, hold['ankle' + leg].x + ln.ankleX, t);
+          p['ankle' + leg].z = lerp(p['ankle' + leg].z, hold['ankle' + leg].z + ln.ankleZ, t);
+        }
         p.kneeL = lerp(p.kneeL, clamp(this.kneeBase.L - s.l2 * 1.8, -2.4, 0), t);
         p.kneeR = lerp(p.kneeR, clamp(this.kneeBase.R - s.r2 * 1.8, -2.4, 0), t);
       }
@@ -164,6 +187,11 @@ export class BodyController {
       twist = -s.rx * TWIST;                                 // stick right = shoulders turn right
       nod = s.ry * NOD;                                      // stick up = head forward (headers)
     }
+    if (layer === 'body') {
+      // R1: on the ground the spine joins the lean; in the air it arches / pikes
+      leanX = airborne ? -0.6 * leanF : -BODY_LEAN_SPINE * leanF;
+      leanZ = -BODY_LEAN_SPINE * leanR;
+    }
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) + leanX, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, twist, t);
@@ -179,35 +207,20 @@ export class BodyController {
     p.shoulderR.z = lerp(p.shoulderR.z, spread + 2.2 * raiseR, t);
 
     // ---------- balance assist ----------
-    // Whole body tilts away from a sideways leg lift (side volley shape) and,
-    // in the WHOLE BODY layer, wherever the left stick says.
-    let tiltX = 0, tiltZ = 0.3 * (abdR - abdL);
-    let committed = false; // stick pushed all the way = commit to a dive / fall
-    let weightOffset = null;
-    if (layer === 'body') {
-      const mag = Math.min(1, Math.hypot(s.lx, s.ly));
-      // While charging a jump, R1 shifts your weight over your heels / toes
-      // instead of tipping you over: that weight lean becomes spin at take-off.
-      committed = mag > 0.85 && !airborne && !jumpHeld;
-      const shift = jumpHeld ? WEIGHT_SHIFT_JUMP : WEIGHT_SHIFT;
-      weightOffset = { back: s.ly * shift, right: s.lx * shift * 0.8 };
-      // partial push = controlled lean (up to ~0.45 rad), full push = big tilt
-      const amount = committed ? 1 : 0.45 / BODY_TILT_BACK;
-      const bx = (s.ly > 0 ? s.ly * BODY_TILT_BACK : s.ly * BODY_TILT_FWD) * amount; // stick down = lean back
-      const bz = -s.lx * BODY_TILT_SIDE * amount;
-      tiltX += bx; tiltZ += bz;
-    }
-    const pelvisTilt = { x: tiltX, z: tiltZ };
-    const torsoTilt = { x: tiltX + p.spine.x, z: tiltZ + p.spine.z };
+    // The assist only ever helps you stay up; it never follows the sticks.
+    // (The pelvis tilts away from a sideways leg lift so side volleys aren't fought.)
+    const pelvisTilt = { x: 0, z: 0.3 * (abdR - abdL) };
+    const torsoTilt = { x: p.spine.x, z: pelvisTilt.z + p.spine.z };
+    // While charging a jump with an R1 lean, let the weight actually move off
+    // the feet: that real lean is what becomes rotation at take-off.
+    const leaningJump = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > 0.3;
+    // A deliberate R1 lean makes the assist step aside in proportion, so a
+    // full lean really takes you past your balance point (gravity does the rest).
+    const leanMag = Math.min(1, Math.hypot(leanF, leanR));
     P.assist(assistLevel, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
-      // a deliberate whole-body lean gets extra strength so you can really tip over
-      tiltStrength: committed ? 2 : 1,
-      // big deliberate leans (diving, falling back for an overhead kick) are allowed to leave the feet
-      keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !committed,
-      weightOffset,
-      // air spin: stick down = rotate backwards, stick right = roll right
-      airSpin: layer === 'body' && airborne ? { pitch: s.ly, roll: s.lx } : null,
+      helpScale: layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
+      keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !leaningJump,
     });
   }
 

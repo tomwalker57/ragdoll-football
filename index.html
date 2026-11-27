@@ -7,11 +7,28 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
     canvas { display: block; }
+    /* ---------- status + controls panel ---------- */
     #hud {
-      position: fixed; top: 12px; left: 12px; color: #fff; font-size: 13px; line-height: 1.5;
-      background: rgba(0,0,0,0.45); padding: 10px 14px; border-radius: 8px; pointer-events: none;
-      max-width: 340px; white-space: pre-line;
+      position: fixed; top: 12px; left: 12px; width: 290px; color: #fff; font-size: 12.5px;
+      line-height: 1.35; pointer-events: none;
     }
+    .card { background: rgba(10,14,20,0.72); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    #status .title { font-weight: 800; letter-spacing: 0.06em; font-size: 13px; margin-bottom: 4px; }
+    #status .row { display: flex; justify-content: space-between; opacity: 0.9; }
+    #status .row b { font-weight: 700; }
+    .sec { border-left: 4px solid rgba(255,255,255,0.25); padding: 6px 0 6px 10px; margin: 4px 0;
+           border-radius: 2px; opacity: 0.72; transition: opacity 0.15s, background 0.15s; }
+    .sec h3 { margin: 0 0 3px; font-size: 12px; letter-spacing: 0.08em; display: flex; justify-content: space-between; }
+    .sec h3 span { font-weight: 600; opacity: 0.75; letter-spacing: 0; }
+    .sec .ctl { display: grid; grid-template-columns: 74px 1fr; gap: 1px 8px; }
+    .sec .ctl div:nth-child(odd) { opacity: 0.75; font-weight: 600; }
+    .sec.legs  { border-color: #9aa4b2; }
+    .sec.upper { border-color: #e08a3c; }
+    .sec.body  { border-color: #a86fe0; }
+    .sec.walk  { border-color: #4cbf63; }
+    .sec.active { opacity: 1; background: rgba(255,255,255,0.08); }
+    #hud .small { font-size: 11.5px; opacity: 0.75; }
+    #hud.hidden #controls { display: none; }
     #mode {
       position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
       color: #fff; font-size: 15px; font-weight: 700; letter-spacing: 0.08em;
@@ -31,7 +48,56 @@
   </style>
 </head>
 <body>
-  <div id="hud">Loading…</div>
+  <div id="hud">
+    <div id="status" class="card">
+      <div class="title">RAGDOLL FOOTBALL</div>
+      <div class="row"><span id="pad">Controller: none</span></div>
+      <div class="row"><span>Balance assist <b id="assist">100%</b></span><span>Game speed <b id="speed">100%</b></span></div>
+    </div>
+    <div id="controls" class="card">
+      <div class="sec legs" data-layer="legs">
+        <h3>LEGS <span>default</span></h3>
+        <div class="ctl">
+          <div>L / R stick</div><div>left / right leg: up = swing, out = open hip</div>
+          <div>L2 / R2</div><div>bend knee (let go to snap the leg straight)</div>
+        </div>
+      </div>
+      <div class="sec upper" data-layer="upper">
+        <h3>UPPER BODY <span>hold L1</span></h3>
+        <div class="ctl">
+          <div>L stick</div><div>lean torso</div>
+          <div>R stick</div><div>↔ twist shoulders · ↕ nod head</div>
+          <div>L2 / R2</div><div>raise arms</div>
+        </div>
+      </div>
+      <div class="sec body" data-layer="body">
+        <h3>WHOLE BODY <span>hold R1</span></h3>
+        <div class="ctl">
+          <div>L stick</div><div>lean from ankles + hips (in the air: arch / pike)</div>
+          <div>R stick</div><div>↔ turn round</div>
+          <div>L2 / R2</div><div>bend knees / tuck</div>
+        </div>
+      </div>
+      <div class="sec walk" data-layer="walk">
+        <h3>WALK <span>hold X</span></h3>
+        <div class="ctl">
+          <div>L stick</div><div>move</div>
+          <div>R stick</div><div>↔ turn</div>
+        </div>
+      </div>
+      <div class="sec">
+        <h3>OTHER</h3>
+        <div class="ctl">
+          <div>Triangle</div><div>jump: tap = hop, hold = bigger. Lean while jumping to rotate</div>
+          <div>D-pad ↑↓</div><div>balance assist</div>
+          <div>D-pad ←→</div><div>game speed</div>
+          <div>Options</div><div>reset</div>
+          <div>Share</div><div>hide this panel</div>
+        </div>
+      </div>
+      <div class="small">Keyboard: WASD / IJKL = sticks · Q E = L2 R2 · Z = L1 · C = R1 · Shift = X · Space = jump · 1/2 assist · 9/0 speed · R reset · H hide</div>
+    </div>
+  </div>
   <div id="mode">LEGS</div>
   <div id="hint"></div>
   <script type="module" src="/src/main.js"></script>

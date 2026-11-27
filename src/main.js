@@ -136,35 +136,17 @@ const modeEl = document.getElementById('mode');
 let showControls = true;
 const SPEEDS = [1, 0.75, 0.5]; // game speed options (D-pad left = slower, right = faster)
 let speedIndex = 0;
+const padEl = document.getElementById('pad');
+const assistEl = document.getElementById('assist');
+const speedEl = document.getElementById('speed');
+const sections = [...document.querySelectorAll('.sec[data-layer]')];
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 function drawHud(s, dt) {
-  const pad = input.padName ? `Controller: ${input.padName.slice(0, 40)}` : 'Controller: none (press a button on it)';
-  hud.textContent = !showControls
-    ? `RAGDOLL FOOTBALL\n${pad}\nBalance assist: ${Math.round(assistLevel * 100)}%   Game speed: ${Math.round(SPEEDS[speedIndex] * 100)}%\nShare (or H): show controls`
-    :
-`RAGDOLL FOOTBALL
-${pad}
-Balance assist: ${Math.round(assistLevel * 100)}%   Game speed: ${Math.round(SPEEDS[speedIndex] * 100)}%
-
-LEGS (default)
-  L / R stick  left / right leg
-    (up = swing, out = open hip)
-  L2 / R2      bend knee
-HOLD L1  UPPER BODY
-  L stick lean · R stick twist / head
-  L2 / R2 raise arms
-HOLD R1  WHOLE BODY
-  L stick lean / shift weight
-    (jump while leaning = rotation)
-  R stick turn round
-HOLD X   WALK  L stick move · R stick turn
-Triangle: tap = hop, hold longer = big jump
-
-Keyboard: WASD / IJKL sticks, Q E knees,
-Z = L1, C = R1, Shift = X, Space = jump
-D-pad ↑↓ assist      2 / 1
-D-pad ←→ game speed  9 / 0
-Options  reset       R
-Share (or H): hide this panel`;
+  setText(padEl, input.padName ? `Controller: ${input.padName.slice(0, 38)}` : 'Controller: none (press a button on it)');
+  setText(assistEl, `${Math.round(assistLevel * 100)}%`);
+  setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
+  hud.classList.toggle('hidden', !showControls);
+  for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
   const layerName = { legs: 'LEGS', upper: 'UPPER BODY', body: 'WHOLE BODY', walk: 'WALK' }[controller.layer];
   if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
   const hint = hints.update(s, dt);

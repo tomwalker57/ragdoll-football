@@ -184,12 +184,11 @@ export class Ragdoll {
     const airborne = !this.touchingGround();
     const uprightScale = airborne ? 0.2 : 1;
 
-    // While spinning in the air on purpose, don't fight it at all
-    // (also when already rotating fast, e.g. after a spinning take-off)
+    // Don't fight a rotation you earned at take-off (flips, overhead kicks)
     const tw = this.parts.torso.body.angvel();
-    const rotatingFast = Math.hypot(tw.x, tw.z) > 1.5;
-    const spinning = airborne && (opts.airSpin || rotatingFast);
-    const uprightK = spinning ? 0 : uprightScale * (opts.tiltStrength ?? 1);
+    const spinning = airborne && Math.hypot(tw.x, tw.z) > 1.5;
+    const help = opts.helpScale ?? 1; // < 1 while the player deliberately leans
+    const uprightK = spinning ? 0 : uprightScale * help;
     const heading = opts.heading ?? 0;
     const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
     for (const [name, kp, tilt] of [['pelvis', 900, pelvisTilt], ['torso', 900, torsoTilt]]) {
@@ -223,8 +222,6 @@ export class Ragdoll {
       body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
 
-    if (airborne && opts.airSpin) this.airSpin(opts.airSpin, dt, Math.max(0.3, level));
-
     // Keep the centre of mass over the planted feet (a real player shifts
     // their weight onto the standing leg before kicking)
     if (opts.keepWeightOverFeet && grounded.length > 0) {
@@ -235,34 +232,14 @@ export class Ragdoll {
         sx += f.x; sz += f.z;
       }
       sx /= grounded.length; sz /= grounded.length;
-      // optional deliberate weight shift (metres, relative to heading): + back, + right
-      if (opts.weightOffset) {
-        const h = opts.heading ?? 0, o = opts.weightOffset;
-        sx += o.back * Math.sin(h) + o.right * Math.cos(h);
-        sz += o.back * Math.cos(h) - o.right * Math.sin(h);
-      }
       const M = this.totalMass;
-      let fx = M * level * (20 * (sx - com.x) - 5 * vel.x);
-      let fz = M * level * (20 * (sz - com.z) - 5 * vel.z);
+      let fx = M * level * help * (20 * (sx - com.x) - 5 * vel.x);
+      let fz = M * level * help * (20 * (sz - com.z) - 5 * vel.z);
       const max = M * 6;
       const mag = Math.hypot(fx, fz);
       if (mag > max) { fx *= max / mag; fz *= max / mag; }
       this.parts.pelvis.body.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);
     }
-  }
-
-  // Gameplay "air control": a gentle nudge to an existing rotation, not a
-  // way to start one. Real spin has to come from the take-off (see launch).
-  // input.pitch: +1 = rotate backwards, input.roll: +1 = roll to the right.
-  airSpin(input, dt, strength) {
-    const AIR_ACCEL = 2.5; // rad/s^2 at full stick
-    const r = this.parts.torso.body.rotation();
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-    const d = right.multiplyScalar(input.pitch).add(fwd.multiplyScalar(input.roll))
-      .multiplyScalar(AIR_ACCEL * dt * strength);
-    this.addSpin(d);
   }
 
   // Add a rotation (rad/s, world axis vector) to the whole body as one piece,

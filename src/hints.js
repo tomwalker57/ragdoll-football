@@ -52,7 +52,7 @@ export class Hints {
       [layer === 'upper' && this.layerTime.upper < LAYER_INTRO,
         'UPPER BODY: left stick leans, right stick twists (sideways) and nods the head (up/down), L2/R2 raise the arms.'],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'WHOLE BODY: left stick shifts your weight / leans. Jump while leaning to rotate (flips, overhead kicks). Right stick turns you round.'],
+        'WHOLE BODY: left stick leans you from the ankles and hips (arch / pike in the air). Jump while leaning to rotate. Right stick turns you round.'],
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the left stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the left stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
