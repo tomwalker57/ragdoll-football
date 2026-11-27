@@ -62,7 +62,8 @@ const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const PIVOT_RATE = 1.8;    // rad/s turning by hopping on one leg (a leg held up, L1 + right stick)
 const PIVOT_HOP = 1.1;      // m/s little hop that lets the standing foot turn
 const PIVOT_HOP_EVERY = 0.32; // s between hops
-const TURN_RATE = 2.6;// rad/s turning on the spot / while walking
+const FACE_GAIN = 3;        // MOVE: how sharply he turns towards where the right stick points
+const TURN_RATE = 2.6;      // rad/s turning on the spot / while walking
 
 // Jump: power = how long Triangle was held (0..1). A tap is a little hop,
 // a full ~0.7 s hold is a big jump. Each setting is [tap, full power].
@@ -99,6 +100,7 @@ export class BodyController {
     this.takeoffSpin = null;
     this.inJump = false;
     this.runOut = 0;
+    this.faceTarget = null;
     this.heading = 0;
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee };
   }
@@ -113,8 +115,27 @@ export class BodyController {
     const layer = s.body ? 'body' : s.legs ? 'legs' : 'walk';
     const moveStick = layer === 'walk' ? Math.min(1, Math.hypot(s.lx, s.ly)) : 0;
     const speedNow = (() => { const v = P.parts.pelvis.body.linvel(); return Math.hypot(v.x, v.z); })();
+    // MOVE: the right stick points where you want to FACE (up = towards goal,
+    // down = towards the camera, etc.); he turns to that direction and keeps it
+    let faceTurn = 0;
+    if (layer === 'walk') {
+      if (Math.hypot(s.rx, s.ry) > 0.5) this.faceTarget = Math.atan2(-s.rx, -s.ry);
+      if (this.faceTarget != null) {
+        const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+        const err = wrap(this.faceTarget - this.heading);
+        const bodyErr = wrap(this.faceTarget - P.yaw()); // the feet lag behind the heading
+        if (Math.abs(err) < 0.03 && Math.abs(bodyErr) < 0.1) this.faceTarget = null;
+        else {
+          faceTurn = clamp(-err * FACE_GAIN, -1, 1); // + = turn right
+          // keep taking little steps until the body really faces that way
+          if (Math.abs(faceTurn) < 0.4 && Math.abs(bodyErr) >= 0.1) faceTurn = 0.4 * Math.sign(-bodyErr);
+        }
+      }
+    } else {
+      this.faceTarget = null;
+    }
     // standing still in MOVE mode = normal athletic stance with full balance help
-    this.standing = layer === 'walk' && moveStick < 0.12 && Math.abs(s.rx) < 0.12 && this.movement.amp < 0.08;
+    this.standing = layer === 'walk' && moveStick < 0.12 && Math.abs(faceTurn) < 0.05 && this.movement.amp < 0.08;
     // In BODY mode the left stick moves your whole mass (lean / turn / flips)
     // and the right stick the smaller parts (upper body, head) - the same
     // "left = whole you, right = details" feel as MOVE mode. The code below is
@@ -222,7 +243,7 @@ export class BodyController {
       // from the stride on release, with the whole run-up.
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
       this.chargedMoving = true;
-      turning = s.rx;
+      turning = faceTurn;
       // crouched run, deeper the longer X is held
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning, this.crouch);
     } else if (jumpHeld) {
@@ -295,7 +316,7 @@ export class BodyController {
       this.manualLeg('R', 0, 0, 0, t);
     } else if (layer === 'walk') {
       this.crouch = 0;
-      turning = s.rx;
+      turning = faceTurn;
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
     } else if (layer === 'body' && this.legRaised && Math.abs(s.rx) > 0.35 && Math.abs(s.rx) > Math.abs(s.ry) && !airborne) {
       // A leg is held up: keep it there and hop round on the standing foot
@@ -323,7 +344,15 @@ export class BodyController {
         this.holdLegs(s, t, legLean);
       }
     }
-    if (!airborne) this.heading -= turning * TURN_RATE * A.agility * dt; // stick right = turn right
+    if (!airborne) {
+      if (layer === 'walk' && this.faceTarget != null) {
+        // turn towards the pointed direction without overshooting it
+        const err = Math.atan2(Math.sin(this.faceTarget - this.heading), Math.cos(this.faceTarget - this.heading));
+        this.heading += Math.sign(err) * Math.min(Math.abs(err), Math.abs(turning) * TURN_RATE * A.agility * dt);
+      } else {
+        this.heading -= turning * TURN_RATE * A.agility * dt; // stick right = turn right
+      }
+    }
 
     // ---------- air control (BODY layer, in the air) ----------
     // Only with L1 held. The (controller) left stick sets HOW FAST you rotate:

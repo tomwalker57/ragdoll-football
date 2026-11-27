@@ -54,7 +54,7 @@ export class Hints {
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the right stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the right stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
-      [!this.hasWalked && this.time < 20, 'Left stick to run (push further to go faster), right stick to turn. X to jump.'],
+      [!this.hasWalked && this.time < 20, 'Left stick to run (push further to go faster). Point the right stick where you want to face. X to jump.'],
       [this.hasWalked && !this.hasKicked && layer === 'walk' && this.controller.standing,
         'Hold R1 (or Shift) to control your LEGS. Kick: hold R2, push the right stick up, let go of R2.'],
       [this.hasKicked && !this.hasJumped && layer !== 'body', 'Jump: tap X (or Space) for a hop, hold it longer for a bigger jump - or run and jump.'],
