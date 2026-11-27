@@ -43,7 +43,8 @@ const BODY_LEAN_SPINE = 0.35;  // spine joins in
 const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate control:
                             // half stick ~ a diving header, full + tuck ~ a flip)
 const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
-const AIR_UPRIGHT = 3.0;    // 1/s: without L1, a jump eases you back upright in the air
+const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
+const AIR_UPRIGHT = 3.0;   // 1/s: without L1, a jump eases you back upright in the air
 const AIR_TUCK_BOOST = 0.7;// tucking (L2/R2) spins you up to 70% faster
 const AIR_FLIP_MAX = 10;    // rad/s cap
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
@@ -119,7 +120,8 @@ export class BodyController {
     // down = towards the camera, etc.); he turns to that direction and keeps it
     let faceTurn = 0;
     if (layer === 'walk') {
-      if (Math.hypot(s.rx, s.ry) > 0.5) this.faceTarget = Math.atan2(-s.rx, -s.ry);
+      // (in the air the right stick twists you instead - see air control)
+      if (Math.hypot(s.rx, s.ry) > 0.5 && !P.airborne && !this.inJump) this.faceTarget = Math.atan2(-s.rx, -s.ry);
       if (this.faceTarget != null) {
         const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
         const err = wrap(this.faceTarget - this.heading);
@@ -198,7 +200,13 @@ export class BodyController {
     // In the air the facing is frozen (reading it mid-flip would jump 180 deg
     // when upside down); on landing adopt wherever the body points, so there's no snap.
     if (airborne) this.wasAirborne = true;
-    else if (this.wasAirborne) { this.heading = P.yaw(); this.wasAirborne = false; }
+    else if (this.wasAirborne) {
+      // re-read the facing on landing, but only if roughly upright (lying
+      // face-down after a dive the "facing" reading is meaningless)
+      const lean = P.torsoLean(this.heading);
+      if (Math.abs(lean.back) < 1.0 && Math.abs(lean.right) < 1.0) this.heading = P.yaw();
+      this.faceTarget = null; this.wasAirborne = false;
+    }
 
     // ---------- legs ----------
     P.legBoost = 1;
@@ -379,6 +387,13 @@ export class BodyController {
       }
     } else {
       this.airSpin = null;
+    }
+    // Twist (vertical axis): never spins unless asked - held from the moment of
+    // take-off (the one-footed push would otherwise kick a spin in). In MOVE the
+    // right stick turns you round in the air; every other mode holds it still.
+    if (inAir || this.jumpTimer > 0) {
+      const twistTarget = layer === 'walk' && inAir ? -s.rx * AIR_TWIST_RATE * A.airControl : 0;
+      P.steerSpin({ ...P.getSpin(this.heading), yaw: twistTarget }, this.heading, Math.min(1, AIR_HOLD * dt));
     }
 
     // ---------- automatic counterbalance (torso + arms) ----------

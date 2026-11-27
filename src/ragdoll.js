@@ -275,7 +275,7 @@ export class Ragdoll {
     const w = this.parts.pelvis.body.angvel();
     const right = { x: Math.cos(heading), z: -Math.sin(heading) };
     const fwd = { x: -Math.sin(heading), z: -Math.cos(heading) };
-    return { pitch: w.x * right.x + w.z * right.z, roll: w.x * fwd.x + w.z * fwd.z };
+    return { pitch: w.x * right.x + w.z * right.z, roll: w.x * fwd.x + w.z * fwd.z, yaw: w.y };
   }
 
   // Nudge the whole body's rotation towards a target (fraction k of the gap per call)
@@ -283,7 +283,9 @@ export class Ragdoll {
     const cur = this.getSpin(heading);
     const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
     const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
-    this.addSpin(right.multiplyScalar((target.pitch - cur.pitch) * k).add(fwd.multiplyScalar((target.roll - cur.roll) * k)));
+    const d = right.multiplyScalar((target.pitch - cur.pitch) * k).add(fwd.multiplyScalar((target.roll - cur.roll) * k));
+    if (target.yaw !== undefined) d.y += (target.yaw - cur.yaw) * k; // twist about the vertical axis
+    this.addSpin(d);
   }
 
   // Set the whole body's forward/back (pitch) and sideways (roll) rotation
