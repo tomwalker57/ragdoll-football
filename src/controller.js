@@ -106,6 +106,11 @@ export class BodyController {
     const t = Math.min(1, dt * 14);
     this.lastDt = dt;
     const layer = s.move ? 'walk' : s.body ? 'body' : 'legs';
+    // In BODY mode the left stick moves your whole mass (lean / turn / flips)
+    // and the right stick the smaller parts (upper body, head) - the same
+    // "left = whole you, right = details" feel as MOVE mode. The code below is
+    // written in terms of the right stick for whole-body moves, so swap here.
+    if (layer === 'body') s = { ...s, lx: s.rx, ly: s.ry, rx: s.lx, ry: s.ly };
     if (this.layer === 'walk' && layer !== 'walk' && !s.jump) {
       // stopped moving at speed: run it out for a few steps instead of tripping
       const v = P.parts.pelvis.body.linvel();
