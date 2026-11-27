@@ -1,0 +1,45 @@
+# Ragdoll Football
+
+A 3D physics-based football game. The player controls the joints/muscles of an
+active ragdoll footballer and tries to score volleys and headers past a keeper.
+The fun comes from clumsy-but-expressive control: scoring a wobbly scissor kick
+should feel earned and funny.
+
+## Tech
+- Browser game: **Three.js** (rendering) + **Rapier** (`@dimforge/rapier3d-compat`, physics) + **Vite** (dev server/build).
+- Run: `npm run dev` (Vite, http://localhost:5173). Node lives at `C:\Program Files\nodejs`.
+- Plain JavaScript ES modules, no framework. Source in `src/`.
+
+## Conventions
+- Units: metres, kilograms, seconds. Gravity -9.81 on Y.
+- The player faces **-Z** (towards the goal); camera sits behind at +Z. Player's left is -X.
+- Physics runs at a fixed 120 Hz step (`world.timestep = 1/120`), rendering at display rate.
+- Ragdoll parts don't collide with each other (collision groups); they collide with the world/ball.
+- Joints are driven by Rapier joint motors (position targets) — the "pose". Controls change pose targets; physics does the rest.
+- Rapier quirk: in this build the JS `SphericalImpulseJoint` has no motor methods, so spherical motors are set via `joint.rawSet.jointConfigureMotorPosition(handle, JointAxis.AngX, …)` (see `applyPose` in `src/ragdoll.js`). Revolute joints use the normal `configureMotorPosition`.
+- Overall stiffness is `MUSCLE_STRENGTH` in `src/ragdoll.js` (3 = very floppy, 8 = current default, stays up through a full kick).
+- Gameplay note: a straight planted leg can't swing (foot grips the grass) — bend the knee first, then swing the hip. This is intended.
+- For testing, `window.game` exposes `player`, `world`, `input` and `assist` in the browser console.
+- "Balance assist" is an optional helper torque keeping pelvis/torso upright. It's adjustable and should be able to fade to zero for expert play.
+
+## Controls (PS4 controller via browser Gamepad API, standard mapping)
+- Left stick: left hip (up = swing leg forward, sideways = out/in)
+- Right stick: right hip
+- L2 / R2: bend left / right knee (analog)
+- L1 / R1: lean torso back / forward
+- D-pad up/down: balance assist more/less
+- Options: reset
+Keyboard fallback is listed in the on-screen HUD.
+
+## Design rules
+- Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles.
+- Keep the core loop tight: ball crossed in -> one attempt -> score/reset.
+- Original game: no real clubs, players, kits or branding.
+
+## Milestones
+1. [x] Ragdoll that stands using joint motors (+ balance assist)
+2. [ ] Full leg controls (hip, knee, ankle), torso and head
+3. [ ] Ball you can kick and head
+4. [ ] Goal and a simple keeper
+5. [ ] Crossed balls for volleys and headers
+6. [ ] Scoring, replays, difficulty, polish

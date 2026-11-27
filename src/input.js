@@ -1,0 +1,76 @@
+// Reads a PS4 (or any standard-mapping) gamepad plus a keyboard fallback,
+// and turns them into one simple control state.
+
+const DEADZONE = 0.12;
+
+// Standard gamepad button indices (PS4 names)
+export const BTN = {
+  CROSS: 0, CIRCLE: 1, SQUARE: 2, TRIANGLE: 3,
+  L1: 4, R1: 5, L2: 6, R2: 7, SHARE: 8, OPTIONS: 9,
+  L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15, PS: 16,
+};
+
+function dz(v) {
+  if (Math.abs(v) < DEADZONE) return 0;
+  return Math.sign(v) * (Math.abs(v) - DEADZONE) / (1 - DEADZONE);
+}
+
+export class Input {
+  constructor() {
+    this.keys = new Set();
+    this.prevButtons = {};
+    this.padName = null;
+    window.addEventListener('keydown', (e) => this.keys.add(e.code));
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  key(code) { return this.keys.has(code) ? 1 : 0; }
+
+  read() {
+    const s = {
+      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, l1: 0, r1: 0,
+      pressed: { reset: false, assistUp: false, assistDown: false },
+    };
+
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = [...pads].find((p) => p && p.connected);
+    this.padName = pad ? pad.id : null;
+
+    const buttons = {};
+    if (pad) {
+      s.lx = dz(pad.axes[0] || 0);
+      s.ly = dz(pad.axes[1] || 0);
+      s.rx = dz(pad.axes[2] || 0);
+      s.ry = dz(pad.axes[3] || 0);
+      const b = (i) => (pad.buttons[i] ? pad.buttons[i].value : 0);
+      s.l2 = b(BTN.L2); s.r2 = b(BTN.R2);
+      s.l1 = b(BTN.L1); s.r1 = b(BTN.R1);
+      buttons.reset = b(BTN.OPTIONS) > 0.5;
+      buttons.assistUp = b(BTN.UP) > 0.5;
+      buttons.assistDown = b(BTN.DOWN) > 0.5;
+    }
+
+    // Keyboard fallback (adds on top of the pad)
+    const k = (c) => this.key(c);
+    s.ly += k('KeyS') - k('KeyW');
+    s.lx += k('KeyD') - k('KeyA');
+    s.ry += k('KeyK') - k('KeyI');
+    s.rx += k('KeyL') - k('KeyJ');
+    s.l2 = Math.max(s.l2, k('KeyQ'));
+    s.r2 = Math.max(s.r2, k('KeyE'));
+    s.l1 = Math.max(s.l1, k('KeyZ'));
+    s.r1 = Math.max(s.r1, k('KeyC'));
+    buttons.reset = buttons.reset || !!k('KeyR');
+    buttons.assistUp = buttons.assistUp || !!k('Digit2');
+    buttons.assistDown = buttons.assistDown || !!k('Digit1');
+
+    for (const name of Object.keys(buttons)) {
+      s.pressed[name] = buttons[name] && !this.prevButtons[name];
+    }
+    this.prevButtons = buttons;
+
+    for (const a of ['lx', 'ly', 'rx', 'ry']) s[a] = Math.max(-1, Math.min(1, s[a]));
+    return s;
+  }
+}

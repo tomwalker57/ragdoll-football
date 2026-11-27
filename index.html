@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ragdoll Football</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; color: #fff; font-size: 13px; line-height: 1.5;
+      background: rgba(0,0,0,0.45); padding: 10px 14px; border-radius: 8px; pointer-events: none;
+      max-width: 340px; white-space: pre-line;
+    }
+    #status {
+      position: fixed; top: 40%; width: 100%; text-align: center; color: #fff; font-size: 28px;
+      font-weight: 700; text-shadow: 0 2px 6px #000; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">Loading…</div>
+  <div id="status"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
