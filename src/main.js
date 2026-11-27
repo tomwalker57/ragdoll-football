@@ -147,7 +147,7 @@ function drawHud(s, dt) {
   setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
   hud.classList.toggle('hidden', !showControls);
   for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
-  const layerName = { legs: 'LEGS', upper: 'UPPER BODY', body: 'WHOLE BODY', walk: 'WALK' }[controller.layer];
+  const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
   if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
   const hint = hints.update(s, dt);
   if (hintEl.textContent !== hint) hintEl.textContent = hint;

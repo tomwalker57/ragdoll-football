@@ -29,7 +29,8 @@ export class Input {
 
   read() {
     const s = {
-      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, l1: 0, r1: 0, move: false, jump: false,
+      // body = hold L1 (BODY layer), move = hold R1 (walk / jog), jump = X
+      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, move: false, jump: false,
       pressed: { reset: false, assistUp: false, assistDown: false, toggleHelp: false, slower: false, faster: false },
     };
 
@@ -45,9 +46,9 @@ export class Input {
       s.ry = dz(pad.axes[3] || 0);
       const b = (i) => (pad.buttons[i] ? pad.buttons[i].value : 0);
       s.l2 = b(BTN.L2); s.r2 = b(BTN.R2);
-      s.l1 = b(BTN.L1); s.r1 = b(BTN.R1);
-      s.move = b(BTN.CROSS) > 0.5;
-      s.jump = b(BTN.TRIANGLE) > 0.5;
+      s.body = b(BTN.L1) > 0.5;
+      s.move = b(BTN.R1) > 0.5;
+      s.jump = b(BTN.CROSS) > 0.5;
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.toggleHelp = b(BTN.SHARE) > 0.5;
       buttons.slower = b(BTN.LEFT) > 0.5;
@@ -64,9 +65,8 @@ export class Input {
     s.rx += k('KeyL') - k('KeyJ');
     s.l2 = Math.max(s.l2, k('KeyQ'));
     s.r2 = Math.max(s.r2, k('KeyE'));
-    s.l1 = Math.max(s.l1, k('KeyZ'));
-    s.r1 = Math.max(s.r1, k('KeyC'));
-    s.move = s.move || !!(k('ShiftLeft') || k('ShiftRight'));
+    s.body = s.body || !!k('KeyZ');
+    s.move = s.move || !!(k('ShiftLeft') || k('ShiftRight') || k('KeyC'));
     s.jump = s.jump || !!k('Space');
     buttons.reset = buttons.reset || !!k('KeyR');
     buttons.toggleHelp = buttons.toggleHelp || !!k('KeyH');

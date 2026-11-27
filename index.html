@@ -23,7 +23,6 @@
     .sec .ctl { display: grid; grid-template-columns: 74px 1fr; gap: 1px 8px; }
     .sec .ctl div:nth-child(odd) { opacity: 0.75; font-weight: 600; }
     .sec.legs  { border-color: #9aa4b2; }
-    .sec.upper { border-color: #e08a3c; }
     .sec.body  { border-color: #a86fe0; }
     .sec.walk  { border-color: #4cbf63; }
     .sec.active { opacity: 1; background: rgba(255,255,255,0.08); }
@@ -35,7 +34,6 @@
       padding: 6px 14px; border-radius: 999px; pointer-events: none;
       background: rgba(0,0,0,0.5);
     }
-    #mode.upper { background: #b5651d; }
     #mode.body { background: #7a3fb5; }
     #mode.walk { background: #2a7a3a; }
     #hint {
@@ -62,40 +60,32 @@
           <div>L2 / R2</div><div>bend knee (let go to snap the leg straight)</div>
         </div>
       </div>
-      <div class="sec upper" data-layer="upper">
-        <h3>UPPER BODY <span>hold L1</span></h3>
-        <div class="ctl">
-          <div>L stick</div><div>lean torso</div>
-          <div>R stick</div><div>↔ twist shoulders · ↕ nod head</div>
-          <div>L2 / R2</div><div>raise arms</div>
-        </div>
-      </div>
       <div class="sec body" data-layer="body">
-        <h3>WHOLE BODY <span>hold R1</span></h3>
+        <h3>BODY <span>hold L1</span></h3>
         <div class="ctl">
-          <div>L stick</div><div>lean from ankles + hips (in the air: arch / pike)</div>
-          <div>R stick</div><div>↔ turn round</div>
+          <div>L stick</div><div>lean upper body, head follows (headers)</div>
+          <div>R stick</div><div>↕ lean whole body from ankles + hips (air: arch / pike) · ↔ turn</div>
           <div>L2 / R2</div><div>bend knees / tuck</div>
         </div>
       </div>
       <div class="sec walk" data-layer="walk">
-        <h3>WALK <span>hold X</span></h3>
+        <h3>MOVE <span>hold R1</span></h3>
         <div class="ctl">
-          <div>L stick</div><div>move</div>
+          <div>L stick</div><div>walk, push fully to jog</div>
           <div>R stick</div><div>↔ turn</div>
         </div>
       </div>
       <div class="sec">
         <h3>OTHER</h3>
         <div class="ctl">
-          <div>Triangle</div><div>jump: tap = hop, hold = bigger. Lean while jumping to rotate</div>
+          <div>X</div><div>jump: tap = hop, hold = bigger. Lean (L1) while jumping to rotate</div>
           <div>D-pad ↑↓</div><div>balance assist</div>
           <div>D-pad ←→</div><div>game speed</div>
           <div>Options</div><div>reset</div>
           <div>Share</div><div>hide this panel</div>
         </div>
       </div>
-      <div class="small">Keyboard: WASD / IJKL = sticks · Q E = L2 R2 · Z = L1 · C = R1 · Shift = X · Space = jump · 1/2 assist · 9/0 speed · R reset · H hide</div>
+      <div class="small">Keyboard: WASD / IJKL = sticks · Q E = L2 R2 · Z = L1 (body) · Shift = R1 (move) · Space = X (jump) · 1/2 assist · 9/0 speed · R reset · H hide</div>
     </div>
   </div>
   <div id="mode">LEGS</div>

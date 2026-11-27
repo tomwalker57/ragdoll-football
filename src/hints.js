@@ -14,7 +14,7 @@ export class Hints {
     this.hasWalked = false;
     this.hasKicked = false;
     this.hasJumped = false;
-    this.layerTime = { upper: 0, body: 0 };
+    this.layerTime = { body: 0, walk: 0 };
     this.current = null;
     this.lingerLeft = 0;
   }
@@ -40,8 +40,8 @@ export class Hints {
 
     const fallen = this.player.headHeight < 0.7;
     const lean = this.torsoLean();
-    const airborne = !this.player.touchingGround(); // leaning in the air is intended (scissor kicks)
-    const deliberateLean = layer === 'upper' || layer === 'body';
+    const airborne = this.player.airborne; // leaning in the air is intended (scissor kicks)
+    const deliberateLean = layer === 'body';
     // Leg asked to swing high but the foot is still stuck on the grass
     const straightSwing = layer === 'legs' && !s.jump && ['L', 'R'].some((leg) =>
       p['hip' + leg].x > 1.2 && this.player.parts['foot' + leg].body.translation().y < 0.09);
@@ -49,21 +49,17 @@ export class Hints {
     // Highest priority first
     const rules = [
       [fallen, "You're down! Press Options (or R) to get back up."],
-      [layer === 'upper' && this.layerTime.upper < LAYER_INTRO,
-        'UPPER BODY: left stick leans, right stick twists (sideways) and nods the head (up/down), L2/R2 raise the arms.'],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'WHOLE BODY: left stick leans you from the ankles and hips (arch / pike in the air). Jump while leaning to rotate. Right stick turns you round.'],
+        'BODY: left stick leans your upper body (the head follows, for headers). Right stick leans your whole body from the ankles, or turns you.'],
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the left stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the left stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
-      [!this.hasWalked && this.time < 20, 'Hold X (or Shift) + left stick to walk, right stick to turn. Let go of X to control your legs again.'],
+      [!this.hasWalked && this.time < 20, 'Hold R1 (or Shift) + left stick to walk (push fully to jog), right stick to turn.'],
       [this.hasWalked && !this.hasKicked && layer === 'legs',
         'Kick: hold R2, push the right stick up (or out to the side for a side volley), then let go of R2.'],
-      [this.hasKicked && !this.hasJumped && layer === 'legs', 'Jump: tap Triangle (or Space) for a hop, hold it longer for a bigger jump.'],
+      [this.hasKicked && !this.hasJumped && layer === 'legs', 'Jump: tap X (or Space) for a hop, hold it longer for a bigger jump.'],
       [this.hasJumped && this.layerTime.body === 0 && layer === 'legs',
-        'Hold R1 (or C) for WHOLE BODY control: turn round, dive, or spin in the air.'],
-      [this.hasJumped && this.layerTime.body > 0 && this.layerTime.upper === 0 && layer === 'legs',
-        'Hold L1 (or Z) for UPPER BODY control: lean, twist, head the ball, use your arms.'],
+        'Hold L1 (or Z) for BODY control: lean for headers, lean your whole body, turn round. Lean while jumping to rotate.'],
     ];
 
     const active = rules.find(([cond]) => cond);

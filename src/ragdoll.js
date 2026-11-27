@@ -181,7 +181,7 @@ export class Ragdoll {
   assist(level, dt, pelvisTilt = { x: 0, z: 0 }, torsoTilt = { x: 0, z: 0 }, opts = {}) {
     if (level <= 0) return;
     const grounded = this.groundedFeet();
-    const airborne = !this.touchingGround();
+    const airborne = this.airborne;
     const uprightScale = airborne ? 0.2 : 1;
 
     // Don't fight a rotation you earned at take-off (flips, overhead kicks)
@@ -300,6 +300,14 @@ export class Ragdoll {
     return Math.atan2(-f.x, -f.z);
   }
 
+  // Call once per physics step. "Airborne" only counts after a short time off
+  // the ground, so a walking or jogging stride (both feet briefly up) isn't a jump.
+  // supported = true while the walking support is carrying the body.
+  updateContact(dt, supported = false) {
+    this.airTime = supported || this.touchingGround() ? 0 : (this.airTime || 0) + dt;
+    this.airborne = this.airTime > 0.1;
+  }
+
   // True when any part of the body (not just the feet) is on the ground.
   // Used to decide "in the air": lying on your back with your feet up is not flying.
   touchingGround() {
@@ -343,6 +351,8 @@ export class Ragdoll {
       p.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
     this.pose = this.restPose();
+    this.airTime = 0;
+    this.airborne = false;
   }
 
   syncMeshes() {

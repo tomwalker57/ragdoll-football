@@ -26,25 +26,24 @@ should feel earned and funny.
 - "Balance assist" is an optional helper torque keeping pelvis/torso upright. It's adjustable and should be able to fade to zero for expert play.
 
 ## Controls (PS4 controller via browser Gamepad API, standard mapping)
-Control **layers**: hold a button to change what the sticks do (shown as a coloured badge at the top of the screen). While in UPPER/WHOLE BODY the legs hold their last position, so moves can be chained (raise leg -> R1 rotate back = overhead kick).
+Control **layers**: hold a button to change what the sticks do (shown as a coloured badge at the top of the screen). While in BODY the legs hold their last position, so moves can be chained (raise leg -> L1 lean back = overhead kick). Internally the layers are `legs`, `body`, `walk`.
 - **LEGS (default):** left/right stick = left/right leg (up = swing forward up to ~110 deg, outwards = open the hip up to ~80 deg for side volleys). L2/R2 bend the knees; a lifted leg straightens on its own, so releasing the trigger snaps it through the ball.
-- **Hold L1, UPPER BODY:** left stick = lean torso (fold forward ~75 deg, back ~30 deg, sideways), right stick x = twist shoulders vs hips, right stick y = head nod (headers), L2/R2 = raise arms.
-- **Hold R1, WHOLE BODY:** left stick = lean made *only from joint angles* (ankles + hips + spine, `BODY_LEAN_*` in controller.js). The balance assist steps aside in proportion to the lean (`helpScale`), so a small push is a controlled lean and a full push takes you past your balance point and gravity tips you over. In the air it changes body shape (arch / pike) — no added spin. Right stick x = turn on the spot (shuffle steps).
+- **Hold L1, BODY:** left stick = upper-body lean (back ~40 deg, forward ~60 deg, sideways; `LEAN_*`), head nods along (`HEAD_FOLLOW`) — this is the on-the-ground header. Right stick y = whole-body lean made *only from joint angles* (ankles + hips + spine, `BODY_LEAN_*`); the balance assist steps aside in proportion (`helpScale`), so a small push is a controlled lean and a full push takes you past your balance point and gravity tips you over. In the air right stick y changes body shape (arch / pike) — no added spin. Right stick x = turn on the spot (shuffle steps). L2/R2 = knees / tuck. Arms and head follow automatically (no manual arm/neck control).
+- **Hold R1, MOVE:** left stick = walk, past 75% blends into a jog (up to ~3 m/s; `movement.js` `SPEED`/`STEP_HZ`/`STRIDE` are [walk, jog] pairs). Right stick x = turn. Automatic step cycle in the body's frame, push towards target speed, hip-height support, brake on release. While walking, the body never counts as airborne (the support carries it).
+- **X: jump.** Power = hold time (tap = ~10 cm hop, ~0.7 s hold = ~75 cm hip rise). Works in any layer.
 - **Rule: movement comes from muscles/joints only.** No stick input may push or spin the body directly. The only helpers are the balance assist (which only ever resists falling and never follows the sticks), walking support, the jump's upward help, and the take-off spin below.
-- **Rotation is earned:** at take-off the body's pitch/roll spin is set from the *weight lean* (centre of mass vs feet, `Ragdoll.weightLean`) × jump power (`TAKEOFF_SPIN` in controller.js); this also cancels stray spin from the legs extending. A neutral jump doesn't rotate. Holding an R1 lean while charging a jump lets the weight move off the feet. Tucking (L2/R2 in the air) speeds up a spin physically.
+- **Rotation is earned:** at take-off the body's pitch/roll spin is set from the *weight lean* (centre of mass vs feet, `Ragdoll.weightLean`) × jump power (`TAKEOFF_SPIN` in controller.js); this also cancels stray spin from the legs extending. A neutral jump doesn't rotate. Holding an L1 whole-body lean while charging a jump lets the weight move off the feet. Tucking (L2/R2 in the air) speeds up a spin physically.
+- "Airborne" (`Ragdoll.airborne`) = no body part touching the ground for > 0.1 s (`updateContact`), and never while walking.
 - Controls panel is HTML in `index.html` (sections per layer, the active one highlights); keep it in sync when controls change.
-- "Airborne" = no body part touching the ground (`Ragdoll.touchingGround`), not just "feet off the ground".
-- **Hold X, WALK:** left stick = move (world/camera-relative), right stick x = turn. `src/movement.js`: automatic step cycle in the body's frame, push towards target speed, hip-height support, brake on release.
-- Triangle (Space): jump power = hold time (tap = ~10 cm hop, ~0.7 s hold = ~75 cm hip rise). Works in any layer except walk.
 - D-pad up/down: balance assist more/less. D-pad left/right (9/0): game speed 100/75/50%. Planned: automatic slow-motion when the ball is near (milestone 3+). Options: reset. Share (H): hide/show the controls panel.
-Keyboard: WASD/IJKL = sticks, Q/E = L2/R2, Z = L1, C = R1, Shift = X, Space = Triangle.
+Keyboard: WASD/IJKL = sticks, Q/E = L2/R2, Z = L1 (body), Shift or C = R1 (move), Space = X (jump).
 
 Facing: the controller keeps a `heading` (0 = towards goal). The balance assist turns the pelvis towards it on the ground; in the air the heading follows the body. Camera stays looking at the goal (by design, revisit when the ball arrives).
 
 Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the screen based on what the player is doing (falling, leaning, straight-leg swing, first walk, first kick). A full guided tutorial is planned once the ball exists.
 
 ## Design rules
-- Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles, organised into hold-to-switch layers.
+- Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles, organised into hold-to-switch layers (L1 body, R1 move, X jump).
 - Lots of freedom, not too easy: every football motion (volleys, headers, scissor/overhead kicks, dives) must be achievable with practice; the assist makes basics forgiving but shouldn't do the move for you.
 - Keep the core loop tight: ball crossed in -> one attempt -> score/reset.
 - Original game: no real clubs, players, kits or branding.

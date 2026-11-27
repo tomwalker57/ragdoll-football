@@ -4,8 +4,11 @@
 
 import { STANCE } from './ragdoll.js';
 
-const STEP_HZ = 1.8;    // steps per second per leg at full stick
-const SPEED = 1.4;       // m/s at full stick
+// Walk -> jog: pushing the stick past JOG_FROM blends into a jog
+const JOG_FROM = 0.75;
+const STEP_HZ = [1.8, 2.6];   // steps per second per leg [walk, jog]
+const SPEED = [1.4, 3.0];     // m/s [walk at JOG_FROM, full jog]
+const STRIDE = [0.45, 0.6];   // hip swing (rad) [walk, jog]
 const PUSH = 3.0;        // how firmly the body is pushed towards the target speed (1/s)
 const HIP_HEIGHT = 0.92; // pelvis height held while walking
 
@@ -26,7 +29,11 @@ export class AssistedMovement {
     const stick = Math.min(1, Math.hypot(moveX, moveZ));
     const want = Math.max(stick, 0.6 * Math.min(1, Math.abs(turn)));
     this.amp += (want - this.amp) * Math.min(1, dt * 4);
-    if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * STEP_HZ * (0.5 + 0.5 * this.amp);
+    const jog = Math.max(0, (stick - JOG_FROM) / (1 - JOG_FROM)); // 0 = walk, 1 = full jog
+    this.jog = jog;
+    const hz = STEP_HZ[0] + (STEP_HZ[1] - STEP_HZ[0]) * jog;
+    const stride = STRIDE[0] + (STRIDE[1] - STRIDE[0]) * jog;
+    if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * hz * (0.5 + 0.5 * this.amp);
 
     // Direction of travel relative to the body, scaled by how far the stick is pushed
     // body forward = (-sin h, 0, -cos h), body right = (cos h, 0, -sin h)
@@ -43,7 +50,7 @@ export class AssistedMovement {
       const hip = pose['hip' + leg];
       // swing phase moves the foot from back to front, stance phase pushes it back
       // (walking uses a slightly narrower, taller version of the ready stance)
-      hip.x += (STANCE.hipX * 0.6 + lift * 0.5 + fwd * 0.45 * -c - hip.x) * lerpT;
+      hip.x += (STANCE.hipX * 0.6 + lift * (0.5 + 0.2 * jog) + fwd * stride * -c - hip.x) * lerpT;
       hip.z += (sign * STANCE.hipZ * 0.6 + side * 0.3 * -c - hip.z) * lerpT;
       pose['knee' + leg] += (STANCE.knee * 0.6 - 0.9 * lift - pose['knee' + leg]) * lerpT;
       const ankle = pose['ankle' + leg];
@@ -53,8 +60,12 @@ export class AssistedMovement {
 
     // Push pelvis + torso towards the target ground speed (also acts as a brake)
     const v = this.player.parts.pelvis.body.linvel();
-    const dvx = moveX * SPEED - v.x;
-    const dvz = moveZ * SPEED - v.z;
+    // speed: walk speed up to JOG_FROM, then blend up to jog speed
+    const speed = stick > 1e-3
+      ? (Math.min(stick, JOG_FROM) / JOG_FROM * SPEED[0] + jog * (SPEED[1] - SPEED[0])) / stick
+      : 0;
+    const dvx = moveX * speed - v.x;
+    const dvz = moveZ * speed - v.z;
     const k = this.totalMass * PUSH * dt * 0.5;
     for (const name of ['pelvis', 'torso']) {
       this.player.parts[name].body.applyImpulse({ x: dvx * k, y: 0, z: dvz * k }, true);

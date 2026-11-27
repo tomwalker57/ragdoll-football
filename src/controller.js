@@ -2,13 +2,17 @@
 // then asks the ragdoll's balance assist to help.
 //
 // Control layers (hold a button to change what the sticks do):
-//   nothing  LEGS        left/right stick = left/right leg, L2/R2 = knees
-//   L1       UPPER BODY  left stick = lean torso, right stick = twist (x) + head nod (y), L2/R2 = arms
-//   R1       WHOLE BODY  left stick = lean via ankles/hips/spine (arch/pike in the air), right stick x = turn, L2/R2 = knees
-//   X        WALK        left stick = move, right stick x = turn
-// Triangle = jump (hold to crouch, release) in any layer except walk.
-// While in UPPER / WHOLE BODY the legs hold whatever position they were in,
-// so you can e.g. raise a leg, then switch to R1 and rotate back for an overhead kick.
+//   nothing  LEGS  left/right stick = left/right leg, L2/R2 = knees
+//   L1       BODY  left stick = upper-body lean (head follows),
+//                  right stick y = whole-body lean from ankles + hips (arch / pike in the air),
+//                  right stick x = turn on the spot, L2/R2 = knees / tuck
+//   R1       MOVE  left stick = walk (push fully to jog), right stick x = turn
+// X = jump (tap = hop, hold = bigger), in any layer.
+// While in BODY the legs hold whatever position they were in, so you can e.g.
+// raise a leg, then hold L1 and lean back for an overhead kick.
+// Everything is done with joint angles; the only helpers are the balance
+// assist (which never follows the sticks), walking support, jump help and
+// the take-off spin earned from leaning.
 import { STANCE } from './ragdoll.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -20,12 +24,13 @@ const HIP_BACK = 0.8;  // rad, stick fully down (back-lift / wind-up)
 const HIP_OUT = 1.4;   // rad, stick outwards (open the hip for side volleys, ~80 deg)
 const HIP_IN = 0.35;   // rad, stick across the body
 
-// Upper body range (L1 layer)
-const LEAN_FWD = 1.3, LEAN_BACK = 0.5,LEAN_SIDE = 0.7, TWIST = 0.9, NOD = 0.7;
-// Whole body (R1 layer): lean made only from joint angles (rad at full stick)
+// BODY layer, left stick: upper-body lean (rad at full stick). Back has more
+// range and forward is gentler, for headers from the ground.
+const LEAN_FWD = 0.9, LEAN_BACK = 0.75, LEAN_SIDE = 0.6;
+const HEAD_FOLLOW = 0.45;      // head nods along with the torso lean
+// BODY layer, right stick y: whole-body lean from joint angles (rad at full stick)
 const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
 const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
-const BODY_LEAN_SIDE = 0.25;   // hips + ankles roll for a sideways lean
 const BODY_LEAN_SPINE = 0.35;  // spine joins in
 const TURN_RATE = 2.6;  // rad/s turning on the spot / while walking
 
@@ -67,30 +72,30 @@ export class BodyController {
     const P = this.player;
     const p = P.pose;
     const t = Math.min(1, dt * 14);
-    const layer = s.move ? 'walk' : s.l1 > 0.5 ? 'upper' : s.r1 > 0.5 ? 'body' : 'legs';
+    const layer = s.move ? 'walk' : s.body ? 'body' : 'legs';
     if (layer === 'body' && this.layer !== 'body') {
-      // remember where the legs were, so R1 leans happen on top of that position
+      // remember where the legs were, so body leans happen on top of that position
       this.legHold = {};
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, z: p[j].z };
     }
     this.layer = layer;
-    const airborne = !P.touchingGround();
-    // WHOLE BODY (R1) left stick, done purely with joints:
-    //  on the ground: lean from the ankles + hips + spine (like shifting your weight)
+    P.updateContact(dt, layer === 'walk' && !s.jump);
+    const airborne = P.airborne;
+    // BODY right stick y = whole-body lean, done purely with joints:
+    //  on the ground: lean from the ankles + hips (like shifting your weight)
     //  in the air: change body shape (arch back / pike forward) - no extra spin
-    const leanF = layer === 'body' ? -s.ly : 0; // + = forward
-    const leanR = layer === 'body' ? s.lx : 0;  // + = to the right
+    const leanF = layer === 'body' ? -s.ry : 0; // + = forward
+    const leanR = 0;
     const legLean = (leg) => airborne
       ? { hipX: (leanF > 0 ? 1.0 : 0.6) * leanF, hipZ: 0, ankleX: 0, ankleZ: 0 }
-      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
-          ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: BODY_LEAN_SIDE * leanR };
+      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: 0, ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: 0 };
     // In the air you can't steer your facing; adopt wherever the body points
     // so there's no snap on landing.
     if (airborne) this.heading = P.yaw();
 
     // ---------- legs ----------
     P.legBoost = 1;
-    const jumpHeld = s.jump && layer !== 'walk';
+    const jumpHeld = s.jump;
     const jumpReleased = this.prevJump && !jumpHeld;
     this.prevJump = jumpHeld;
     let turning = 0;
@@ -142,7 +147,7 @@ export class BodyController {
       this.crouch = 0;
       turning = s.rx;
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
-    } else if (layer === 'body' && Math.abs(s.rx) > 0.05 && !airborne) {
+    } else if (layer === 'body' && Math.abs(s.rx) > 0.35 && Math.abs(s.rx) > Math.abs(s.ry) && !airborne) {
       // turn on the spot with little shuffle steps
       this.crouch = 0;
       turning = s.rx;
@@ -165,7 +170,6 @@ export class BodyController {
         p.kneeL = lerp(p.kneeL, clamp(this.kneeBase.L - s.l2 * 1.8, -2.4, 0), t);
         p.kneeR = lerp(p.kneeR, clamp(this.kneeBase.R - s.r2 * 1.8, -2.4, 0), t);
       }
-      // 'upper': legs simply hold
     }
     if (!airborne) this.heading -= turning * TURN_RATE * dt; // stick right = turn right
 
@@ -179,43 +183,37 @@ export class BodyController {
     const abdR = manual * Math.max(0, p.hipR.z - STANCE.hipZ);
 
     // Torso: automatic lean forward over a kick / away from a sideways leg,
-    // plus the player's own lean, twist and head in the UPPER BODY layer
-    let leanX = 0, leanZ = 0, twist = 0, nod = 0;
-    if (layer === 'upper') {
-      leanX = s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD; // stick up = lean forward
-      leanZ = -s.lx * LEAN_SIDE;                             // stick right = lean right
-      twist = -s.rx * TWIST;                                 // stick right = shoulders turn right
-      nod = s.ry * NOD;                                      // stick up = head forward (headers)
-    }
+    // plus, in the BODY layer, the player's upper-body lean (left stick) and
+    // the spine's share of the whole-body lean (right stick)
+    let leanX = 0, leanZ = 0, head = 0;
     if (layer === 'body') {
-      // R1: on the ground the spine joins the lean; in the air it arches / pikes
-      leanX = airborne ? -0.6 * leanF : -BODY_LEAN_SPINE * leanF;
-      leanZ = -BODY_LEAN_SPINE * leanR;
+      const upper = s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD; // stick up = lean forward
+      leanX = upper + (airborne ? -0.6 * leanF : -BODY_LEAN_SPINE * leanF);
+      leanZ = -s.lx * LEAN_SIDE;                                   // stick right = lean right
+      head = HEAD_FOLLOW * upper;                                  // the head follows (headers)
     }
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) + leanX, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
-    p.spine.y = lerp(p.spine.y, twist, t);
-    p.neck.x = lerp(p.neck.x, nod, t);
+    p.spine.y = lerp(p.spine.y, 0, t);
+    p.neck.x = lerp(p.neck.x, head, t);
 
-    // Arms: swing opposite to the kicking leg and spread out for balance;
-    // in the UPPER BODY layer L2/R2 raise them
-    const raiseL = layer === 'upper' ? s.l2 : 0, raiseR = layer === 'upper' ? s.r2 : 0;
+    // Arms: swing opposite to the kicking leg and spread out for balance
     const spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR) + (airborne ? 0.5 : 0);
-    p.shoulderL.x = lerp(p.shoulderL.x, 0.7 * swingR - 0.3 * swingL + 0.4 * raiseL, t);
-    p.shoulderR.x = lerp(p.shoulderR.x, 0.7 * swingL - 0.3 * swingR + 0.4 * raiseR, t);
-    p.shoulderL.z = lerp(p.shoulderL.z, -(spread + 2.2 * raiseL), t);
-    p.shoulderR.z = lerp(p.shoulderR.z, spread + 2.2 * raiseR, t);
+    p.shoulderL.x = lerp(p.shoulderL.x, 0.7 * swingR - 0.3 * swingL, t);
+    p.shoulderR.x = lerp(p.shoulderR.x, 0.7 * swingL - 0.3 * swingR, t);
+    p.shoulderL.z = lerp(p.shoulderL.z, -spread, t);
+    p.shoulderR.z = lerp(p.shoulderR.z, spread, t);
 
     // ---------- balance assist ----------
     // The assist only ever helps you stay up; it never follows the sticks.
     // (The pelvis tilts away from a sideways leg lift so side volleys aren't fought.)
     const pelvisTilt = { x: 0, z: 0.3 * (abdR - abdL) };
     const torsoTilt = { x: p.spine.x, z: pelvisTilt.z + p.spine.z };
-    // While charging a jump with an R1 lean, let the weight actually move off
-    // the feet: that real lean is what becomes rotation at take-off.
+    // While charging a jump with a whole-body lean, let the weight actually move
+    // off the feet: that real lean is what becomes rotation at take-off.
     const leaningJump = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > 0.3;
-    // A deliberate R1 lean makes the assist step aside in proportion, so a
-    // full lean really takes you past your balance point (gravity does the rest).
+    // A deliberate whole-body lean makes the assist step aside in proportion, so
+    // a full lean really takes you past your balance point (gravity does the rest).
     const leanMag = Math.min(1, Math.hypot(leanF, leanR));
     P.assist(assistLevel, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
