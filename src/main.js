@@ -141,6 +141,19 @@ const assistEl = document.getElementById('assist');
 const speedEl = document.getElementById('speed');
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+// Big pop-up when a setting changes
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(text, sub) {
+  toastEl.innerHTML = '';
+  toastEl.append(text);
+  const small = document.createElement('small');
+  small.textContent = sub;
+  toastEl.append(small);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1200);
+}
 function drawHud(s, dt) {
   setText(padEl, input.padName ? `Controller: ${input.padName.slice(0, 38)}` : 'Controller: none (press a button on it)');
   setText(assistEl, `${Math.round(assistLevel * 100)}%`);
@@ -164,11 +177,15 @@ function frame() {
 
   const s = input.read();
   if (s.pressed.reset) { player.reset(); controller.reset(); }
-  if (s.pressed.assistUp) assistLevel = Math.min(1, assistLevel + 0.1);
-  if (s.pressed.assistDown) assistLevel = Math.max(0, assistLevel - 0.1);
+  if (s.pressed.assistUp || s.pressed.assistDown) {
+    assistLevel = Math.round(Math.min(1, Math.max(0, assistLevel + (s.pressed.assistUp ? 0.1 : -0.1))) * 10) / 10;
+    showToast(`Balance assist ${Math.round(assistLevel * 100)}%`, 'D-pad ↑ more help · ↓ less help');
+  }
   if (s.pressed.toggleHelp) showControls = !showControls;
-  if (s.pressed.slower) speedIndex = Math.min(SPEEDS.length - 1, speedIndex + 1);
-  if (s.pressed.faster) speedIndex = Math.max(0, speedIndex - 1);
+  if (s.pressed.slower || s.pressed.faster) {
+    speedIndex = s.pressed.slower ? Math.min(SPEEDS.length - 1, speedIndex + 1) : Math.max(0, speedIndex - 1);
+    showToast(`Game speed ${Math.round(SPEEDS[speedIndex] * 100)}%`, 'D-pad ← slower · → faster');
+  }
 
   while (acc >= STEP) {
     controller.step(s, STEP, assistLevel); // pose targets + balance assist

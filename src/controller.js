@@ -32,7 +32,8 @@ const HEAD_FOLLOW = 0.45;      // head nods along with the torso lean
 const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
 const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
 const BODY_LEAN_SPINE = 0.35;  // spine joins in
-const TURN_RATE = 2.6;  // rad/s turning on the spot / while walking
+const RUN_OUT_TIME = 0.6;      // s of automatic steps after landing a running jump
+const TURN_RATE = 2.6; // rad/s turning on the spot / while walking
 
 // Jump: power = how long Triangle was held (0..1). A tap is a little hop,
 // a full ~0.7 s hold is a big jump. Each setting is [tap, full power].
@@ -41,7 +42,8 @@ const CROUCH_RATE = 1.4;         // power gained per second of holding
 const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
 const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
 const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
-const JUMP_SPEED = [0.7, 1.0]; // m/s upward help (scaled by assist, min 40%)
+const JUMP_SPEED_RUN = [1.6, 2.7]; // running take-off (from the stride, no crouch)
+const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 // Rotation: leaning when you jump turns into spin, like a real take-off.
 const TAKEOFF_SPIN = 10;         // rad/s of spin per radian of lean, at full power
 const TAKEOFF_SPIN_MAX = 6;      // rad/s (a full flip also needs a tuck + air nudge)
@@ -64,6 +66,8 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null;
+    this.inJump = false;
+    this.runOut = 0;
     this.heading = 0;
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee };
   }
@@ -79,8 +83,22 @@ export class BodyController {
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, z: p[j].z };
     }
     this.layer = layer;
-    P.updateContact(dt, layer === 'walk' && !s.jump);
+    // A jump is "in progress" from take-off until the body touches down again
+    if (this.inJump) {
+      this.inJumpTime += dt;
+      if (!P.touchingGround()) this.leftGround = true;
+      else if ((this.leftGround && this.jumpTimer <= 0) || this.inJumpTime > 0.5) {
+        this.inJump = false;
+        // landing with speed: run it out for a few steps instead of tripping
+        const v = P.parts.pelvis.body.linvel();
+        if (Math.hypot(v.x, v.z) > 1) this.runOut = RUN_OUT_TIME;
+      }
+    }
+    // While walking (and not jumping) the walking support carries the body,
+    // so a stride with both feet up never counts as being in the air.
+    P.updateContact(dt, (layer === 'walk' || this.runOut > 0) && !this.inJump);
     const airborne = P.airborne;
+    this.movement.noBrake = this.inJump || s.jump; // keep momentum through a jump
     // BODY right stick y = whole-body lean, done purely with joints:
     //  on the ground: lean from the ankles + hips (like shifting your weight)
     //  in the air: change body shape (arch back / pike forward) - no extra spin
@@ -111,6 +129,8 @@ export class BodyController {
         this.takeoffSpin = null;
       }
       const jp = this.jumpPower;
+      // A running take-off comes from the stride: the legs just carry on
+      if (!this.runningJump) {
       P.legBoost = lerp(JUMP_BOOST[0], JUMP_BOOST[1], jp);
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
@@ -118,9 +138,18 @@ export class BodyController {
         p['knee' + leg] = lerp(JUMP_KNEE[0], JUMP_KNEE[1], jp);
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
+      } // (running jump: the legs keep their stride pose)
+    } else if (jumpHeld && layer === 'walk' && !airborne) {
+      // Running jump: keep running while the jump charges, then take off
+      // from the stride on release, with the whole run-up.
+      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.chargedMoving = true;
+      turning = s.rx;
+      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
     } else if (jumpHeld) {
       // Load up: crouch deeper (more power) the longer it's held
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.chargedMoving = false;
       const c = this.crouch;
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
@@ -136,13 +165,31 @@ export class BodyController {
       this.jumpPower = jp;
       this.jumpTimer = JUMP_TIME;
       // Lean at take-off becomes rotation: lean back = backwards spin, etc.
-      const lean = P.weightLean(this.heading);
+      // Only a lean the whole body agrees on counts: the weight AND the torso
+      // leaning the same way (a running stride moves the weight but not the torso).
+      const wl = P.weightLean(this.heading), tl = P.torsoLean(this.heading);
+      const agree = (a, b) => (Math.sign(a) === Math.sign(b) ? Math.sign(a) * Math.min(Math.abs(a), Math.abs(b)) : 0);
+      const lean = { back: agree(wl.back, tl.back), right: agree(wl.right, tl.right) };
       const spinFrom = (a) => clamp(Math.sign(a) * Math.max(0, Math.abs(a) - LEAN_DEADZONE) * TAKEOFF_SPIN * jp,
         -TAKEOFF_SPIN_MAX, TAKEOFF_SPIN_MAX);
       this.lastTakeoff = { power: jp, leanBack: lean.back, leanRight: lean.right };
       this.takeoffSpin = { pitch: spinFrom(lean.back), roll: spinFrom(lean.right), heading: this.heading };
-      P.launch(lerp(JUMP_SPEED[0], JUMP_SPEED[1], jp) * Math.max(0.4, assistLevel), this.takeoffSpin);
+      this.inJump = true;
+      this.inJumpTime = 0;
+      this.leftGround = false;
+      // running jump if you were moving while it charged (whichever button you let go first)
+      this.runningJump = layer === 'walk' || this.chargedMoving;
+      this.chargedMoving = false;
+      const js = this.runningJump ? JUMP_SPEED_RUN : JUMP_SPEED;
+      P.launch(lerp(js[0], js[1], jp) * Math.max(0.4, assistLevel), this.takeoffSpin);
       this.crouch = 0;
+    } else if (this.runOut > 0 && layer !== 'walk' && !airborne) {
+      // after landing a running jump: a few automatic steps, slowing down
+      this.runOut -= dt;
+      this.crouch = 0;
+      const v = P.parts.pelvis.body.linvel();
+      const f = Math.max(0, this.runOut / RUN_OUT_TIME) / 3; // ease to a stop (3 m/s = full stick)
+      this.movement.update(v.x * f, v.z * f, dt, Math.min(1, dt * 20), this.heading, 0);
     } else if (layer === 'walk') {
       this.crouch = 0;
       turning = s.rx;

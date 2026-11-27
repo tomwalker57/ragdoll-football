@@ -58,32 +58,44 @@ export class AssistedMovement {
       ankle.z += (-sign * STANCE.hipZ * 0.6 - ankle.z) * lerpT;
     }
 
-    // Push pelvis + torso towards the target ground speed (also acts as a brake)
-    const v = this.player.parts.pelvis.body.linvel();
-    // speed: walk speed up to JOG_FROM, then blend up to jog speed
-    const speed = stick > 1e-3
-      ? (Math.min(stick, JOG_FROM) / JOG_FROM * SPEED[0] + jog * (SPEED[1] - SPEED[0])) / stick
-      : 0;
-    const dvx = moveX * speed - v.x;
-    const dvz = moveZ * speed - v.z;
-    const k = this.totalMass * PUSH * dt * 0.5;
-    for (const name of ['pelvis', 'torso']) {
-      this.player.parts[name].body.applyImpulse({ x: dvx * k, y: 0, z: dvz * k }, true);
-    }
+    // Nothing carries you through the air: no push or support while airborne
+    if (this.player.airborne) return;
+    this.carry(moveX, moveZ, dt);
 
     // Hold the hips at walking height so the player doesn't sink into a crouch
     // (only pushes up, never pulls down, and never more than ~1.2x body weight)
     const pelvis = this.player.parts.pelvis.body;
+    const v = pelvis.linvel();
     const y = pelvis.translation().y;
     const up = this.totalMass * (150 * (HIP_HEIGHT - y) - 15 * v.y);
     const support = Math.max(0, Math.min(up, this.totalMass * 12));
     pelvis.applyImpulse({ x: 0, y: support * dt, z: 0 }, true);
   }
 
+  // Keep the body at the speed the stick asks for (pushes pelvis + torso; also
+  // acts as a brake). Used while walking, and while crouching for a running jump
+  // so the run-up isn't lost.
+  carry(moveX, moveZ, dt) {
+    const stick = Math.min(1, Math.hypot(moveX, moveZ));
+    const jog = Math.max(0, (stick - JOG_FROM) / (1 - JOG_FROM));
+    // speed: walk speed up to JOG_FROM, then blend up to jog speed
+    const speed = stick > 1e-3
+      ? (Math.min(stick, JOG_FROM) / JOG_FROM * SPEED[0] + jog * (SPEED[1] - SPEED[0])) / stick
+      : 0;
+    const v = this.player.parts.pelvis.body.linvel();
+    const dvx = moveX * speed - v.x;
+    const dvz = moveZ * speed - v.z;
+    const k = this.totalMass * PUSH * dt * 0.5;
+    for (const name of ['pelvis', 'torso']) {
+      this.player.parts[name].body.applyImpulse({ x: dvx * k, y: 0, z: dvz * k }, true);
+    }
+  }
+
   // Called when not moving: shrinks the step cycle and, just after letting go,
   // brakes the body so the player stops instead of falling forward.
+  // (No braking in the air - a running jump keeps its momentum.)
   idle(dt) {
-    if (this.amp > 0.02) {
+    if (this.amp > 0.02 && !this.player.airborne && !this.noBrake) {
       const v = this.player.parts.pelvis.body.linvel();
       const k = this.totalMass * PUSH * 1.5 * dt * 0.5 * this.amp;
       for (const name of ['pelvis', 'torso']) {
