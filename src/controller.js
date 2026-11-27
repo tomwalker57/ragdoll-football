@@ -335,8 +335,8 @@ export class BodyController {
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
       // Running kick: L2 / R2 take that leg out of the stride and cock it back
       // (longer hold = further + harder); letting go swings it through.
-      this.moveKick('L', s.l2, t);
-      this.moveKick('R', s.r2, t);
+      this.moveKick('L', s.l2, t, speedNow < 1.5);
+      this.moveKick('R', s.r2, t, speedNow < 1.5);
     } else if (layer === 'body' && this.legRaised && Math.abs(s.rx) > 0.35 && Math.abs(s.rx) > Math.abs(s.ry) && !airborne) {
       // A leg is held up: keep it there and hop round on the standing foot
       this.crouch = 0;
@@ -520,9 +520,17 @@ export class BodyController {
     }
   }
 
-  // Running kick in MOVE mode, layered on top of the stride
-  moveKick(leg, trigger, t) {
+  // Running kick in MOVE mode, layered on top of the stride. At walking pace
+  // (slow) it uses the standing kick instead - a swing-through scrapes the grass
+  // when the body isn't carrying the foot forward.
+  moveKick(leg, trigger, t, slow = false) {
     const p = this.player.pose;
+    if (slow) {
+      // (t = 1: set the targets outright - the stride rewrites this leg every step,
+      // so easing towards the cocked position would never get there)
+      if (trigger > 0.1 || this.snap?.[leg]?.time > 0 || (this.prevTrig?.[leg] ?? 0) > 0.5) this.manualLeg(leg, 0, 0, trigger, 1);
+      return;
+    }
     const charge = this.kickCharge(leg, trigger);
     if (this.snapKick(leg, trigger, p['hip' + leg], RUN_KICK_SWING)) return;
     if (trigger > 0.3) {

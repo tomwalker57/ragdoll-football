@@ -11,7 +11,7 @@ import { ATTRIBUTES as A } from './attributes.js';
 const JOG_FROM = 0.75;
 // Real runners: ~1.4-1.6 strides per second per leg, with long strides
 const STEP_HZ = [1.0, 1.45, 1.6];  // strides per second per leg [walk, jog, sprint]
-const STRIDE = [0.5, 0.8, 0.9];    // hip swing (rad) [walk, jog, sprint]
+const STRIDE = [0.4, 0.5, 0.6];    // hip swing (rad) [walk, jog, sprint] - the knee adds the rest
 const MOMENTUM_BUILD = 0.45;       // per second (x acceleration attribute): ~2 s to full sprint
 const MOMENTUM_LOSE = 0.8;         // per second when easing off
 const MOMENTUM_TURN_LOSE = 2.5;    // per second while turning sharply (/ agility)
@@ -67,12 +67,17 @@ export class AssistedMovement {
       // (walking uses a slightly narrower, taller version of the ready stance)
       // running form: the faster you go, the higher the knee drives and the
       // more the heel kicks up behind you early in the swing
+      // Natural running: the hip swing stays moderate and the knee does a lot
+      // of the work - it folds as the foot comes through (heel tucks up behind
+      // early in the swing), straightens to land, and gives a little on landing.
       const run = jog * this.amp, sprint = m * this.amp;
-      const kneeDrive = lift * (0.5 + 0.35 * run + 0.35 * sprint);
-      const heelKick = (0.9 * run + 0.5 * sprint) * Math.max(0, sn) * Math.max(0, c);
+      const kneeDrive = lift * (0.3 + 0.2 * run + 0.2 * sprint);
+      const swingFold = lift * (0.9 + 0.5 * run + 0.3 * sprint);
+      const heelKick = (0.6 * run + 0.4 * sprint) * Math.max(0, sn) * Math.max(0, c);
+      const landingGive = 0.2 * run * Math.max(0, -sn) * Math.max(0, c);
       hip.x += (STANCE.hipX * 0.6 + SQUAT.hip * squat + kneeDrive + fwd * stride * -c - hip.x) * lerpT;
       hip.z += (sign * STANCE.hipZ * 0.6 + side * 0.3 * -c - hip.z) * lerpT;
-      pose['knee' + leg] += (STANCE.knee * 0.6 + SQUAT.knee * squat - 0.9 * lift - heelKick - pose['knee' + leg]) * lerpT;
+      pose['knee' + leg] += (STANCE.knee * 0.6 + SQUAT.knee * squat - swingFold - heelKick - landingGive - pose['knee' + leg]) * lerpT;
       // push off the toes at the end of the stance phase
       const toePush = -0.35 * run * Math.max(0, -sn) * Math.max(0, -c);
       const ankle = pose['ankle' + leg];
