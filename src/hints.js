@@ -50,7 +50,7 @@ export class Hints {
     const rules = [
       [fallen, "You're down! Press Options (or R) to get back up."],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'BODY: left stick leans your upper body (the head follows, for headers). Right stick leans your whole body from the ankles, or turns you.'],
+        'BODY: left stick leans your upper body (headers). Right stick leans your whole body or turns you - and in the air it flips / rolls you.'],
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the left stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the left stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],

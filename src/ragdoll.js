@@ -186,7 +186,7 @@ export class Ragdoll {
 
     // Don't fight a rotation you earned at take-off (flips, overhead kicks)
     const tw = this.parts.torso.body.angvel();
-    const spinning = airborne && Math.hypot(tw.x, tw.z) > 1.5;
+    const spinning = opts.airControl || (airborne && Math.hypot(tw.x, tw.z) > 1.5);
     const help = opts.helpScale ?? 1; // < 1 while the player deliberately leans
     const uprightK = spinning ? 0 : uprightScale * help;
     const heading = opts.heading ?? 0;
@@ -255,15 +255,27 @@ export class Ragdoll {
     }
   }
 
+  // Current whole-body rotation speed (rad/s) relative to a heading, measured
+  // on the pelvis: pitch + = rotating backwards, roll + = rolling right.
+  getSpin(heading = 0) {
+    const w = this.parts.pelvis.body.angvel();
+    const right = { x: Math.cos(heading), z: -Math.sin(heading) };
+    const fwd = { x: -Math.sin(heading), z: -Math.cos(heading) };
+    return { pitch: w.x * right.x + w.z * right.z, roll: w.x * fwd.x + w.z * fwd.z };
+  }
+
+  // Nudge the whole body's rotation towards a target (fraction k of the gap per call)
+  steerSpin(target, heading, k) {
+    const cur = this.getSpin(heading);
+    const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
+    const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
+    this.addSpin(right.multiplyScalar((target.pitch - cur.pitch) * k).add(fwd.multiplyScalar((target.roll - cur.roll) * k)));
+  }
+
   // Set the whole body's forward/back (pitch) and sideways (roll) rotation
   // speed, in rad/s relative to a heading, leaving yaw alone.
   setSpin(pitch, roll, heading = 0) {
-    const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
-    const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
-    const w = this.parts.torso.body.angvel();
-    const wv = new THREE.Vector3(w.x, w.y, w.z);
-    const dp = pitch - wv.dot(right), dr = roll - wv.dot(fwd);
-    this.addSpin(right.multiplyScalar(dp).add(fwd.multiplyScalar(dr)));
+    this.steerSpin({ pitch, roll }, heading, 1);
   }
 
   // How far the whole body's weight leans away from the feet (rad), relative

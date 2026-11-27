@@ -23,6 +23,12 @@ const HIP_FWD = 1.9;   // rad, stick fully up (high swing for volleys)
 const HIP_BACK = 0.8;  // rad, stick fully down (back-lift / wind-up)
 const HIP_OUT = 1.4;   // rad, stick outwards (open the hip for side volleys, ~80 deg)
 const HIP_IN = 0.35;   // rad, stick across the body
+// ...with the knee bent (trigger held): heel kicks, roundhouse, scorpion
+const HIP_BACK_BENT = 1.4;  // rad behind you
+const HIP_IN_BENT = 0.9;    // rad across the body (behind or in front of the standing leg)
+const HIP_TWIST_OUT = 0.7;  // thigh rotation when the bent leg goes out (roundhouse: shin leads)
+const HIP_TWIST_IN = 0.5;   // ...when it comes across
+const HIP_TWIST_BACK = 0.5; // ...when it goes behind (heel / sole faces the ball)
 
 // BODY layer, left stick: upper-body lean (rad at full stick). Back has more
 // range and forward is gentler, for headers from the ground.
@@ -32,7 +38,14 @@ const HEAD_FOLLOW = 0.45;      // head nods along with the torso lean
 const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
 const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
 const BODY_LEAN_SPINE = 0.35;  // spine joins in
-const RUN_OUT_TIME = 0.6;      // s of automatic steps after landing a running jump
+// Air control in BODY mode (right stick)
+const AIR_FLIP_ACCEL = 17;  // rad/s^2 of pitch rotation built at full stick
+                            // (stick alone ~3/4 flip; a full flip also needs the take-off lean)
+const AIR_ROLL_ACCEL = 12;  // rad/s^2 of roll
+const AIR_FLIP_MAX = 10;    // rad/s cap
+const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
+                            // torso moves (headers) don't tip the legs the other way
+const RUN_OUT_TIME = 0.6;     // s of automatic steps after landing a running jump
 const TURN_RATE = 2.6; // rad/s turning on the spot / while walking
 
 // Jump: power = how long Triangle was held (0..1). A tap is a little hop,
@@ -42,11 +55,11 @@ const CROUCH_RATE = 1.4;         // power gained per second of holding
 const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
 const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
 const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
-const JUMP_SPEED_RUN = [1.6, 2.7]; // running take-off (from the stride, no crouch)
+const JUMP_SPEED_RUN = [1.6, 3.8]; // running take-off (from the stride, no crouch)
 const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 // Rotation: leaning when you jump turns into spin, like a real take-off.
-const TAKEOFF_SPIN = 10;         // rad/s of spin per radian of lean, at full power
-const TAKEOFF_SPIN_MAX = 6;      // rad/s (a full flip also needs a tuck + air nudge)
+const TAKEOFF_SPIN = 16;         // rad/s of spin per radian of lean, at full power
+const TAKEOFF_SPIN_MAX = 7;     // rad/s (a full flip also needs a tuck + air nudge)
 const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (normal wobble)
 
 export class BodyController {
@@ -105,11 +118,12 @@ export class BodyController {
     const leanF = layer === 'body' ? -s.ry : 0; // + = forward
     const leanR = 0;
     const legLean = (leg) => airborne
-      ? { hipX: (leanF > 0 ? 1.0 : 0.6) * leanF, hipZ: 0, ankleX: 0, ankleZ: 0 }
+      ? { hipX: 0, hipZ: 0, ankleX: 0, ankleZ: 0 }
       : { hipX: -BODY_LEAN_HIP * leanF, hipZ: 0, ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: 0 };
-    // In the air you can't steer your facing; adopt wherever the body points
-    // so there's no snap on landing.
-    if (airborne) this.heading = P.yaw();
+    // In the air the facing is frozen (reading it mid-flip would jump 180 deg
+    // when upside down); on landing adopt wherever the body points, so there's no snap.
+    if (airborne) this.wasAirborne = true;
+    else if (this.wasAirborne) { this.heading = P.yaw(); this.wasAirborne = false; }
 
     // ---------- legs ----------
     P.legBoost = 1;
@@ -121,11 +135,12 @@ export class BodyController {
     if (this.jumpTimer > 0) {
       // Take-off: legs extend with a push from the toes
       this.jumpTimer -= dt;
-      if (this.jumpTimer <= 0 && this.takeoffSpin) {
+      if ((this.jumpTimer <= 0 || !P.touchingGround()) && this.takeoffSpin) {
         // End of take-off: the body leaves the ground rotating exactly as much
         // as the weight lean earned (cancels the stray spin from the legs extending)
         const ts = this.takeoffSpin;
         P.setSpin(ts.pitch, ts.roll, ts.heading);
+        this.airSpin = { pitch: ts.pitch, roll: ts.roll }; // air control starts from the earned spin
         this.takeoffSpin = null;
       }
       const jp = this.jumpPower;
@@ -145,7 +160,8 @@ export class BodyController {
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
       this.chargedMoving = true;
       turning = s.rx;
-      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning);
+      // crouched run, deeper the longer X is held
+      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning, this.crouch);
     } else if (jumpHeld) {
       // Load up: crouch deeper (more power) the longer it's held
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
@@ -220,6 +236,24 @@ export class BodyController {
     }
     if (!airborne) this.heading -= turning * TURN_RATE * dt; // stick right = turn right
 
+    // ---------- air control (BODY layer, in the air) ----------
+    // Right stick builds whole-body rotation gradually (up = front flip, down =
+    // backflip, sideways = roll). With the stick centred the current rotation
+    // is held, so the rotation earned at take-off is kept and swinging the
+    // torso (left stick, headers) doesn't tip the whole body the other way.
+    // (starts the moment the feet leave the ground on a jump, once the take-off spin is set)
+    const inAir = airborne || (this.inJump && !this.takeoffSpin && !P.touchingGround());
+    if (inAir) {
+      if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading);
+      if (layer === 'body') {
+        this.airSpin.pitch = clamp(this.airSpin.pitch + s.ry * AIR_FLIP_ACCEL * dt, -AIR_FLIP_MAX, AIR_FLIP_MAX);
+        this.airSpin.roll = clamp(this.airSpin.roll + s.rx * AIR_ROLL_ACCEL * dt, -AIR_FLIP_MAX, AIR_FLIP_MAX);
+        P.steerSpin(this.airSpin, this.heading, Math.min(1, AIR_HOLD * dt));
+      }
+    } else {
+      this.airSpin = null;
+    }
+
     // ---------- automatic counterbalance (torso + arms) ----------
     // Only for manual leg moves (kicks, volleys); walking and jumping have
     // their own body shape.
@@ -228,6 +262,10 @@ export class BodyController {
     const swingR = manual * Math.max(0, p.hipR.x - STANCE.hipX);
     const abdL = manual * Math.max(0, -p.hipL.z - STANCE.hipZ); // how far each leg is opened outwards
     const abdR = manual * Math.max(0, p.hipR.z - STANCE.hipZ);
+    // leg taken far behind (scorpion / heel kick): torso tips forward to balance it
+    const backL = manual * Math.max(0, STANCE.hipX - 0.2 - p.hipL.x);
+    const backR = manual * Math.max(0, STANCE.hipX - 0.2 - p.hipR.x);
+    if (layer !== 'legs') { p.hipL.y = lerp(p.hipL.y, 0, t); p.hipR.y = lerp(p.hipR.y, 0, t); }
 
     // Torso: automatic lean forward over a kick / away from a sideways leg,
     // plus, in the BODY layer, the player's upper-body lean (left stick) and
@@ -235,11 +273,12 @@ export class BodyController {
     let leanX = 0, leanZ = 0, head = 0;
     if (layer === 'body') {
       const upper = s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD; // stick up = lean forward
-      leanX = upper + (airborne ? -0.6 * leanF : -BODY_LEAN_SPINE * leanF);
+      // (in the air the right stick rotates the whole body instead - see airControl)
+      leanX = upper + (airborne ? 0 : -BODY_LEAN_SPINE * leanF);
       leanZ = -s.lx * LEAN_SIDE;                                   // stick right = lean right
       head = HEAD_FOLLOW * upper;                                  // the head follows (headers)
     }
-    p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) + leanX, t);
+    p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, 0, t);
     p.neck.x = lerp(p.neck.x, head, t);
@@ -266,6 +305,8 @@ export class BodyController {
       heading: this.heading,
       helpScale: layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
       keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !leaningJump,
+      // rotating on purpose in the air (BODY layer): don't pull upright
+      airControl: inAir && layer === 'body',
     });
   }
 
@@ -276,11 +317,19 @@ export class BodyController {
     const fwd = -stickY;
     const mag = Math.min(1, Math.hypot(out, fwd));
 
-    const pitch = fwd > 0 ? fwd * HIP_FWD : fwd * HIP_BACK;
-    const abd = out > 0 ? out * HIP_OUT : out * HIP_IN;
+    // With the knee bent (trigger held) the leg can go much further behind and
+    // across the body, and the thigh twists so the heel / shin leads:
+    // sweep the stick round for a roundhouse, back + across for a scorpion / heel flick.
+    const bent = clamp((trigger - 0.2) / 0.6, 0, 1);
+    const backMax = lerp(HIP_BACK, HIP_BACK_BENT, bent);
+    const inMax = lerp(HIP_IN, HIP_IN_BENT, bent);
+    const pitch = fwd > 0 ? fwd * HIP_FWD : fwd * backMax;
+    const abd = out > 0 ? out * HIP_OUT : out * inMax;
     const hip = p['hip' + leg];
-    hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch, -0.7, 2.0), t);
-    hip.z = lerp(hip.z, sign * clamp(STANCE.hipZ + abd, -0.3, 1.5), t);
+    hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch, -1.5, 2.0), t);
+    hip.z = lerp(hip.z, sign * clamp(STANCE.hipZ + abd, -1.1, 1.5), t);
+    const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
+    hip.y = lerp(hip.y, sign * twist, t);
 
     // A lifted leg straightens by itself (so releasing the trigger snaps it
     // through the ball); the trigger bends it.

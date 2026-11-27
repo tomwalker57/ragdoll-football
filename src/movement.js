@@ -11,6 +11,8 @@ const SPEED = [1.4, 3.0];     // m/s [walk at JOG_FROM, full jog]
 const STRIDE = [0.45, 0.6];   // hip swing (rad) [walk, jog]
 const PUSH = 3.0;        // how firmly the body is pushed towards the target speed (1/s)
 const HIP_HEIGHT = 0.92; // pelvis height held while walking
+// Crouched run (holding X on the move): extra joint bend + lower hips at full squat
+const SQUAT = { hip: 0.35, knee: -0.6, ankle: 0.3, drop: 0.16 };
 
 export class AssistedMovement {
   constructor(player) {
@@ -24,7 +26,8 @@ export class AssistedMovement {
   // heading: the way the body faces (rad), turn: -1..1 turning input (adds
   // shuffle steps so the feet follow when turning on the spot).
   // Writes leg targets into player.pose.
-  update(moveX, moveZ, dt, lerpT, heading = 0, turn = 0) {
+  // squat: 0..1, a crouched run (charging a running jump)
+  update(moveX, moveZ, dt, lerpT, heading = 0, turn = 0, squat = 0) {
     const pose = this.player.pose;
     const stick = Math.min(1, Math.hypot(moveX, moveZ));
     const want = Math.max(stick, 0.6 * Math.min(1, Math.abs(turn)));
@@ -50,24 +53,25 @@ export class AssistedMovement {
       const hip = pose['hip' + leg];
       // swing phase moves the foot from back to front, stance phase pushes it back
       // (walking uses a slightly narrower, taller version of the ready stance)
-      hip.x += (STANCE.hipX * 0.6 + lift * (0.5 + 0.2 * jog) + fwd * stride * -c - hip.x) * lerpT;
+      hip.x += (STANCE.hipX * 0.6 + SQUAT.hip * squat + lift * (0.5 + 0.2 * jog) + fwd * stride * -c - hip.x) * lerpT;
       hip.z += (sign * STANCE.hipZ * 0.6 + side * 0.3 * -c - hip.z) * lerpT;
-      pose['knee' + leg] += (STANCE.knee * 0.6 - 0.9 * lift - pose['knee' + leg]) * lerpT;
+      pose['knee' + leg] += (STANCE.knee * 0.6 + SQUAT.knee * squat - 0.9 * lift - pose['knee' + leg]) * lerpT;
       const ankle = pose['ankle' + leg];
-      ankle.x += (STANCE.ankleX * 0.6 - ankle.x) * lerpT;
+      ankle.x += (STANCE.ankleX * 0.6 + SQUAT.ankle * squat - ankle.x) * lerpT;
       ankle.z += (-sign * STANCE.hipZ * 0.6 - ankle.z) * lerpT;
     }
 
     // Nothing carries you through the air: no push or support while airborne
     if (this.player.airborne) return;
     this.carry(moveX, moveZ, dt);
+    const hipHeight = HIP_HEIGHT - SQUAT.drop * squat;
 
     // Hold the hips at walking height so the player doesn't sink into a crouch
     // (only pushes up, never pulls down, and never more than ~1.2x body weight)
     const pelvis = this.player.parts.pelvis.body;
     const v = pelvis.linvel();
     const y = pelvis.translation().y;
-    const up = this.totalMass * (150 * (HIP_HEIGHT - y) - 15 * v.y);
+    const up = this.totalMass * (150 * (hipHeight - y) - 15 * v.y);
     const support = Math.max(0, Math.min(up, this.totalMass * 12));
     pelvis.applyImpulse({ x: 0, y: support * dt, z: 0 }, true);
   }
