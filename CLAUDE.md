@@ -23,13 +23,16 @@ should feel earned and funny.
 - "Balance assist" is an optional helper torque keeping pelvis/torso upright. It's adjustable and should be able to fade to zero for expert play.
 
 ## Controls (PS4 controller via browser Gamepad API, standard mapping)
+- Hold X + left stick: assisted walking (`src/movement.js` — automatic step cycle, a push towards the target speed, and hip-height support). Releasing X returns the legs to manual control. Walking is deliberately easy; the skill is in striking.
 - Left stick: left hip (up = swing leg forward, sideways = out/in)
 - Right stick: right hip
 - L2 / R2: bend left / right knee (analog)
 - L1 / R1: lean torso back / forward
 - D-pad up/down: balance assist more/less
 - Options: reset
-Keyboard fallback is listed in the on-screen HUD.
+Keyboard fallback is listed in the on-screen HUD (Shift = X).
+
+Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the screen based on what the player is doing (falling, leaning, straight-leg swing, first walk, first kick). A full guided tutorial is planned once the ball exists.
 
 ## Design rules
 - Controls stay grouped by joint (hip, knee, ankle, torso, neck, arms), not individual muscles.

@@ -29,7 +29,7 @@ export class Input {
 
   read() {
     const s = {
-      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, l1: 0, r1: 0,
+      lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, l1: 0, r1: 0, move: false,
       pressed: { reset: false, assistUp: false, assistDown: false },
     };
 
@@ -46,6 +46,7 @@ export class Input {
       const b = (i) => (pad.buttons[i] ? pad.buttons[i].value : 0);
       s.l2 = b(BTN.L2); s.r2 = b(BTN.R2);
       s.l1 = b(BTN.L1); s.r1 = b(BTN.R1);
+      s.move = b(BTN.CROSS) > 0.5;
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.assistUp = b(BTN.UP) > 0.5;
       buttons.assistDown = b(BTN.DOWN) > 0.5;
@@ -61,6 +62,7 @@ export class Input {
     s.r2 = Math.max(s.r2, k('KeyE'));
     s.l1 = Math.max(s.l1, k('KeyZ'));
     s.r1 = Math.max(s.r1, k('KeyC'));
+    s.move = s.move || !!(k('ShiftLeft') || k('ShiftRight'));
     buttons.reset = buttons.reset || !!k('KeyR');
     buttons.assistUp = buttons.assistUp || !!k('Digit2');
     buttons.assistDown = buttons.assistDown || !!k('Digit1');

@@ -1,0 +1,62 @@
+// Assisted movement: while the move button is held, the legs run an automatic
+// stepping cycle and a gentle push carries the body in the stick direction.
+// Let go of the button and the legs are back under full manual control.
+
+const STEP_HZ = 1.8;     // steps per second per leg at full stick
+const SPEED = 1.4;       // m/s at full stick
+const PUSH = 3.0;        // how firmly the body is pushed towards the target speed (1/s)
+const HIP_HEIGHT = 0.95; // pelvis height held while walking (standing is 1.0)
+
+export class AssistedMovement {
+  constructor(player) {
+    this.player = player;
+    this.phase = 0;
+    this.amp = 0;   // 0..1, how big the steps are right now
+    this.totalMass = Object.values(player.parts).reduce((m, p) => m + p.body.mass(), 0);
+  }
+
+  // s: input state (uses lx, ly). Writes leg targets into player.pose.
+  update(s, dt, lerpT) {
+    const pose = this.player.pose;
+    const stick = Math.min(1, Math.hypot(s.lx, s.ly));
+    this.amp += (stick - this.amp) * Math.min(1, dt * 4);
+    if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * STEP_HZ * (0.5 + 0.5 * this.amp);
+
+    // Direction of travel, scaled by how far the stick is pushed
+    const fwd = stick > 1e-3 ? (-s.ly / stick) * this.amp : 0; // + = towards goal
+    const side = stick > 1e-3 ? (s.lx / stick) * this.amp : 0; // + = player's right
+
+    for (const [leg, offset] of [['L', 0], ['R', Math.PI]]) {
+      const sn = Math.sin(this.phase + offset);
+      const c = Math.cos(this.phase + offset);
+      const lift = Math.max(0, sn) * this.amp;   // foot in the air for half the cycle
+      const hip = pose['hip' + leg];
+      // swing phase moves the foot from back to front, stance phase pushes it back
+      hip.x += (lift * 0.5 + fwd * 0.45 * -c - hip.x) * lerpT;
+      hip.z += (side * 0.3 * -c - hip.z) * lerpT;
+      pose['knee' + leg] += (-0.9 * lift - pose['knee' + leg]) * lerpT;
+    }
+
+    // Push pelvis + torso towards the target ground speed (also acts as a brake)
+    const v = this.player.parts.pelvis.body.linvel();
+    const dvx = s.lx * SPEED - v.x;
+    const dvz = s.ly * SPEED - v.z;
+    const k = this.totalMass * PUSH * dt * 0.5;
+    for (const name of ['pelvis', 'torso']) {
+      this.player.parts[name].body.applyImpulse({ x: dvx * k, y: 0, z: dvz * k }, true);
+    }
+
+    // Hold the hips at walking height so the player doesn't sink into a crouch
+    // (only pushes up, never pulls down, and never more than ~1.2x body weight)
+    const pelvis = this.player.parts.pelvis.body;
+    const y = pelvis.translation().y;
+    const up = this.totalMass * (60 * (HIP_HEIGHT - y) - 10 * v.y);
+    const support = Math.max(0, Math.min(up, this.totalMass * 12));
+    pelvis.applyImpulse({ x: 0, y: support * dt, z: 0 }, true);
+  }
+
+  // Called when not moving, so the next step cycle starts small
+  idle(dt) {
+    this.amp += (0 - this.amp) * Math.min(1, dt * 6);
+  }
+}
