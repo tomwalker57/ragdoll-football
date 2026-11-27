@@ -9,8 +9,9 @@ import { ATTRIBUTES as A } from './attributes.js';
 // fully in a straight line builds momentum towards a sprint; turning sharply or
 // easing off loses it. Speeds come from the player's attributes.
 const JOG_FROM = 0.75;
-const STEP_HZ = [1.8, 2.6, 3.3];   // steps per second per leg [walk, jog, sprint]
-const STRIDE = [0.45, 0.6, 0.75];  // hip swing (rad) [walk, jog, sprint]
+// Real runners: ~1.4-1.6 strides per second per leg, with long strides
+const STEP_HZ = [1.0, 1.45, 1.6];  // strides per second per leg [walk, jog, sprint]
+const STRIDE = [0.5, 0.8, 0.9];    // hip swing (rad) [walk, jog, sprint]
 const MOMENTUM_BUILD = 0.45;       // per second (x acceleration attribute): ~2 s to full sprint
 const MOMENTUM_LOSE = 0.8;         // per second when easing off
 const MOMENTUM_TURN_LOSE = 2.5;    // per second while turning sharply (/ agility)
@@ -104,7 +105,7 @@ export class AssistedMovement {
       shoulderL: swing * c,    // left arm forward as the right leg comes through
       shoulderR: -swing * c,
       elbow: 0.4 + 0.9 * run + 0.3 * sprint,
-      lean: -(0.08 * this.amp + 0.12 * run + 0.15 * sprint),
+      lean: -(0.03 * this.amp + 0.05 * run + 0.07 * sprint), // real runners lean only ~5-10 deg
     };
   }
 
@@ -143,6 +144,16 @@ export class AssistedMovement {
     const k = this.totalMass * PUSH * dt * 0.5;
     for (const name of ['pelvis', 'torso']) {
       this.player.parts[name].body.applyImpulse({ x: dvx * k, y: 0, z: dvz * k }, true);
+    }
+  }
+
+  // Push the body towards a ground velocity (used to carry momentum on when
+  // switching from running to leg / body control)
+  pushTowards(vx, vz, dt) {
+    const v = this.player.parts.pelvis.body.linvel();
+    const k = this.totalMass * PUSH * dt * 0.5;
+    for (const name of ['pelvis', 'torso']) {
+      this.player.parts[name].body.applyImpulse({ x: (vx - v.x) * k, y: 0, z: (vz - v.z) * k }, true);
     }
   }
 
