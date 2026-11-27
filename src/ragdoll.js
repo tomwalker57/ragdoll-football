@@ -90,7 +90,9 @@ export class Ragdoll {
     mesh.receiveShadow = true;
     this.scene.add(mesh);
 
-    this.parts[name] = { body, mesh, start: pos.slice() };
+    // smallest half-size of the part, used to tell when it's resting on the ground
+    const reach = shape.type === 'box' ? Math.min(shape.hx, shape.hy, shape.hz) : shape.r;
+    this.parts[name] = { body, mesh, start: pos.slice(), reach };
   }
 
   addJoint(name, a, b, anchor, type, gainKey) {
@@ -179,11 +181,14 @@ export class Ragdoll {
   assist(level, dt, pelvisTilt = { x: 0, z: 0 }, torsoTilt = { x: 0, z: 0 }, opts = {}) {
     if (level <= 0) return;
     const grounded = this.groundedFeet();
-    const airborne = grounded.length === 0;
+    const airborne = !this.touchingGround();
     const uprightScale = airborne ? 0.2 : 1;
 
     // While spinning in the air on purpose, don't fight it at all
-    const spinning = airborne && opts.airSpin;
+    // (also when already rotating fast, e.g. after a spinning take-off)
+    const tw = this.parts.torso.body.angvel();
+    const rotatingFast = Math.hypot(tw.x, tw.z) > 1.5;
+    const spinning = airborne && (opts.airSpin || rotatingFast);
     const uprightK = spinning ? 0 : uprightScale * (opts.tiltStrength ?? 1);
     const heading = opts.heading ?? 0;
     const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
@@ -218,11 +223,11 @@ export class Ragdoll {
       body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
 
-    if (spinning) this.airSpin(opts.airSpin, dt, Math.max(0.3, level));
+    if (airborne && opts.airSpin) this.airSpin(opts.airSpin, dt, Math.max(0.3, level));
 
     // Keep the centre of mass over the planted feet (a real player shifts
     // their weight onto the standing leg before kicking)
-    if (opts.keepWeightOverFeet && !airborne) {
+    if (opts.keepWeightOverFeet && grounded.length > 0) {
       const { com, vel } = this.centreOfMass();
       let sx = 0, sz = 0;
       for (const leg of grounded) {
@@ -230,6 +235,12 @@ export class Ragdoll {
         sx += f.x; sz += f.z;
       }
       sx /= grounded.length; sz /= grounded.length;
+      // optional deliberate weight shift (metres, relative to heading): + back, + right
+      if (opts.weightOffset) {
+        const h = opts.heading ?? 0, o = opts.weightOffset;
+        sx += o.back * Math.sin(h) + o.right * Math.cos(h);
+        sz += o.back * Math.cos(h) - o.right * Math.sin(h);
+      }
       const M = this.totalMass;
       let fx = M * level * (20 * (sx - com.x) - 5 * vel.x);
       let fz = M * level * (20 * (sz - com.z) - 5 * vel.z);
@@ -240,20 +251,23 @@ export class Ragdoll {
     }
   }
 
-  // Gameplay "air control": rotate the whole body as one piece around its
-  // centre of mass (pitch = forwards/backwards flip, roll = sideways).
+  // Gameplay "air control": a gentle nudge to an existing rotation, not a
+  // way to start one. Real spin has to come from the take-off (see launch).
   // input.pitch: +1 = rotate backwards, input.roll: +1 = roll to the right.
   airSpin(input, dt, strength) {
-    const MAX_RATE = 7; // rad/s at full stick
+    const AIR_ACCEL = 2.5; // rad/s^2 at full stick
     const r = this.parts.torso.body.rotation();
     const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-    const target = right.multiplyScalar(input.pitch * MAX_RATE).add(fwd.multiplyScalar(input.roll * MAX_RATE));
-    const w = this.parts.torso.body.angvel();
-    const k = Math.min(1, 10 * dt) * strength;
-    const d = new THREE.Vector3(target.x - w.x, target.y - w.y, target.z - w.z).multiplyScalar(k);
+    const d = right.multiplyScalar(input.pitch).add(fwd.multiplyScalar(input.roll))
+      .multiplyScalar(AIR_ACCEL * dt * strength);
+    this.addSpin(d);
+  }
 
+  // Add a rotation (rad/s, world axis vector) to the whole body as one piece,
+  // around its centre of mass.
+  addSpin(d) {
     const { com } = this.centreOfMass();
     for (const p of Object.values(this.parts)) {
       const t = p.body.translation(), v = p.body.linvel(), av = p.body.angvel();
@@ -264,11 +278,56 @@ export class Ragdoll {
     }
   }
 
+  // Set the whole body's forward/back (pitch) and sideways (roll) rotation
+  // speed, in rad/s relative to a heading, leaving yaw alone.
+  setSpin(pitch, roll, heading = 0) {
+    const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
+    const fwd = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
+    const w = this.parts.torso.body.angvel();
+    const wv = new THREE.Vector3(w.x, w.y, w.z);
+    const dp = pitch - wv.dot(right), dr = roll - wv.dot(fwd);
+    this.addSpin(right.multiplyScalar(dp).add(fwd.multiplyScalar(dr)));
+  }
+
+  // How far the whole body's weight leans away from the feet (rad), relative
+  // to a heading: the angle of the line from the planted feet to the centre
+  // of mass. back = + weight behind the feet, right = + weight to the right.
+  // This is what really decides whether a jump makes you rotate.
+  weightLean(heading = 0) {
+    const feet = this.groundedFeet();
+    const use = feet.length ? feet : ['L', 'R'];
+    let fx = 0, fz = 0, fy = 0;
+    for (const leg of use) { const f = this.parts['foot' + leg].body.translation(); fx += f.x; fy += f.y; fz += f.z; }
+    fx /= use.length; fy /= use.length; fz /= use.length;
+    const { com } = this.centreOfMass();
+    const dx = com.x - fx, dy = Math.max(0.2, com.y - fy), dz = com.z - fz;
+    const back = dx * Math.sin(heading) + dz * Math.cos(heading);
+    const right = dx * Math.cos(heading) - dz * Math.sin(heading);
+    return { back: Math.atan2(back, dy), right: Math.atan2(right, dy) };
+  }
+
+  // How far the torso leans relative to a heading (rad): back = + leaning
+  // backwards, right = + leaning to the right.
+  torsoLean(heading = 0) {
+    const r = this.parts.torso.body.rotation();
+    const u = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    const back = u.x * Math.sin(heading) + u.z * Math.cos(heading);
+    const right = u.x * Math.cos(heading) - u.z * Math.sin(heading);
+    return { back: Math.atan2(back, u.y), right: Math.atan2(right, u.y) };
+  }
+
   // Which way the pelvis faces, as a heading angle (0 = towards the goal, -Z)
   yaw() {
     const r = this.parts.pelvis.body.rotation();
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
     return Math.atan2(-f.x, -f.z);
+  }
+
+  // True when any part of the body (not just the feet) is on the ground.
+  // Used to decide "in the air": lying on your back with your feet up is not flying.
+  touchingGround() {
+    if (this.groundedFeet().length) return true;
+    return Object.values(this.parts).some((p) => p.body.translation().y < p.reach + 0.05);
   }
 
   // Which feet are touching (or almost touching) the ground: e.g. ['L', 'R']
@@ -287,11 +346,14 @@ export class Ragdoll {
     return { com, vel };
   }
 
-  // Jump help: give every body part the same extra upward speed
-  launch(upSpeed) {
+  // Jump help: give every body part the same extra upward speed, plus an
+  // optional take-off rotation (spin.pitch + = backwards, spin.roll + = to the
+  // right, in rad/s, relative to spin.heading).
+  launch(upSpeed, spin = null) {
     for (const p of Object.values(this.parts)) {
       p.body.applyImpulse({ x: 0, y: upSpeed * p.body.mass(), z: 0 }, true);
     }
+    if (spin) this.setSpin(spin.pitch, spin.roll, spin.heading ?? 0);
   }
 
   // ---------- helpers ----------

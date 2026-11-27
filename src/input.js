@@ -30,7 +30,7 @@ export class Input {
   read() {
     const s = {
       lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, l1: 0, r1: 0, move: false, jump: false,
-      pressed: { reset: false, assistUp: false, assistDown: false, toggleHelp: false },
+      pressed: { reset: false, assistUp: false, assistDown: false, toggleHelp: false, slower: false, faster: false },
     };
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -50,6 +50,8 @@ export class Input {
       s.jump = b(BTN.TRIANGLE) > 0.5;
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.toggleHelp = b(BTN.SHARE) > 0.5;
+      buttons.slower = b(BTN.LEFT) > 0.5;
+      buttons.faster = b(BTN.RIGHT) > 0.5;
       buttons.assistUp = b(BTN.UP) > 0.5;
       buttons.assistDown = b(BTN.DOWN) > 0.5;
     }
@@ -68,6 +70,8 @@ export class Input {
     s.jump = s.jump || !!k('Space');
     buttons.reset = buttons.reset || !!k('KeyR');
     buttons.toggleHelp = buttons.toggleHelp || !!k('KeyH');
+    buttons.slower = buttons.slower || !!k('Digit9');
+    buttons.faster = buttons.faster || !!k('Digit0');
     buttons.assistUp = buttons.assistUp || !!k('Digit2');
     buttons.assistDown = buttons.assistDown || !!k('Digit1');
 

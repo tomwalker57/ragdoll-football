@@ -29,10 +29,12 @@ should feel earned and funny.
 Control **layers**: hold a button to change what the sticks do (shown as a coloured badge at the top of the screen). While in UPPER/WHOLE BODY the legs hold their last position, so moves can be chained (raise leg -> R1 rotate back = overhead kick).
 - **LEGS (default):** left/right stick = left/right leg (up = swing forward up to ~110 deg, outwards = open the hip up to ~80 deg for side volleys). L2/R2 bend the knees; a lifted leg straightens on its own, so releasing the trigger snaps it through the ball.
 - **Hold L1, UPPER BODY:** left stick = lean torso (fold forward ~75 deg, back ~30 deg, sideways), right stick x = twist shoulders vs hips, right stick y = head nod (headers), L2/R2 = raise arms.
-- **Hold R1, WHOLE BODY:** left stick = tilt the whole body. On the ground a partial push is a controlled lean, a full push commits to a dive/fall. In the air it spins the body around its centre of mass (`Ragdoll.airSpin`, "air control", scaled by assist, min 30%): overhead kicks, bullet headers, flips. Right stick x = turn on the spot (shuffle steps).
+- **Hold R1, WHOLE BODY:** left stick = lean / shift weight. On the ground a partial push is a controlled lean (weight stays over the feet, shifted up to 12 cm), a full push commits to a dive/fall. While charging a jump it shifts weight up to 20 cm without falling. In the air it's only a gentle nudge (`Ragdoll.airSpin`, 2.5 rad/s², can't start a rotation from nothing). Right stick x = turn on the spot (shuffle steps).
+- **Rotation is earned, not given:** at take-off the body's pitch/roll spin is set from the *weight lean* (centre of mass vs feet, `Ragdoll.weightLean`) × jump power (`TAKEOFF_SPIN` in controller.js); this also cancels stray spin from the legs extending. A neutral jump doesn't rotate. Tucking (L2/R2 in the air) speeds up a spin physically. A full flip needs big jump + full lean + tuck + nudge.
+- "Airborne" = no body part touching the ground (`Ragdoll.touchingGround`), not just "feet off the ground".
 - **Hold X, WALK:** left stick = move (world/camera-relative), right stick x = turn. `src/movement.js`: automatic step cycle in the body's frame, push towards target speed, hip-height support, brake on release.
-- Triangle (Space): hold to crouch, release to jump (~0.5 m). Works in any layer except walk.
-- D-pad up/down: balance assist more/less. Options: reset. Share (H): hide/show the controls panel.
+- Triangle (Space): jump power = hold time (tap = ~10 cm hop, ~0.7 s hold = ~75 cm hip rise). Works in any layer except walk.
+- D-pad up/down: balance assist more/less. D-pad left/right (9/0): game speed 100/75/50%. Planned: automatic slow-motion when the ball is near (milestone 3+). Options: reset. Share (H): hide/show the controls panel.
 Keyboard: WASD/IJKL = sticks, Q/E = L2/R2, Z = L1, C = R1, Shift = X, Space = Triangle.
 
 Facing: the controller keeps a `heading` (0 = towards goal). The balance assist turns the pelvis towards it on the ground; in the air the heading follows the body. Camera stays looking at the goal (by design, revisit when the ball arrives).

@@ -40,7 +40,7 @@ export class Hints {
 
     const fallen = this.player.headHeight < 0.7;
     const lean = this.torsoLean();
-    const airborne = this.player.groundedFeet().length === 0; // leaning in the air is intended (scissor kicks)
+    const airborne = !this.player.touchingGround(); // leaning in the air is intended (scissor kicks)
     const deliberateLean = layer === 'upper' || layer === 'body';
     // Leg asked to swing high but the foot is still stuck on the grass
     const straightSwing = layer === 'legs' && !s.jump && ['L', 'R'].some((leg) =>
@@ -52,14 +52,14 @@ export class Hints {
       [layer === 'upper' && this.layerTime.upper < LAYER_INTRO,
         'UPPER BODY: left stick leans, right stick twists (sideways) and nods the head (up/down), L2/R2 raise the arms.'],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'WHOLE BODY: left stick tilts you, and spins you in the air (overhead kicks!). Right stick turns you round.'],
+        'WHOLE BODY: left stick shifts your weight / leans. Jump while leaning to rotate (flips, overhead kicks). Right stick turns you round.'],
       [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the left stick up to lean forward.'],
       [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the left stick back.'],
       [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
       [!this.hasWalked && this.time < 20, 'Hold X (or Shift) + left stick to walk, right stick to turn. Let go of X to control your legs again.'],
       [this.hasWalked && !this.hasKicked && layer === 'legs',
         'Kick: hold R2, push the right stick up (or out to the side for a side volley), then let go of R2.'],
-      [this.hasKicked && !this.hasJumped && layer === 'legs', 'Jump: hold Triangle (or Space) to crouch, let go to spring up.'],
+      [this.hasKicked && !this.hasJumped && layer === 'legs', 'Jump: tap Triangle (or Space) for a hop, hold it longer for a bigger jump.'],
       [this.hasJumped && this.layerTime.body === 0 && layer === 'legs',
         'Hold R1 (or C) for WHOLE BODY control: turn round, dive, or spin in the air.'],
       [this.hasJumped && this.layerTime.body > 0 && this.layerTime.upper === 0 && layer === 'legs',

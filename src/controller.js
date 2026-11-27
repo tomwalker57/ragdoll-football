@@ -24,14 +24,22 @@ const HIP_IN = 0.35;   // rad, stick across the body
 const LEAN_FWD = 1.3, LEAN_BACK = 0.5,LEAN_SIDE = 0.7, TWIST = 0.9, NOD = 0.7;
 // Whole body (R1 layer)
 const BODY_TILT_BACK = 1.2, BODY_TILT_FWD = 1.0, BODY_TILT_SIDE = 0.8;
-const TURN_RATE = 2.6;   // rad/s turning on the spot / while walking
+const WEIGHT_SHIFT = 0.12;        // m the weight moves off-centre with a partial R1 lean
+const WEIGHT_SHIFT_JUMP = 0.2;  // m while charging a jump (sets up flips)
+const TURN_RATE = 2.6;  // rad/s turning on the spot / while walking
 
-// Jump
-const JUMP_TIME = 0.22;   // seconds of explosive leg extension
-const JUMP_BOOST = 1.0;   // leg muscle strength multiplier during take-off
-const JUMP_KNEE = -0.6;   // knee target during take-off (0 = fully straight; straighter = higher)
-const JUMP_SPEED = 0.4;   // m/s upward help at full crouch (scaled by assist, min 40%)
-// Tuned so a full crouch-jump lifts the feet ~0.55 m and lands upright.
+// Jump: power = how long Triangle was held (0..1). A tap is a little hop,
+// a full ~0.7 s hold is a big jump. Each setting is [tap, full power].
+const JUMP_TIME = 0.22;          // seconds of explosive leg extension
+const CROUCH_RATE = 1.4;         // power gained per second of holding
+const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
+const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
+const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
+const JUMP_SPEED = [0.7, 1.0]; // m/s upward help (scaled by assist, min 40%)
+// Rotation: leaning when you jump turns into spin, like a real take-off.
+const TAKEOFF_SPIN = 10;         // rad/s of spin per radian of lean, at full power
+const TAKEOFF_SPIN_MAX = 6;      // rad/s (a full flip also needs a tuck + air nudge)
+const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (normal wobble)
 
 export class BodyController {
   constructor(player, movement) {
@@ -43,15 +51,13 @@ export class BodyController {
     this.jumpTimer = 0;    // >0 during take-off
     this.prevJump = false;
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee }; // knee bend without trigger
-    // tunables (kept on the instance so they can be tweaked live from the console)
-    this.jumpBoost = JUMP_BOOST;
-    this.jumpSpeed = JUMP_SPEED;
-    this.jumpKnee = JUMP_KNEE;
+    this.jumpPower = 0;    // power of the current take-off
   }
 
   reset() {
     this.crouch = 0;
     this.jumpTimer = 0;
+    this.takeoffSpin = null;
     this.heading = 0;
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee };
   }
@@ -62,7 +68,7 @@ export class BodyController {
     const t = Math.min(1, dt * 14);
     const layer = s.move ? 'walk' : s.l1 > 0.5 ? 'upper' : s.r1 > 0.5 ? 'body' : 'legs';
     this.layer = layer;
-    const airborne = P.groundedFeet().length === 0;
+    const airborne = !P.touchingGround();
     // In the air you can't steer your facing; adopt wherever the body points
     // so there's no snap on landing.
     if (airborne) this.heading = P.yaw();
@@ -77,16 +83,24 @@ export class BodyController {
     if (this.jumpTimer > 0) {
       // Take-off: legs extend with a push from the toes
       this.jumpTimer -= dt;
-      P.legBoost = this.jumpBoost;
+      if (this.jumpTimer <= 0 && this.takeoffSpin) {
+        // End of take-off: the body leaves the ground rotating exactly as much
+        // as the weight lean earned (cancels the stray spin from the legs extending)
+        const ts = this.takeoffSpin;
+        P.setSpin(ts.pitch, ts.roll, ts.heading);
+        this.takeoffSpin = null;
+      }
+      const jp = this.jumpPower;
+      P.legBoost = lerp(JUMP_BOOST[0], JUMP_BOOST[1], jp);
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
         p['hip' + leg].x = 0.1; p['hip' + leg].z = sign * STANCE.hipZ;
-        p['knee' + leg] = this.jumpKnee;
+        p['knee' + leg] = lerp(JUMP_KNEE[0], JUMP_KNEE[1], jp);
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
     } else if (jumpHeld) {
-      // Load up: crouch deeper the longer it's held
-      this.crouch = Math.min(1, this.crouch + dt * 3);
+      // Load up: crouch deeper (more power) the longer it's held
+      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
       const c = this.crouch;
       for (const leg of ['L', 'R']) {
         const sign = leg === 'R' ? 1 : -1;
@@ -96,9 +110,17 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + 0.3 * c, t);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ, t);
       }
-    } else if (jumpReleased && this.crouch > 0.25 && !airborne) {
+    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && !airborne) {
+      const jp = this.crouch;
+      this.jumpPower = jp;
       this.jumpTimer = JUMP_TIME;
-      P.launch(this.jumpSpeed * this.crouch * Math.max(0.4, assistLevel));
+      // Lean at take-off becomes rotation: lean back = backwards spin, etc.
+      const lean = P.weightLean(this.heading);
+      const spinFrom = (a) => clamp(Math.sign(a) * Math.max(0, Math.abs(a) - LEAN_DEADZONE) * TAKEOFF_SPIN * jp,
+        -TAKEOFF_SPIN_MAX, TAKEOFF_SPIN_MAX);
+      this.lastTakeoff = { power: jp, leanBack: lean.back, leanRight: lean.right };
+      this.takeoffSpin = { pitch: spinFrom(lean.back), roll: spinFrom(lean.right), heading: this.heading };
+      P.launch(lerp(JUMP_SPEED[0], JUMP_SPEED[1], jp) * Math.max(0.4, assistLevel), this.takeoffSpin);
       this.crouch = 0;
     } else if (layer === 'walk') {
       this.crouch = 0;
@@ -161,9 +183,14 @@ export class BodyController {
     // in the WHOLE BODY layer, wherever the left stick says.
     let tiltX = 0, tiltZ = 0.3 * (abdR - abdL);
     let committed = false; // stick pushed all the way = commit to a dive / fall
+    let weightOffset = null;
     if (layer === 'body') {
       const mag = Math.min(1, Math.hypot(s.lx, s.ly));
-      committed = mag > 0.85 && !airborne;
+      // While charging a jump, R1 shifts your weight over your heels / toes
+      // instead of tipping you over: that weight lean becomes spin at take-off.
+      committed = mag > 0.85 && !airborne && !jumpHeld;
+      const shift = jumpHeld ? WEIGHT_SHIFT_JUMP : WEIGHT_SHIFT;
+      weightOffset = { back: s.ly * shift, right: s.lx * shift * 0.8 };
       // partial push = controlled lean (up to ~0.45 rad), full push = big tilt
       const amount = committed ? 1 : 0.45 / BODY_TILT_BACK;
       const bx = (s.ly > 0 ? s.ly * BODY_TILT_BACK : s.ly * BODY_TILT_FWD) * amount; // stick down = lean back
@@ -175,9 +202,10 @@ export class BodyController {
     P.assist(assistLevel, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
       // a deliberate whole-body lean gets extra strength so you can really tip over
-      tiltStrength: committed ? 3 : 1,
+      tiltStrength: committed ? 2 : 1,
       // big deliberate leans (diving, falling back for an overhead kick) are allowed to leave the feet
       keepWeightOverFeet: layer !== 'walk' && this.jumpTimer <= 0 && !committed,
+      weightOffset,
       // air spin: stick down = rotate backwards, stick right = roll right
       airSpin: layer === 'body' && airborne ? { pitch: s.ly, roll: s.lx } : null,
     });
