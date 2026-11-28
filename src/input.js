@@ -32,7 +32,7 @@ export class Input {
       // default = MOVE (run with the left stick); legs = hold R1 (LEGS layer),
       // body = hold L1 (BODY layer), jump = X
       lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false,
-      pressed: { reset: false, getUp: false, toggleHelp: false, slower: false, faster: false, ballFeet: false, cross: false, prevSit: false, nextSit: false, easy: false },
+      pressed: { reset: false, getUp: false, toggleHelp: false, slower: false, faster: false, ballFeet: false, cross: false, prevSit: false, nextSit: false, easy: false, keeper: false },
     };
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -60,6 +60,7 @@ export class Input {
       buttons.prevSit = b(BTN.UP) > 0.5;   // pick the delivery situation
       buttons.nextSit = b(BTN.DOWN) > 0.5;
       buttons.easy = b(BTN.L3) > 0.5;      // easy mode on / off (press the left stick)
+      buttons.keeper = b(BTN.R3) > 0.5;    // keeper level (press the right stick)
     }
 
     // Keyboard fallback (adds on top of the pad)
@@ -83,6 +84,7 @@ export class Input {
     buttons.prevSit = buttons.prevSit || !!k('Digit2');
     buttons.nextSit = buttons.nextSit || !!k('Digit1');
     buttons.easy = buttons.easy || !!k('KeyV');
+    buttons.keeper = buttons.keeper || !!k('KeyB');
 
     for (const name of Object.keys(buttons)) {
       s.pressed[name] = buttons[name] && !this.prevButtons[name];

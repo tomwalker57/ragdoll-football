@@ -8,6 +8,7 @@ import { BodyController } from './controller.js';
 import { ATTRIBUTES } from './attributes.js';
 import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS } from './deliveries.js';
+import { Keeper, KEEPER_LEVELS } from './keeper.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -129,7 +130,8 @@ function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
 
 // ---------- ball ----------
 const ball = new Ball(RAPIER, world, scene);
-let goals = 0, shots = 0;
+const keeper = new Keeper(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
+let goals = 0, shots = 0, pendingSave = 0;
 let goalCooldown = 0;
 const BALL_TO_FEET = 0.45; // m in front of the hips
 // Goal = the whole ball over the line, between the posts and under the bar
@@ -138,6 +140,7 @@ function checkGoal(dt) {
   const b = ball.pos;
   if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
     goalCooldown = 3;
+    pendingSave = 0; // (he touched it but it still went in)
     const at = deliveries.attempt;
     if (at?.scored) return;
     if (at?.expired) { showToast('Too late', 'it has to go in first time - □ to try again'); return; }
@@ -159,6 +162,7 @@ function crossIn() {
   const at = deliveries.situation.player;
   player.reset(at);
   controller.reset();
+  keeper.reset();
   controller.heading = at.yaw ?? 0;
   movement.momentum = 0; movement.amp = 0;
   deliveries.launch();
@@ -185,9 +189,17 @@ hints.deliveries = deliveries;
 function physicsStep(s) {
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
+  keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
+  keeper.step(STEP);
   world.step();
   checkGoal(STEP);
   deliveries.step(STEP);
+  // the keeper got a hand to a shot: a save, unless it still goes in shortly
+  if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
+  if (pendingSave > 0 && (pendingSave -= STEP) <= 0) {
+    keeper.saves++;
+    if (!simulating) showToast('SAVED!', `the keeper got to it (${keeper.saves})`);
+  }
 }
 
 // ---------- HUD ----------
@@ -202,6 +214,7 @@ const speedEl = document.getElementById('speed');
 const goalsEl = document.getElementById('goals');
 const deliveryEl = document.getElementById('delivery');
 const easyEl = document.getElementById('easy');
+const keeperEl = document.getElementById('keeper');
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Big pop-up when a setting changes
@@ -223,6 +236,7 @@ function drawHud(s, dt) {
   setText(goalsEl, `${goals}`);
   setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
   setText(easyEl, deliveries.easy ? 'on' : 'off');
+  setText(keeperEl, keeper.settings.name);
   hud.classList.toggle('hidden', !showControls);
   for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
   const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
@@ -247,12 +261,16 @@ function frame() {
   controller.timeScale = SPEEDS[speedIndex] * deliveries.slowmo;
 
   const s = input.read();
-  if (s.pressed.reset) { player.reset(); controller.reset(); ballToFeet(); }
+  if (s.pressed.reset) { player.reset(); controller.reset(); keeper.reset(); ballToFeet(); }
   if (s.pressed.ballFeet) ballToFeet();
   if (s.pressed.cross) crossIn();
   if (s.pressed.prevSit || s.pressed.nextSit) {
     const sit = deliveries.select(s.pressed.nextSit ? 1 : -1);
     showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · □ to play it in`);
+  }
+  if (s.pressed.keeper) {
+    keeper.setLevel(keeper.level + 1);
+    showToast(`Keeper: ${keeper.settings.name}`, 'R3 (press the right stick) to change');
   }
   if (s.pressed.easy) {
     deliveries.easy = !deliveries.easy;
@@ -305,7 +323,7 @@ function blankInput() {
   return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false, pressed: {} };
 }
 window.game = {
-  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS,
+  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS,
   get goals() { return goals; },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },

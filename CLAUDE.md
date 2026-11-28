@@ -117,12 +117,19 @@ Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the sc
 - `physicsStep(s)` in main.js is the one step used by both the game loop and `game.sim`; game speed × `deliveries.slowmo`.
 - Measured: easy-mode timed headers from the spot score ~10/18 (hard 0/18 — headers need skill); scripted attempts touch the other situations' balls in 1–5 of 5.
 
+## Goalkeeper (`src/keeper.js`, milestone 5)
+- Not a ragdoll: three kinematic bodies (torso capsule + head, two arms with gloves) in `GROUP_WORLD`, moved with `setNextKinematic*` each physics step (`keeper.step` runs before `world.step`). The ball bounces off him (restitution 0.35).
+- States: `ready` (shades across his line towards the ball, at most `SHADE_MAX` 1.5 m off centre — following a wing cross to his post left the goal open), `dive` (to where the shot crosses his line, limited by `reach` and `diveSpeed`; rolls up to ~80° and stretches his arms past his head; low / high / straight-at-him variants), `down` (lies there a moment), `getup`.
+- Shot reading (`readShot`): ball heading for goal (vz < -3), its flight followed forward WITH bounces to his line (ignoring bounces made him ignore low shots), within the posts ± 0.8 m and under the bar + 0.4. Reacts after `reaction` s. Ignores a delivery until you've touched it (`ignoreBall`, set by main.js).
+- Levels (`KEEPER_LEVELS`, R3 / key B cycles off / easy / medium / hard; default easy): reaction 0.42 / 0.28 / 0.17 s, dive speed 5 / 6.5 / 8 m/s, reach 2.1 / 2.5 / 2.9 m. Tested on 84 shots from 6 m and 10 m: striker scores 60 / 52 / 38.
+- Saves: he touched an on-target shot (`checkSave`: ball near a capsule axis) and it hasn't gone in within 0.8 s → "SAVED!" toast, `keeper.saves`.
+
 ## Milestones
 1. [x] Ragdoll that stands using joint motors (+ balance assist)
 2. [x] Full leg controls (hip, knee, ankle), torso and head
 3. [x] Ball you can kick and head (header aiming still rough)
 4. [ ] Deliveries and reading the ball: 5 delivery situations (header from a right-wing cross, side volley from a left-wing cross, overhead/scissor from a ball dropping over you, low fast cross across the six-yard box for slides/diving headers, knock-down at the edge of the box for a half-volley), predicted flight line + markers (easy mode), camera framing the ball in flight, automatic slow-mo near the ball, header aim help (easy mode)
-5. [ ] Goalkeeper: positions, reacts after a delay, dives; difficulty = reaction time / reach
+5. [x] Goalkeeper: positions, reacts after a delay, dives; difficulty = reaction time / reach (first version)
 6. [ ] Challenge loop: pick a situation, one attempt, score + reset, style points (header / volley / scissor…), streaks, instant replay
 7. [ ] Tutorial and polish: guided tutorial at 50% speed through each layer and situation, attribute upgrades UI, sound, menus
 8. [ ] Later ideas: train / upgrade muscles (attributes) with drills, recreate famous goals, play as the goalkeeper, play as the defender, beat the defender, real match situations
