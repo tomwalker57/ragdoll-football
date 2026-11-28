@@ -256,15 +256,18 @@ export class Ragdoll {
     if (opts.keepWeightOverFeet && grounded.length > 0) {
       const { com, vel } = this.centreOfMass();
       let sx = 0, sz = 0;
-      for (const leg of grounded) {
+      // (opts.feet: balance over these feet only - e.g. the standing leg while
+      // the other one is being moved about, even if it brushes the grass)
+      const over = opts.feet ?? grounded;
+      for (const leg of over) {
         const f = this.parts['foot' + leg].body.translation();
         sx += f.x; sz += f.z;
       }
-      sx /= grounded.length; sz /= grounded.length;
+      sx /= over.length; sz /= over.length;
       const M = this.totalMass;
       let fx = M * level * help * (20 * (sx - com.x) - 5 * vel.x);
       let fz = M * level * help * (20 * (sz - com.z) - 5 * vel.z);
-      const max = M * 6;
+      const max = M * 6 * (opts.comBoost ?? 1);
       const mag = Math.hypot(fx, fz);
       if (mag > max) { fx *= max / mag; fz *= max / mag; }
       this.parts.pelvis.body.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);

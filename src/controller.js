@@ -72,7 +72,11 @@ const SNAP_HIP_HOLD = 3.0;  // hip strength multiplier during the snap, so the t
 const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to full)
 const FIRM_PRESS = 0.95;      // trigger pressure that counts as a firm, full-power press
 const KICK_TAP_POWER = 0.4;  // snap power from a quick tap (full charge = 1)
-const COCK_HIP = 0.5;         // rad the thigh draws back at full charge (ground kicks)
+const CHAMBER_HIP = 0.6;      // rad the thigh lifts at a full trigger squeeze (LEGS / BODY / air)
+const SNAP_FOLLOW = 0.9;      // rad the thigh swings on through a full-power snap kick (follow-through)
+const SNAP_GENTLE = 0.5;      // trigger squeezes below this are gentle: a smaller, softer kick
+const SCISSOR_BACK = 0.7;     // rad the other leg swings back during a kick in the air (scissor)
+const COCK_HIP = 0.5;        // rad the thigh draws back at full charge (ground kicks)
 const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const SWING_KICK_TIME = 0.4;   // s a swing-through (MOVE) kick lasts
 const SWING_KNEE_DELAY = 0.09;
@@ -118,7 +122,11 @@ const STAND_LEG_FREEDOM = 0.25;
 // doesn't knock you over - falling over is what L1 is for
 const LEGS_HELP = 2.0;
 const KICK_MAX_RISE = 0.4; // m/s: the hips can't rise faster than this during a kick from the ground (no hop)
-const LEGS_HOP_DAMP = 12; // 1/s: damps upward bounces of the hips in LEGS (no jump)
+const LEGS_HOP_DAMP = 12;
+const SUPPORT_HIP_HEIGHT = 0.86; // m: hips held up over the standing leg while the other leg moves
+const SUPPORT_KNEE = -0.35;      // the standing leg's knee: a little bend, firm
+const SUPPORT_KNEE_BOOST = 2;
+const SUPPORT_COM_BOOST = 3;    // weight-over-the-standing-foot help is this much stronger on one leg   // ...and stronger // 1/s: damps upward bounces of the hips in LEGS (no jump)
 // △ get up: how long it takes and how hard the balance help pulls you upright
 const GET_UP_TIME = 1.6;
 const GET_UP_HELP = 1;
@@ -225,6 +233,16 @@ export class BodyController {
     // "left = whole you, right = details" feel as MOVE mode. The code below is
     // written in terms of the right stick for whole-body moves, so swap here.
     if (layer === 'body') s = { ...s, lx: s.rx, ly: s.ry, rx: s.lx, ry: s.ly };
+    // All sticks are screen-relative, like MOVE: stick down always means
+    // "towards the camera", up "towards the goal", whichever way he faces.
+    // Turn them into the body's frame (x = his right, y = his backwards) for
+    // the code below. (In the air the facing is frozen, so this stays steady.)
+    if (layer !== 'walk') {
+      const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+      const toBody = (x, y) => [ch * x - sh * y, sh * x + ch * y];
+      const [lx, ly] = toBody(s.lx, s.ly), [rx, ry] = toBody(s.rx, s.ry);
+      s = { ...s, lx, ly, rx, ry };
+    }
     // Let go of the left stick at speed: run it out for a few steps
     const stoppedMoving = layer === 'walk' && (this.prevMoveStick ?? 0) > 0.3 && moveStick < 0.12;
     if (stoppedMoving && !s.jump && speedNow > 1.8) {
@@ -241,11 +259,7 @@ export class BodyController {
     // Running on with L1: the lean stick works like MOVE's (screen directions),
     // so "stick the way you're running" = lean that way whichever way you face.
     // Turn it into the body's frame (forward / right) for the code below.
-    if (layer === 'body' && this.glide && !P.airborne) {
-      const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
-      const fwd = -sh * s.rx - ch * s.ry, right = ch * s.rx - sh * s.ry;
-      s = { ...s, rx: right, ry: -fwd };
-    }
+    // (now done for every stick in LEGS / BODY - see above)
     // Slide: running fast, hold L1 and pull the (controller) left stick back
     // against your run -> lean back and slide in on your run-up
     // (eligibility and slide speed come from the run-up you had when you pressed
@@ -257,7 +271,7 @@ export class BodyController {
     const runUpSpeed = Math.hypot(runUp.x, runUp.z);
     // how far you can lean while running before you go over (less at speed)
     const fallStick = lerp(FALL_STICK[0], FALL_STICK[1], clamp((runUpSpeed - A.jogSpeed * 0.6) / (A.sprintSpeed - A.jogSpeed * 0.6), 0, 1));
-    const canFall = layer === 'body' && !this.slide && !this.dive && !P.airborne && !s.jump && !this.inJump;
+    const canFall = layer === 'body' && !this.slide && !this.dive && !P.airborne && !s.jump && !this.inJump && !(this.getUp > 0) && !this.down;
     // When L1 goes down you're usually still pushing the stick the way you're
     // running - that mustn't count as a dive. A forward dive needs a fresh push:
     // the stick has to come back towards the middle first after pressing L1.
@@ -348,6 +362,20 @@ export class BodyController {
       const pel = P.parts.pelvis.body, v = pel.linvel();
       if (v.y > 0) pel.setLinvel({ x: v.x, y: kicking ? Math.min(v.y, KICK_MAX_RISE) : v.y * Math.max(0, 1 - LEGS_HOP_DAMP * dt), z: v.z }, true);
     }
+    // Standing leg: with one leg being moved (stick / trigger / kick), the
+    // other one is the leg you stand on - weight kept over that foot, its knee
+    // firmer, and the hips held at standing height - so moving one leg
+    // anywhere in its range never buckles you onto a knee.
+    this.supportLeg = null;
+    if (legsStanding || (layer === 'body' && this.legRaised && !P.airborne)) {
+      const use = (x, y, tr, leg) => Math.hypot(x, y) + tr + (this.snap?.[leg]?.time > 0 ? 1 : 0);
+      const uL = use(s.lx, s.ly, s.l2, 'L'), uR = use(s.rx, s.ry, s.r2, 'R');
+      if (layer === 'body') this.supportLeg = P.parts.footL.body.translation().y < P.parts.footR.body.translation().y ? 'L' : 'R';
+      else if (Math.max(uL, uR) > 0.15 && Math.min(uL, uR) <= 0.15) this.supportLeg = uL <= 0.15 ? 'L' : 'R';
+      if (this.supportLeg && P.groundedFeet().includes(this.supportLeg)) {
+        this.movement.supportHips(dt, SUPPORT_HIP_HEIGHT);
+      }
+    }
     const airborne = P.airborne;
     // LEGS on the ground with both sticks in use: you can't move both legs
     // while standing on them, so the balance assist picks a standing leg (the
@@ -370,10 +398,12 @@ export class BodyController {
     // BODY right stick y = whole-body lean, done purely with joints:
     //  on the ground: lean from the ankles + hips (like shifting your weight)
     //  in the air: change body shape (arch back / pike forward) - no extra spin
-    const leanF = layer === 'body' ? -s.ry : 0; // + = forward
+    // (no leaning while getting up or lying down - the get-up does its own thing)
+    const busy = this.getUp > 0 || this.down;
+    const leanF = layer === 'body' && !busy ? -s.ry : 0; // + = forward
     // (controller left stick x = lean sideways - no turning in BODY; turn with
     // the right stick in MOVE)
-    const leanR = layer === 'body' && !this.legRaised ? s.rx : 0; // + = to the right (with a leg up, sideways = spin instead)
+    const leanR = layer === 'body' && !this.legRaised && !busy ? s.rx : 0; // + = to the right (with a leg up, sideways = spin instead)
     const legLean = (leg) => airborne
       ? { hipX: 0, hipZ: 0, ankleX: 0, ankleZ: 0 }
       : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
@@ -452,6 +482,8 @@ export class BodyController {
       }
       const hipTarget = k < 0.35 ? 0.3 : k < 0.7 ? lerp(0.3, 0.55, (k - 0.35) / 0.35) : lerp(0.55, 0.92, (k - 0.7) / 0.3);
       // (stage 1 slower: the chest rises on the arms, like a press-up)
+      // (the chest leads early on, then the hips; steered part by part here -
+      // turning the whole body as one piece would swing the legs into the grass)
       this.steerUpright('torso', k < 0.4 ? GET_UP_PUSH_RATE : GET_UP_TURN_RATE);
       if (k > 0.3) this.steerUpright('pelvis', GET_UP_TURN_RATE);
       const pel = P.parts.pelvis.body, v = pel.linvel(), y = pel.translation().y;
@@ -508,8 +540,7 @@ export class BodyController {
         this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt * SLIDE_CARRY);
         // thrown back: hips and chest tip back at a capped rate whatever the
         // stride was doing, so the legs shoot out in front - never a faceplant
-        this.steerUpright('pelvis', SLIDE_TIP_RATE, SLIDE_BODY_BACK);
-        this.steerUpright('torso', SLIDE_TIP_RATE, SLIDE_BODY_BACK + 0.2);
+        this.steerBody('pelvis', SLIDE_BODY_BACK, SLIDE_TIP_RATE);
         const pel = P.parts.pelvis.body, pv = pel.linvel(), py = pel.translation().y;
         if (py > SLIDE_HIP_HEIGHT) pel.setLinvel({ x: pv.x, y: Math.min(pv.y, (SLIDE_HIP_HEIGHT - py) * 5), z: pv.z }, true);
         const tt = Math.min(1, dt * 12);
@@ -707,6 +738,28 @@ export class BodyController {
         this.holdLegs(s, t, legLean);
       }
     }
+    // Kicking in the air (scissor / bicycle): the other leg swings back the
+    // opposite way as the kicking leg comes through - unless you're moving it
+    if (airborne) {
+      for (const [kl, ol] of [['L', 'R'], ['R', 'L']]) {
+        const sn = this.snap?.[kl];
+        if (!(sn?.time > 0)) continue;
+        const otherStick = ol === 'L' ? Math.hypot(s.lx, s.ly) : Math.hypot(s.rx, s.ry);
+        const otherTrig = ol === 'L' ? s.l2 : s.r2;
+        if (this.snap?.[ol]?.time > 0 || otherTrig > 0.1 || (layer === 'legs' && otherStick > 0.2)) continue;
+        const tt = Math.min(1, dt * 15);
+        p['hip' + ol].x = lerp(p['hip' + ol].x, STANCE.hipX - SCISSOR_BACK * sn.power, tt);
+        p['knee' + ol] = lerp(p['knee' + ol], -0.3, tt);
+      }
+    }
+    if (this.supportLeg && !(this.snap?.[this.supportLeg]?.time > 0)) {
+      const leg = this.supportLeg, sign = leg === 'R' ? 1 : -1;
+      p['knee' + leg] = lerp(p['knee' + leg], SUPPORT_KNEE, t);
+      p['hip' + leg].x = lerp(p['hip' + leg].x, 0.15, t);  // standing tall over it
+      p['hip' + leg].z = lerp(p['hip' + leg].z, sign * 0.1, t);
+      p['ankle' + leg].x = lerp(p['ankle' + leg].x, 0.2, t);
+      P.jointBoost['knee' + leg] = SUPPORT_KNEE_BOOST;
+    }
     if (!airborne) {
       if (layer === 'walk' && this.faceTarget != null) {
         // turn towards the pointed direction without overshooting it
@@ -879,6 +932,8 @@ export class BodyController {
       keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT),
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
+      feet: this.supportLeg ? [this.supportLeg] : undefined,
+      comBoost: this.supportLeg ? SUPPORT_COM_BOOST : 1,
       // LEGS standing on one foot: a softer, better-damped facing hold - the
       // firm running one overshoots against a heavy raised leg and twists the
       // whole body to and fro
@@ -903,6 +958,21 @@ export class BodyController {
     const rate = Math.min(maxRate, ang * gain);
     const w = sin > 1e-4 ? axis.multiplyScalar(rate / sin) : axis.set(0, 0, 0);
     body.setAngvel({ x: w.x, y: body.angvel().y * 0.8, z: w.z }, true);
+  }
+
+  // Tip the WHOLE body (as one rigid piece, around its centre of mass) so that
+  // `part` leans back by backTilt and stands level sideways, rotating at most
+  // maxRate. Rigid rotation never fights the joints, so it can't fling him
+  // about the way steering single parts did.
+  steerBody(part, backTilt, maxRate, gain = 6) {
+    const P = this.player, r = P.parts[part].body.rotation();
+    const u = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    const h = this.heading;
+    const back = Math.atan2(u.x * Math.sin(h) + u.z * Math.cos(h), u.y);
+    const right = Math.atan2(u.x * Math.cos(h) - u.z * Math.sin(h), u.y);
+    const pitch = clamp((backTilt - back) * gain, -maxRate, maxRate);
+    const roll = clamp(-right * gain, -maxRate, maxRate);
+    P.steerSpin({ pitch, roll }, h, 0.5);
   }
 
   // BODY layer: the legs keep exactly the position they had (including the
@@ -991,20 +1061,28 @@ export class BodyController {
     this.snap ??= {}; this.prevTrig ??= {};
     // (a LEGS / BODY snap only fires with the foot off the grass: snapping a
     // planted leg straight just launches you into the air)
-    const planted = swingTo == null && !P.airborne && P.parts['foot' + leg].body.translation().y < 0.18;
-    if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3 && planted) this.charge[leg] = 0;
-    else if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
+    const planted = swingTo == null && !P.airborne && P.parts['foot' + leg].body.translation().y < 0.09;
+    // Any press counts, not just a hard one: track how deep it went, and fire
+    // when it's let go. A gentle press = a gentle, smaller kick.
+    this.trigPeak ??= {};
+    if (trigger > 0.1) this.trigPeak[leg] = Math.max(this.trigPeak[leg] ?? 0, trigger);
+    const peak = this.trigPeak[leg] ?? 0;
+    const released = peak > 0.15 && trigger < Math.max(0.08, peak * 0.35);
+    if (released) this.trigPeak[leg] = 0;
+    if (released && planted) this.charge[leg] = 0;
+    else if (released) {
       const c = this.charge?.[leg] ?? 0;
       // a swing-through kick also brings the foot in under the hip (towards the
-      // middle, where the ball is); a snap kick keeps the thigh exactly where it was
+      // middle, where the ball is); a snap kick keeps the thigh's line and swings
+      // it on through (follow-through), more the harder the kick
       let z = swingTo != null ? (leg === 'R' ? 1 : -1) * KICK_SWING_HIPZ : hip.z;
-      let x = swingTo ?? hip.x;
       // Easy-mode (MOVE) kicks line the swing up with the ball if it's in reach
-      const power = lerp(KICK_TAP_POWER, 1, c);
+      const power = peak < SNAP_GENTLE ? lerp(0.2, KICK_TAP_POWER, peak / SNAP_GENTLE) : lerp(KICK_TAP_POWER, 1, c);
+      let x = swingTo ?? Math.min(HIP_SWING_MAX, hip.x + SNAP_FOLLOW * power);
       const aim = swingTo != null ? this.kickAim?.(leg, power) : null;
       if (aim) { x = aim.x; z = aim.z; }
       const swing = swingTo != null;
-      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power: lerp(KICK_TAP_POWER, 1, c),
+      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power,
         fromGround: !P.airborne && !this.inJump };
       this.charge[leg] = 0;
     }
@@ -1022,7 +1100,7 @@ export class BodyController {
       p['knee' + leg] = kneeFires ? SNAP_KNEE : -2.0; // (knee stays folded so the foot clears the grass)
       p['ankle' + leg].x = -0.45;                            // toe pointed (laces)
       P.jointBoost['knee' + leg] = kneeFires ? SNAP_BOOST * A.kickPower * snap.power : 1;
-      P.jointBoost['hip' + leg] = snap.swing ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) : SNAP_HIP_HOLD;
+      P.jointBoost['hip' + leg] = snap.swing ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) : SNAP_HIP_HOLD * (0.4 + 0.6 * snap.power);
       return true;
     }
     P.jointBoost['knee' + leg] = 1;
@@ -1061,7 +1139,11 @@ export class BodyController {
     // combined swing of ~HIP_SWING_MAX (forward + out together), or a bent,
     // twisted leg opened past HIP_OUT_BENT_MAX, the motor fights itself and the
     // whole body shakes (tested) - so the leg just stops at the edge of its range.
-    let tx = clamp(STANCE.hipX + pitch - cock, -1.5, 2.0);
+    // Chamber: squeezing the trigger lifts the thigh as the knee folds (the
+    // foot comes up off the grass, ready to kick) instead of bending the leg
+    // into a squat. Less so when the leg is taken back (that's a wind-up).
+    const chamber = swingTo == null ? CHAMBER_HIP * trigger * (1 - Math.max(0, -fwd)) : 0;
+    let tx = clamp(STANCE.hipX + pitch - cock + chamber, -1.5, 2.0);
     let tz = clamp(STANCE.hipZ + abd, -1.1, lerp(1.5, HIP_OUT_BENT_MAX, bent));
     const swingMax = HIP_SWING_MAX;
     const swingNow = Math.hypot(tx, Math.max(0, tz));
