@@ -34,11 +34,15 @@ const HIP_TWIST_BACK = 0.5; // ...when it goes behind (heel / sole faces the bal
 // BODY layer, left stick: upper-body lean (rad at full stick). Back has more
 // range and forward is gentler, for headers from the ground.
 const LEAN_FWD = 0.9, LEAN_BACK = 0.75, LEAN_SIDE = 0.6;
-const HEAD_FOLLOW = 0.45;      // head nods along with the torso lean
+const NECK_FWD = 0.7, NECK_BACK = 0.6, NECK_SIDE = 0.5; // header nod range (rad) on top of the torso
+const HEADER_FLICK_SPEED = 6;  // stick units per second that count as a header "snap"
+const HEADER_SNAP_TIME = 0.25; // s of extra neck + core strength after a flick
+const HEADER_SNAP_BOOST = 2.5; // strength multiplier during the snap
 // BODY layer, right stick y: whole-body lean from joint angles (rad at full stick)
 const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
 const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
 const BODY_LEAN_SPINE = 0.35;  // spine joins in
+const BODY_LEAN_SIDE = 0.3;    // hips + ankles roll for a sideways whole-body lean
 // Air control in BODY mode (right stick)
 const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate control:
                             // half stick ~ a diving header, full + tuck ~ a flip)
@@ -57,7 +61,8 @@ const SNAP_KNEE = -0.05;    // knee target: almost straight
 const SNAP_BOOST = 3.0;     // knee strength multiplier during the snap (x kickPower attribute)
 const SNAP_HIP_HOLD = 3.0;  // hip strength multiplier during the snap, so the thigh stays put
 const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to full)
-const KICK_TAP_POWER = 0.4;   // snap power from a quick tap (full charge = 1)
+const FIRM_PRESS = 0.95;      // trigger pressure that counts as a firm, full-power press
+const KICK_TAP_POWER = 0.4;  // snap power from a quick tap (full charge = 1)
 const COCK_HIP = 0.5;         // rad the thigh draws back at full charge (ground kicks)
 const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const SWING_KICK_TIME = 0.4;   // s a swing-through (MOVE) kick lasts
@@ -193,19 +198,6 @@ export class BodyController {
       this.legHold = {};
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, y: p[j].y, z: p[j].z };
     }
-    if (layer === 'body') {
-      // is a leg raised / out of the stance / cocked? (then turning = hopping
-      // round on the other leg, keeping that leg where it is)
-      const off = (leg) => Math.abs(p['hip' + leg].x - STANCE.hipX) + Math.abs(Math.abs(p['hip' + leg].z) - STANCE.hipZ);
-      const footUp = (leg) => P.parts['foot' + leg].body.translation().y > 0.15;
-      const cocked = (s.l2 > 0.5) !== (s.r2 > 0.5); // exactly one knee drawn up on a trigger
-      const raisedNow = Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R') || cocked;
-      // sticky while L1 is held, so the hops themselves don't switch it off
-      this.legRaised = (this.layer === 'body' && this.legRaisedPrev) || raisedNow;
-      this.legRaisedPrev = this.legRaised;
-    } else {
-      this.legRaisedPrev = false;
-    }
     this.layer = layer;
     // A jump is "in progress" from take-off until the body touches down again
     if (this.inJump) {
@@ -227,10 +219,13 @@ export class BodyController {
     //  on the ground: lean from the ankles + hips (like shifting your weight)
     //  in the air: change body shape (arch back / pike forward) - no extra spin
     const leanF = layer === 'body' ? -s.ry : 0; // + = forward
-    const leanR = 0;
+    // (controller left stick x = lean sideways - no turning in BODY; turn with
+    // the right stick in MOVE)
+    const leanR = layer === 'body' ? s.rx : 0;     // + = to the right
     const legLean = (leg) => airborne
       ? { hipX: 0, hipZ: 0, ankleX: 0, ankleZ: 0 }
-      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: 0, ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: 0 };
+      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
+          ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: BODY_LEAN_SIDE * leanR };
     // In the air the facing is frozen (reading it mid-flip would jump 180 deg
     // when upside down); on landing adopt wherever the body points, so there's no snap.
     if (airborne) this.wasAirborne = true;
@@ -379,6 +374,19 @@ export class BodyController {
       this.movement.idle(dt);
       this.manualLeg('L', 0, 0, s.l2, t, RUN_KICK_SWING);
       this.manualLeg('R', 0, 0, s.r2, t, RUN_KICK_SWING);
+    } else if (layer === 'walk' && !airborne && moveStick < 0.12 && (s.l2 > 0.3) !== (s.r2 > 0.3)) {
+      // Turning with a leg cocked (one trigger held): keep it cocked and hop
+      // round on the standing foot, like a ballerina
+      this.crouch = 0;
+      this.movement.idle(dt);
+      this.manualLeg('L', 0, 0, s.l2, t, RUN_KICK_SWING);
+      this.manualLeg('R', 0, 0, s.r2, t, RUN_KICK_SWING);
+      this.pivotTimer = (this.pivotTimer ?? 0) - dt;
+      if (this.pivotTimer <= 0 && P.groundedFeet().length > 0) {
+        P.launch(PIVOT_HOP);
+        this.pivotTimer = PIVOT_HOP_EVERY;
+      }
+      turning = faceTurn * (PIVOT_RATE / TURN_RATE);
     } else if (layer === 'walk') {
       this.crouch = 0;
       turning = faceTurn;
@@ -387,22 +395,6 @@ export class BodyController {
       // (longer hold = further + harder); letting go swings it through.
       this.moveKick('L', s.l2, t, speedNow < 1.5);
       this.moveKick('R', s.r2, t, speedNow < 1.5);
-    } else if (layer === 'body' && this.legRaised && Math.abs(s.rx) > 0.35 && Math.abs(s.rx) > Math.abs(s.ry) && !airborne) {
-      // A leg is held up: keep it there and hop round on the standing foot
-      this.crouch = 0;
-      this.movement.idle(dt);
-      this.holdLegs(s, t, legLean);
-      this.pivotTimer = (this.pivotTimer ?? 0) - dt;
-      if (this.pivotTimer <= 0 && P.groundedFeet().length > 0) {
-        P.launch(PIVOT_HOP);
-        this.pivotTimer = PIVOT_HOP_EVERY;
-      }
-      this.heading -= s.rx * PIVOT_RATE * A.agility * dt;
-    } else if (layer === 'body' && Math.abs(s.rx) > 0.35 && Math.abs(s.rx) > Math.abs(s.ry) && !airborne) {
-      // turn on the spot with little shuffle steps
-      this.crouch = 0;
-      turning = s.rx;
-      this.movement.update(0, 0, dt, Math.min(1, dt * 20), this.heading, turning);
     } else if (layer === 'legs' && this.glide && !airborne) {
       // R1 while running: the run-up fades out over a few strides. A leg you
       // aren't using keeps running; a leg you move (stick / trigger) is yours.
@@ -454,9 +446,7 @@ export class BodyController {
     if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
-        // tuck = the header lean forward (controller right stick up): curling
-        // up spins you faster. L2 / R2 stay as kicks (jumping kicks).
-        const tuck = 1 + AIR_TUCK_BOOST * Math.max(0, -s.ly);
+        const tuck = 1; // (no tuck control: the right stick is for headers, triggers for kicks)
         const target = {
           pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
           roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
@@ -495,13 +485,21 @@ export class BodyController {
     // Torso: automatic lean forward over a kick / away from a sideways leg,
     // plus, in the BODY layer, the player's upper-body lean (left stick) and
     // the spine's share of the whole-body lean (right stick)
-    let leanX = 0, leanZ = 0, head = 0;
+    let leanX = 0, leanZ = 0, headX = 0, headZ = 0;
     if (layer === 'body') {
       const upper = (s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD) * A.flexibility; // stick up = lean forward
       // (in the air the right stick rotates the whole body instead - see airControl)
       leanX = upper + (airborne ? 0 : -BODY_LEAN_SPINE * leanF);
-      leanZ = -s.lx * LEAN_SIDE;                                   // stick right = lean right
-      head = HEAD_FOLLOW * upper;                                  // the head follows (headers)
+      leanZ = -s.lx * LEAN_SIDE - (airborne ? 0 : BODY_LEAN_SPINE * leanR); // stick right = lean right
+      // Header / chest control (controller right stick): the neck nods with the torso
+      headX = (s.ly > 0 ? s.ly * NECK_BACK : s.ly * NECK_FWD);
+      headZ = -s.lx * NECK_SIDE;
+      // Wind-up power: flicking the stick quickly (back then forward, or side
+      // to side) briefly strengthens the neck and core for a harder header
+      const prev = this.prevHeaderStick ?? { x: 0, y: 0 };
+      const flick = Math.hypot(s.lx - prev.x, s.ly - prev.y) / dt;
+      if (flick > HEADER_FLICK_SPEED) this.headerSnap = HEADER_SNAP_TIME;
+      this.prevHeaderStick = { x: s.lx, y: s.ly };
     }
     // Arms: swing opposite to the kicking leg and spread out for balance
     let spread = 0.35 + 0.9 * Math.max(abdL, abdR) + 0.3 * Math.max(swingL, swingR) + (airborne ? 0.5 : 0);
@@ -523,7 +521,13 @@ export class BodyController {
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX + runLean, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, 0, t);
-    p.neck.x = lerp(p.neck.x, head, t);
+    p.neck.x = lerp(p.neck.x, headX, t);
+    p.neck.z = lerp(p.neck.z, headZ, t);
+    // header snap: stronger neck + core for a moment
+    this.headerSnap = Math.max(0, (this.headerSnap ?? 0) - dt);
+    P.jointBoost.neck = this.headerSnap > 0 ? HEADER_SNAP_BOOST * A.strength.neck : 1;
+    P.jointBoost.spine = this.headerSnap > 0 ? HEADER_SNAP_BOOST * A.strength.core : 1;
+    if (layer !== 'body') this.prevHeaderStick = null;
 
     p.shoulderL.x = lerp(p.shoulderL.x, armL, t);
     p.shoulderR.x = lerp(p.shoulderR.x, armR, t);
@@ -557,9 +561,8 @@ export class BodyController {
   // thigh twist), plus the whole-body lean; triggers still bend the knees.
   holdLegs(s, t, legLean) {
     const p = this.player.pose, hold = this.legHold;
-    // in the air, the header lean forward (controller right stick up) also tucks the legs in
-    const tuck = this.player.airborne ? Math.max(0, -s.ly) : 0;
-    this.tuck = tuck;
+    // (no leg tuck from the header stick: L1 + right stick is head / torso only)
+    const tuck = 0;
     for (const leg of ['L', 'R']) {
       const ln = legLean(leg);
       p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX + 1.1 * tuck, t);
@@ -619,9 +622,12 @@ export class BodyController {
   }
 
   // Kick charge (0..1): builds while the trigger is held, like the jump.
+  // A firm squeeze (near-full trigger pressure) counts as a full charge at once,
+  // so a hard press always gives a big kick - in any mode, in the air, upside down.
   kickCharge(leg, trigger) {
     this.charge ??= { L: 0, R: 0 };
     if (trigger > 0.5) this.charge[leg] = Math.min(1, this.charge[leg] + this.lastDt * KICK_CHARGE_RATE);
+    if (trigger >= FIRM_PRESS) this.charge[leg] = Math.max(this.charge[leg], 1);
     return this.charge[leg];
   }
 
@@ -705,7 +711,13 @@ export class BodyController {
     // A lifted leg straightens by itself; the trigger bends it. Holding the
     // trigger longer charges the kick: the leg cocks further back (thigh draws
     // back on a ground kick, knee folds tighter).
-    this.kneeBase[leg] = lerp(STANCE.knee, -0.15, mag);
+    // LEGS mode: the knee follows the hip naturally - a leg taken back bends
+    // (heel up), it eases straight as it comes through under you and extends in
+    // front - so stick back -> forward is a normal kicking swing.
+    const swingKnee = fwd <= 0 ? -0.5 + 1.1 * fwd : (fwd < 0.4 ? lerp(-0.5, -0.15, fwd / 0.4) : -0.15);
+    this.kneeBase[leg] = swingTo != null
+      ? lerp(STANCE.knee, -0.15, mag)
+      : lerp(STANCE.knee, swingKnee, Math.min(1, mag * 3));
     // (an easy-mode wind-up keeps a natural knee bend, so the foot comes
     // through just above the grass; LEGS mode folds the knee right up)
     const knee = this.kneeBase[leg] - trigger * 1.8 - COCK_KNEE * charge;
