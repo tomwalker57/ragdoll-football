@@ -41,7 +41,8 @@ export class Hints {
     const fallen = this.player.headHeight < 0.7;
     const lean = this.torsoLean();
     const airborne = this.player.airborne; // leaning in the air is intended (scissor kicks)
-    const deliberateLean = layer === 'body';
+    const c = this.controller;
+    const deliberateLean = layer === 'body' || c.getUp > 0 || c.down || c.slide || c.dive;
     // Leg asked to swing high but the foot is still stuck on the grass
     const straightSwing = layer === 'legs' && !s.jump && ['L', 'R'].some((leg) =>
       p['hip' + leg].x > 1.2 && this.player.parts['foot' + leg].body.translation().y < 0.09);

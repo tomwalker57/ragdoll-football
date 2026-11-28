@@ -72,7 +72,13 @@ export class Ragdoll {
 
   // Sliding (slide tackle): the body skims over the grass instead of gripping it
   setSliding(on) {
-    for (const p of Object.values(this.parts)) p.collider.setFriction(on ? 0.06 : p.friction);
+    // (Rapier averages the two surfaces' friction by default, so the grass's grip
+    // would still half-stop a "slippery" body - use the lower of the two instead)
+    const rule = this.R.CoefficientCombineRule;
+    for (const p of Object.values(this.parts)) {
+      p.collider.setFriction(on ? 0.06 : p.friction);
+      p.collider.setFrictionCombineRule(on ? rule.Min : rule.Average);
+    }
   }
 
   // Re-read muscle strength from the player's attributes (call after an upgrade)

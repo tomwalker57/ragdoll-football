@@ -58,7 +58,7 @@ const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate co
 const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
 const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
 const AIR_UPRIGHT = 3.0;   // 1/s: without L1, a jump eases you back upright in the air
-const AIR_TUCK_BOOST = 0.7;// tucking (L2/R2) spins you up to 70% faster
+const AIR_TUCK_BOOST = 1.3;// tucking (head opposite to the flip) spins you up to 130% faster
 const AIR_FLIP_MAX = 10;    // rad/s cap
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -90,6 +90,10 @@ const SLIDE_DECEL = 1.8;      // m/s lost per second sliding (slippery grass)
 const SLIDE_MAX_TIME = 2.4;   // s
 const SLIDE_LEAN_BACK = 0.5;  // rad the torso leans back (relative to the hips)
 const SLIDE_UPRIGHT_HELP = 0.3;
+const SLIDE_BODY_BACK = 0.7;   // rad: hips lean back this far in a slide (chest a little further)
+const SLIDE_TIP_RATE = 4;      // rad/s: how fast you're thrown back into it
+const SLIDE_HIP_HEIGHT = 0.3;  // m: hips drop to about here (sitting on the grass)
+const SLIDE_CARRY = 3;        // x the normal push carrying the run-up
 const SLIDE_PELVIS_BACK = 0.4;  // rad: hips tip back in a slide (legs out in front; torso ~45 deg back)
 const SLIDE_THROW_TIME = 0.35;  // s: the body is thrown back firmly at the start...
 const SLIDE_THROW_HELP = 0.5;   // ...this hard, then it rides on SLIDE_UPRIGHT_HELP // balance help kept during a slide: half-sitting, not flat on your back
@@ -105,6 +109,8 @@ const DIVE_ARMS = 2.4;        // rad: arms reach forward
 // that way (forward = dive, back = slide, sideways = fall to that side). The
 // faster you run, the smaller the lean that tips you over: [jogging, sprinting].
 const FALL_STICK = [0.6, 0.4];
+const DIVE_REARM = 0.25;      // after pressing L1, the stick must come back under this (forward) before a dive counts
+const SIDE_FALL_DWELL = 0.2;  // s the stick must stay out to the side before a sideways fall
 // LEGS with both sticks pushed while standing: how much of its stick the
 // standing leg (the one moved less) still follows
 const STAND_LEG_FREEDOM = 0.25;
@@ -114,9 +120,10 @@ const LEGS_HELP = 2.0;
 const KICK_MAX_RISE = 0.4; // m/s: the hips can't rise faster than this during a kick from the ground (no hop)
 const LEGS_HOP_DAMP = 12; // 1/s: damps upward bounces of the hips in LEGS (no jump)
 // △ get up: how long it takes and how hard the balance help pulls you upright
-const GET_UP_TIME = 1.2;
+const GET_UP_TIME = 1.6;
 const GET_UP_HELP = 1;
-const GET_UP_TURN_RATE = 3.5; // rad/s: how fast the body turns upright
+const GET_UP_TURN_RATE = 3.5;
+const GET_UP_PUSH_RATE = 1.4; // rad/s: the chest rising on the arms (first stage of the get-up) // rad/s: how fast the body turns upright
 const DOWN_LIMP = 0.1;  // muscle strength while lying fallen (lies still instead of twitching)
 const DOWN_HEAD = 0.85;
 const DOWN_SETTLE = 0.6;    // s after going down before the body is brought to rest
@@ -251,14 +258,25 @@ export class BodyController {
     // how far you can lean while running before you go over (less at speed)
     const fallStick = lerp(FALL_STICK[0], FALL_STICK[1], clamp((runUpSpeed - A.jogSpeed * 0.6) / (A.sprintSpeed - A.jogSpeed * 0.6), 0, 1));
     const canFall = layer === 'body' && !this.slide && !this.dive && !P.airborne && !s.jump && !this.inJump;
+    // When L1 goes down you're usually still pushing the stick the way you're
+    // running - that mustn't count as a dive. A forward dive needs a fresh push:
+    // the stick has to come back towards the middle first after pressing L1.
+    if (layer !== 'body') this.diveArmed = false;
+    else if (-s.ry < DIVE_REARM) this.diveArmed = true;
+    // (and that left-over forward push doesn't lean you forward either)
+    if (layer === 'body' && this.glide && !this.diveArmed && s.ry < 0) s = { ...s, ry: 0 };
     // Running dive: L1 + left stick the way you're running = let yourself fall
     // forward on your momentum (a diving header without jumping)
-    if (canFall && runUpFwd > DIVE_MIN_SPEED && -s.ry > Math.min(DIVE_STICK, fallStick)) {
+    if (canFall && this.diveArmed && runUpFwd > DIVE_MIN_SPEED && -s.ry > Math.min(DIVE_STICK, fallStick)) {
       this.dive = { t: 0, vx: runUp.x, vz: runUp.z, side: 0 };
       this.glide = null;
     }
-    // Leaning hard sideways while running: you go over to that side
-    if (canFall && !this.legRaised && runUpSpeed > DIVE_MIN_SPEED && Math.abs(s.rx) > fallStick && Math.abs(s.rx) > Math.abs(s.ry)) {
+    // Leaning hard sideways while running: you go over to that side - once the
+    // stick has been held out to the side for a moment (a thumb swinging from
+    // forward round to back passes through the side; that's not a sideways fall)
+    const sideNow = canFall && !this.legRaised && runUpSpeed > DIVE_MIN_SPEED && Math.abs(s.rx) > fallStick && Math.abs(s.rx) > 2 * Math.abs(s.ry);
+    this.sideHold = sideNow ? (this.sideHold ?? 0) + dt : 0;
+    if (sideNow && this.sideHold > SIDE_FALL_DWELL) {
       this.dive = { t: 0, vx: runUp.x, vz: runUp.z, side: Math.sign(s.rx) };
       this.glide = null;
     }
@@ -292,7 +310,10 @@ export class BodyController {
       // of leaning. Sticky while L1 is held, so the hops don't switch it off.
       const off = (leg) => Math.abs(p['hip' + leg].x - STANCE.hipX) + Math.abs(Math.abs(p['hip' + leg].z) - STANCE.hipZ);
       const footUp = (leg) => P.parts['foot' + leg].body.translation().y > 0.15;
-      const raisedNow = Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R');
+      // only a leg raised on purpose: set with R1 just before, or cocked on a
+      // trigger (a foot that happens to be up mid-step doesn't count)
+      const raisedNow = (this.layer === 'legs' && (Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R')))
+        || s.l2 > 0.3 || s.r2 > 0.3;
       // Decided only at the moment L1 is pressed (a leg set up with R1 first):
       // a foot coming up from a lean while L1 is held mustn't switch a lean into a spin.
       // (while running on, the stride lifting the feet doesn't count)
@@ -381,6 +402,10 @@ export class BodyController {
     // △: get back up (from lying on your front, back or side)
     if (s.pressed?.getUp) {
       this.getUp = GET_UP_TIME;
+      // which way up are you lying? (chest facing the grass = press-up; facing the sky = sit-up)
+      const r = P.parts.torso.body.rotation();
+      const chest = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+      this.getUpFace = chest.y < -0.4 ? 'down' : chest.y > 0.4 ? 'up' : 'side';
       this.dive = null; this.slide = null; this.glide = null; this.recover = 0;
       this.runOut = 0; this.jumpTimer = 0; this.inJump = false; this.crouch = 0;
       P.setSliding(false);
@@ -404,29 +429,34 @@ export class BodyController {
       }
     }
     if (this.getUp > 0) {
-      // legs back under you, hips lifted, strong help tipping you upright
+      // A natural get-up in three stages (k: 0 -> 1):
+      //  1. push up: hands push the chest off the grass (face down: press-up;
+      //     face up: hands behind, sit up) while the knees tuck in under you
+      //  2. crouch: torso upright, hips rise to a crouch, arms forward for balance
+      //  3. stand up
+      // The chest leads and the hips follow, each turned upright at a capped
+      // rate and the hips lifted to each stage's height (no flinging about).
       this.getUp -= dt;
       this.movement.idle(dt);
-      this.manualLeg('L', 0, 0, 0, t);
-      this.manualLeg('R', 0, 0, 0, t);
-      const k = 1 - this.getUp / GET_UP_TIME; // 0 -> 1 over the get-up
-      // a controlled get-up: pelvis + torso turn upright at a capped speed and
-      // the hips rise to standing height (no flinging about)
-      const hipTarget = 0.4 + 0.52 * Math.min(1, k * 1.5);
-      for (const name of ['pelvis', 'torso']) {
-        const body = P.parts[name].body, r = body.rotation();
-        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
-        const axis = new THREE.Vector3().crossVectors(up, new THREE.Vector3(0, 1, 0));
-        const sin = axis.length(), ang = Math.atan2(sin, up.y);
-        const rate = Math.min(GET_UP_TURN_RATE, ang * 5);
-        const w = sin > 1e-4 ? axis.multiplyScalar(rate / sin) : axis.set(0, 0, 0);
-        const v = body.linvel();
-        body.setAngvel({ x: w.x, y: body.angvel().y * 0.8, z: w.z }, true);
-        if (name === 'pelvis') {
-          const y = body.translation().y;
-          body.setLinvel({ x: v.x * 0.9, y: clamp((hipTarget - y) * 6, -1, 2), z: v.z * 0.9 }, true);
-        }
+      const k = 1 - this.getUp / GET_UP_TIME;
+      const crouch = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+      const tt = Math.min(1, dt * 8);
+      for (const leg of ['L', 'R']) {
+        const sign = leg === 'R' ? 1 : -1;
+        p['hip' + leg].x = lerp(p['hip' + leg].x, lerp(STANCE.hipX, 1.5, crouch), tt);
+        p['hip' + leg].y = lerp(p['hip' + leg].y, 0, tt);
+        p['hip' + leg].z = lerp(p['hip' + leg].z, sign * STANCE.hipZ, tt);
+        p['knee' + leg] = lerp(p['knee' + leg], lerp(STANCE.knee, -2.1, crouch), tt);
+        p['ankle' + leg].x = lerp(p['ankle' + leg].x, lerp(STANCE.ankleX, 0.6, crouch), tt);
+        p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ, tt);
       }
+      const hipTarget = k < 0.35 ? 0.3 : k < 0.7 ? lerp(0.3, 0.55, (k - 0.35) / 0.35) : lerp(0.55, 0.92, (k - 0.7) / 0.3);
+      // (stage 1 slower: the chest rises on the arms, like a press-up)
+      this.steerUpright('torso', k < 0.4 ? GET_UP_PUSH_RATE : GET_UP_TURN_RATE);
+      if (k > 0.3) this.steerUpright('pelvis', GET_UP_TURN_RATE);
+      const pel = P.parts.pelvis.body, v = pel.linvel(), y = pel.translation().y;
+      pel.setLinvel({ x: v.x * 0.9, y: clamp((hipTarget - y) * 6, -1, 2), z: v.z * 0.9 }, true);
+      if (this.getUp <= 0) this.getUpFace = null;
     } else if (this.down) {
       // lying on the grass: legs relaxed, no running, no help (△ to get up)
       this.crouch = 0;
@@ -474,7 +504,14 @@ export class BodyController {
         // (a slide is a move, not a fall: you get up from it by yourself)
         this.slide = null; P.setSliding(false); this.getUp = GET_UP_TIME;
       } else {
-        this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt);
+        // carried along firmly on the run-up (the trailing foot mustn't brake it)
+        this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt * SLIDE_CARRY);
+        // thrown back: hips and chest tip back at a capped rate whatever the
+        // stride was doing, so the legs shoot out in front - never a faceplant
+        this.steerUpright('pelvis', SLIDE_TIP_RATE, SLIDE_BODY_BACK);
+        this.steerUpright('torso', SLIDE_TIP_RATE, SLIDE_BODY_BACK + 0.2);
+        const pel = P.parts.pelvis.body, pv = pel.linvel(), py = pel.translation().y;
+        if (py > SLIDE_HIP_HEIGHT) pel.setLinvel({ x: pv.x, y: Math.min(pv.y, (SLIDE_HIP_HEIGHT - py) * 5), z: pv.z }, true);
         const tt = Math.min(1, dt * 12);
         p.hipR.x = lerp(p.hipR.x, 1.3, tt); p.kneeR = lerp(p.kneeR, -0.15, tt); p.ankleR.x = lerp(p.ankleR.x, 0.1, tt);
         p.hipL.x = lerp(p.hipL.x, 0.7, tt); p.kneeL = lerp(p.kneeL, -1.8, tt); p.ankleL.x = lerp(p.ankleL.x, 0.3, tt);
@@ -701,10 +738,17 @@ export class BodyController {
     // earned at take-off. Torso moves (right stick) don't tip the whole body.
     // (starts the moment the feet leave the ground, once the take-off spin is set)
     const inAir = airborne || (this.inJump && !this.takeoffSpin && !P.touchingGround());
+    this.airTuck = 0;
     if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
-        const tuck = 1; // (no tuck control: the right stick is for headers, triggers for kicks)
+        // Tuck: like a real flip, throw the body one way and tuck the head
+        // the other - left stick back (backflip) + right stick forward (chin
+        // in), or left stick forward (front flip) + right stick back. The more
+        // they oppose, the tighter the tuck (knees come up too) and the faster
+        // you rotate - that's what completes a flip.
+        this.airTuck = Math.max(0, -s.ry * s.ly);
+        const tuck = 1 + AIR_TUCK_BOOST * this.airTuck;
         const target = {
           pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
           roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
@@ -779,6 +823,18 @@ export class BodyController {
     }
 
     if (this.down) { leanX = leanZ = headX = headZ = runLean = 0; armL = armR = 0; spread = 0.4; elbow = 0.4; }
+    if (this.getUp > 0) {
+      // the arms do the work of getting up: press-up from the front, hands
+      // behind you from the back, then forward for balance as you rise
+      const k = 1 - this.getUp / GET_UP_TIME;
+      leanX = leanZ = headX = headZ = runLean = 0;
+      if (k < 0.4) {
+        const push = k / 0.4; // elbows straighten as you push
+        if (this.getUpFace === 'up') { armL = armR = -0.8; spread = 0.35; elbow = lerp(1.0, 0.1, push); leanX = -0.3; }
+        else { armL = armR = 1.3; spread = 0.3; elbow = lerp(1.5, 0.1, push); }
+      } else if (k < 0.8) { armL = armR = 0.9; spread = 0.35; elbow = 0.5; leanX = -0.3; }
+      else { armL = armR = 0.2; spread = 0.3; elbow = 0.4; }
+    }
     if (this.slide) { leanX = SLIDE_LEAN_BACK; runLean = 0; }
     if (this.dive && !this.dive.side) { leanX = -0.3 + leanX * 0.5; runLean = 0; armL = armR = DIVE_ARMS; spread = 0.45; elbow = 0.3; }
     if (this.dive?.side) { leanX = 0; leanZ = -SIDE_FALL_LEAN * this.dive.side; runLean = 0; armL = armR = 0.6; spread = 1.2; elbow = 0.3; }
@@ -834,12 +890,28 @@ export class BodyController {
     });
   }
 
+  // Turn a body part towards a tilt at a capped rate (rad/s) by setting its
+  // angular velocity - used by the get-up and the slide. backTilt: rad of lean
+  // backwards (relative to the facing) wanted; 0 = upright.
+  steerUpright(name, maxRate, backTilt = 0, gain = 5) {
+    const body = this.player.parts[name].body, r = body.rotation();
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    const h = this.heading;
+    const want = new THREE.Vector3(Math.sin(h) * Math.sin(backTilt), Math.cos(backTilt), Math.cos(h) * Math.sin(backTilt));
+    const axis = new THREE.Vector3().crossVectors(up, want);
+    const sin = axis.length(), ang = Math.atan2(sin, up.dot(want));
+    const rate = Math.min(maxRate, ang * gain);
+    const w = sin > 1e-4 ? axis.multiplyScalar(rate / sin) : axis.set(0, 0, 0);
+    body.setAngvel({ x: w.x, y: body.angvel().y * 0.8, z: w.z }, true);
+  }
+
   // BODY layer: the legs keep exactly the position they had (including the
   // thigh twist), plus the whole-body lean; triggers still bend the knees.
   holdLegs(s, t, legLean) {
     const p = this.player.pose, hold = this.legHold;
-    // (no leg tuck from the header stick: L1 + right stick is head / torso only)
-    const tuck = 0;
+    // (knees come up only in a flip tuck in the air - see air control; the
+    // header stick alone never moves the legs)
+    const tuck = this.player.airborne && this.layer === 'body' ? (this.airTuck ?? 0) : 0;
     for (const leg of ['L', 'R']) {
       const ln = legLean(leg);
       p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX + 1.1 * tuck, t);
