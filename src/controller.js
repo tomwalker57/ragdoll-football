@@ -13,6 +13,7 @@
 // Everything is done with joint angles; the only helpers are the balance
 // assist (which never follows the sticks), walking support, jump help and
 // the take-off spin earned from leaning.
+import * as THREE from 'three';
 import { STANCE } from './ragdoll.js';
 import { ATTRIBUTES as A } from './attributes.js';
 
@@ -99,6 +100,12 @@ const STAND_LEG_FREEDOM = 0.25;
 // LEGS on the ground: extra balance help, so moving the legs alone (R1 + sticks)
 // doesn't knock you over - falling over is what L1 is for
 const LEGS_HELP = 2.0;
+const LEGS_HOP_DAMP = 12; // 1/s: damps upward bounces of the hips in LEGS (no jump)
+// △ get up: how long it takes and how hard the balance help pulls you upright
+const GET_UP_TIME = 1.2;
+const GET_UP_HELP = 1;
+const GET_UP_TURN_RATE = 3.5; // rad/s: how fast the body turns upright
+const DOWN_HEAD = 0.85; // m: head lower than this for 0.3 s (not mid-slide / dive) = fallen over
 const RUN_LEAN_SPINE = 0.35;  // rad of torso lean at the edge of a gentle running lean
 const RUN_LEAN_HELP = 0.6;    // balance help given up at the edge of a gentle running lean
 const SIDE_FALL_LEAN = 0.6;   // rad: torso + legs roll for a sideways fall
@@ -150,6 +157,9 @@ export class BodyController {
     this.slide = null;
     this.dive = null;
     this.recover = 0;
+    this.getUp = 0;
+    this.down = false;
+    this.lowTime = 0;
     this.player.setSliding(false);
     this.faceTarget = null;
     this.heading = 0;
@@ -277,7 +287,15 @@ export class BodyController {
     }
     // While walking (and not jumping) the walking support carries the body,
     // so a stride with both feet up never counts as being in the air.
-    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk')) && !this.inJump);
+    // (LEGS without a jump counts as standing too: a leg swing that bounces you
+    // off your standing foot for a moment mustn't switch the balance help to "in the air")
+    const legsStanding = layer === 'legs' && !this.inJump && !s.jump && this.jumpTimer <= 0 && !this.down && P.headHeight > DOWN_HEAD;
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding) && !this.inJump);
+    if (legsStanding) {
+      // and the hop itself is damped, so the standing foot stays on the grass
+      const pel = P.parts.pelvis.body, v = pel.linvel();
+      if (v.y > 0) pel.setLinvel({ x: v.x, y: v.y * Math.max(0, 1 - LEGS_HOP_DAMP * dt), z: v.z }, true);
+    }
     const airborne = P.airborne;
     // LEGS on the ground with both sticks in use: you can't move both legs
     // while standing on them, so the balance assist picks a standing leg (the
@@ -329,7 +347,50 @@ export class BodyController {
     this.prevJump = jumpHeld;
     let turning = 0;
 
-    if (this.dive) {
+    // △: get back up (from lying on your front, back or side)
+    if (s.pressed?.getUp) {
+      this.getUp = GET_UP_TIME;
+      this.dive = null; this.slide = null; this.glide = null; this.recover = 0;
+      this.runOut = 0; this.jumpTimer = 0; this.inJump = false; this.crouch = 0;
+      P.setSliding(false);
+    }
+    // Fallen over (head near the grass, not mid-move): stay down until △.
+    // The balance help lets go so you lie there like a real fall.
+    const lowNow = P.headHeight < DOWN_HEAD && !airborne && !this.slide && !this.dive && !(this.getUp > 0) && !this.inJump;
+    this.lowTime = lowNow ? (this.lowTime ?? 0) + dt : 0;
+    if (this.lowTime > 0.3) { this.down = true; this.glide = null; this.recover = 0; this.runOut = 0; }
+    if (this.getUp > 0) this.down = false;
+    if (this.getUp > 0) {
+      // legs back under you, hips lifted, strong help tipping you upright
+      this.getUp -= dt;
+      this.movement.idle(dt);
+      this.manualLeg('L', 0, 0, 0, t);
+      this.manualLeg('R', 0, 0, 0, t);
+      const k = 1 - this.getUp / GET_UP_TIME; // 0 -> 1 over the get-up
+      // a controlled get-up: pelvis + torso turn upright at a capped speed and
+      // the hips rise to standing height (no flinging about)
+      const hipTarget = 0.4 + 0.52 * Math.min(1, k * 1.5);
+      for (const name of ['pelvis', 'torso']) {
+        const body = P.parts[name].body, r = body.rotation();
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+        const axis = new THREE.Vector3().crossVectors(up, new THREE.Vector3(0, 1, 0));
+        const sin = axis.length(), ang = Math.atan2(sin, up.y);
+        const rate = Math.min(GET_UP_TURN_RATE, ang * 5);
+        const w = sin > 1e-4 ? axis.multiplyScalar(rate / sin) : axis.set(0, 0, 0);
+        const v = body.linvel();
+        body.setAngvel({ x: w.x, y: body.angvel().y * 0.8, z: w.z }, true);
+        if (name === 'pelvis') {
+          const y = body.translation().y;
+          body.setLinvel({ x: v.x * 0.9, y: clamp((hipTarget - y) * 6, -1, 2), z: v.z * 0.9 }, true);
+        }
+      }
+    } else if (this.down) {
+      // lying on the grass: legs relaxed, no running, no help (△ to get up)
+      this.crouch = 0;
+      this.movement.idle(dt);
+      this.manualLeg('L', 0, 0, 0, t);
+      this.manualLeg('R', 0, 0, 0, t);
+    } else if (this.dive) {
       // Diving forward: legs push off behind, arms reach forward, the balance
       // help lets go and the run-up carries you over (then a short belly slide)
       const dv = this.dive; dv.t += dt;
@@ -337,7 +398,9 @@ export class BodyController {
       const target = Math.max(0, sp0 - DIVE_DECEL * dv.t);
       if (dv.t > DIVE_SLIDE_AFTER && !dv.sliding) { dv.sliding = true; P.setSliding(true); }
       if (!s.body || dv.t > DIVE_MAX_TIME) {
-        this.dive = null; P.setSliding(false); this.recover = RECOVER_TIME;
+        // (lying after the dive: stay down until △)
+        this.dive = null; P.setSliding(false);
+        if (P.headHeight < DOWN_HEAD) this.down = true; else this.getUp = GET_UP_TIME;
       } else {
         if (sp0 > 0.1) this.movement.pushTowards((dv.vx / sp0) * target, (dv.vz / sp0) * target, dt);
         const tt = Math.min(1, dt * 12);
@@ -365,7 +428,8 @@ export class BodyController {
       const sp0 = Math.hypot(sl.vx, sl.vz);
       const target = Math.max(0, sp0 - SLIDE_DECEL * sl.t);
       if (!s.body || target < 0.4 || sl.t > SLIDE_MAX_TIME) {
-        this.slide = null; P.setSliding(false); this.recover = RECOVER_TIME;
+        // (a slide is a move, not a fall: you get up from it by yourself)
+        this.slide = null; P.setSliding(false); this.getUp = GET_UP_TIME;
       } else {
         this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt);
         const tt = Math.min(1, dt * 12);
@@ -707,8 +771,8 @@ export class BodyController {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
-      helpScale: this.dive ? 0 : this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
-      keepWeightOverFeet: !this.slide && !this.dive && ((layer !== 'walk' || this.standing) || this.recover > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
+      helpScale: this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
+      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
     });
@@ -797,7 +861,11 @@ export class BodyController {
   snapKick(leg, trigger, hip, swingTo = null) {
     const P = this.player, p = P.pose;
     this.snap ??= {}; this.prevTrig ??= {};
-    if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
+    // (a LEGS / BODY snap only fires with the foot off the grass: snapping a
+    // planted leg straight just launches you into the air)
+    const planted = swingTo == null && !P.airborne && P.parts['foot' + leg].body.translation().y < 0.18;
+    if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3 && planted) this.charge[leg] = 0;
+    else if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
       const c = this.charge?.[leg] ?? 0;
       // a swing-through kick also brings the foot in under the hip (towards the
       // middle, where the ball is); a snap kick keeps the thigh exactly where it was

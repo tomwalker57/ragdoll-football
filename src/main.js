@@ -174,6 +174,8 @@ function crossIn() {
 const player = new Ragdoll(RAPIER, world, scene);
 const input = new Input();
 const movement = new AssistedMovement(player);
+// Balance help is fixed (no slider): balancing is just made easy, and if you
+// do go over, △ gets you back up. (game.assist can still change it for tests.)
 let assistLevel = 1.0;
 
 const controller = new BodyController(player, movement);
@@ -188,7 +190,6 @@ let showControls = true;
 const SPEEDS = [1, 0.75, 0.5]; // game speed options (D-pad left = slower, right = faster)
 let speedIndex = 0;
 const padEl = document.getElementById('pad');
-const assistEl = document.getElementById('assist');
 const speedEl = document.getElementById('speed');
 const goalsEl = document.getElementById('goals');
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
@@ -208,7 +209,6 @@ function showToast(text, sub) {
 }
 function drawHud(s, dt) {
   setText(padEl, input.padName ? `Controller: ${input.padName.slice(0, 38)}` : 'Controller: none (press a button on it)');
-  setText(assistEl, `${Math.round(assistLevel * 100)}%`);
   setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
   setText(goalsEl, `${goals}`);
   hud.classList.toggle('hidden', !showControls);
@@ -232,10 +232,6 @@ function frame() {
   if (s.pressed.reset) { player.reset(); controller.reset(); ballToFeet(); }
   if (s.pressed.ballFeet) ballToFeet();
   if (s.pressed.cross) crossIn();
-  if (s.pressed.assistUp || s.pressed.assistDown) {
-    assistLevel = Math.round(Math.min(1, Math.max(0, assistLevel + (s.pressed.assistUp ? 0.1 : -0.1))) * 10) / 10;
-    showToast(`Balance assist ${Math.round(assistLevel * 100)}%`, 'D-pad ↑ more help · ↓ less help');
-  }
   if (s.pressed.toggleHelp) showControls = !showControls;
   if (s.pressed.slower || s.pressed.faster) {
     speedIndex = s.pressed.slower ? Math.min(SPEEDS.length - 1, speedIndex + 1) : Math.max(0, speedIndex - 1);

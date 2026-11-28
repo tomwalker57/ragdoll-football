@@ -32,7 +32,7 @@ export class Input {
       // default = MOVE (run with the left stick); legs = hold R1 (LEGS layer),
       // body = hold L1 (BODY layer), jump = X
       lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false,
-      pressed: { reset: false, assistUp: false, assistDown: false, toggleHelp: false, slower: false, faster: false, ballFeet: false, cross: false },
+      pressed: { reset: false, getUp: false, toggleHelp: false, slower: false, faster: false, ballFeet: false, cross: false },
     };
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -52,12 +52,11 @@ export class Input {
       s.jump = b(BTN.CROSS) > 0.5;
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.toggleHelp = b(BTN.SHARE) > 0.5;
-      buttons.ballFeet = b(BTN.TRIANGLE) > 0.5;
+      buttons.getUp = b(BTN.TRIANGLE) > 0.5;
+      buttons.ballFeet = b(BTN.CIRCLE) > 0.5;
       buttons.cross = b(BTN.SQUARE) > 0.5;
       buttons.slower = b(BTN.LEFT) > 0.5;
       buttons.faster = b(BTN.RIGHT) > 0.5;
-      buttons.assistUp = b(BTN.UP) > 0.5;
-      buttons.assistDown = b(BTN.DOWN) > 0.5;
     }
 
     // Keyboard fallback (adds on top of the pad)
@@ -77,8 +76,7 @@ export class Input {
     buttons.cross = buttons.cross || !!k('KeyF');
     buttons.slower = buttons.slower || !!k('Digit9');
     buttons.faster = buttons.faster || !!k('Digit0');
-    buttons.assistUp = buttons.assistUp || !!k('Digit2');
-    buttons.assistDown = buttons.assistDown || !!k('Digit1');
+    buttons.getUp = buttons.getUp || !!k('KeyG');
 
     for (const name of Object.keys(buttons)) {
       s.pressed[name] = buttons[name] && !this.prevButtons[name];
