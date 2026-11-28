@@ -6,6 +6,7 @@ import { AssistedMovement } from './movement.js';
 import { Hints } from './hints.js';
 import { BodyController } from './controller.js';
 import { ATTRIBUTES } from './attributes.js';
+import { Ball, BALL_R, BALL_DRAG } from './ball.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -48,10 +49,10 @@ window.addEventListener('resize', () => {
 const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
 world.timestep = STEP;
 
-function fixedBox(hx, hy, hz, x, y, z) {
+function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z));
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(1.0).setCollisionGroups(GROUP_WORLD),
+    RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(1.0).setRestitution(restitution).setCollisionGroups(GROUP_WORLD),
     body,
   );
 }
@@ -117,6 +118,54 @@ function fixedBox(hx, hy, hz, x, y, z) {
   );
   net.position.set(0, GOAL_H / 2, GOAL_Z - 1);
   scene.add(net);
+
+  // the net catches the ball (soft: almost no bounce)
+  const NET_D = 2, t = 0.02;
+  fixedBox(GOAL_HALF_W, GOAL_H / 2, t, 0, GOAL_H / 2, GOAL_Z - NET_D, 0.05);                   // back
+  fixedBox(GOAL_HALF_W, t, NET_D / 2, 0, GOAL_H, GOAL_Z - NET_D / 2, 0.05);                    // roof
+  for (const x of [-GOAL_HALF_W, GOAL_HALF_W]) fixedBox(t, GOAL_H / 2, NET_D / 2, x, GOAL_H / 2, GOAL_Z - NET_D / 2, 0.05); // sides
+}
+
+// ---------- ball ----------
+const ball = new Ball(RAPIER, world, scene);
+let goals = 0, shots = 0;
+let goalCooldown = 0;
+let crossSide = 1; // alternates wings
+const BALL_TO_FEET = 0.45; // m in front of the hips
+const CROSS_AHEAD = 0.35;  // m in front of the player the cross arrives
+const CROSS_HEIGHT = 1.65; // m: forehead height when leaning into a header
+// Goal = the whole ball over the line, between the posts and under the bar
+function checkGoal(dt) {
+  goalCooldown = Math.max(0, goalCooldown - dt);
+  const b = ball.pos;
+  if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
+    goals++;
+    goalCooldown = 3;
+    showToast('GOAL!', `${goals} scored`);
+  }
+}
+// Triangle: ball at your feet
+function ballToFeet() {
+  const pp = player.pelvisPos, h = controller.heading;
+  ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
+}
+// Square: a cross in from the wing, arriving at head height just in front of you
+function crossIn() {
+  const pp = player.pelvisPos, h = controller.heading;
+  // (where a header lean puts the head: a little in front, at forehead height)
+  const target = { x: pp.x - Math.sin(h) * CROSS_AHEAD, y: CROSS_HEIGHT, z: pp.z - Math.cos(h) * CROSS_AHEAD };
+  const start = { x: pp.x + crossSide * 14, y: 0.3, z: pp.z - 3 };
+  crossSide = -crossSide;
+  const T = 1.3; // seconds in the air
+  // launch speed that lands on target *with* the ball's air drag (linear damping k):
+  // horizontal d = v0 (1 - e^-kT) / k;  vertical dy = (v0 + g/k)(1 - e^-kT) / k - gT/k
+  const k = BALL_DRAG, g = 9.81, f = (1 - Math.exp(-k * T)) / k;
+  ball.place(start.x, start.y, start.z, {
+    x: (target.x - start.x) / f,
+    y: (target.y - start.y + (g * T) / k) / f - g / k,
+    z: (target.z - start.z) / f,
+  });
+  shots++;
 }
 
 // ---------- player ----------
@@ -128,6 +177,7 @@ const movement = new AssistedMovement(player);
 let assistLevel = 1.0;
 
 const controller = new BodyController(player, movement);
+controller.ball = ball; // easy-mode kicks aim at it
 const hints = new Hints(player, controller);
 
 // ---------- HUD ----------
@@ -140,6 +190,7 @@ let speedIndex = 0;
 const padEl = document.getElementById('pad');
 const assistEl = document.getElementById('assist');
 const speedEl = document.getElementById('speed');
+const goalsEl = document.getElementById('goals');
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Big pop-up when a setting changes
@@ -159,6 +210,7 @@ function drawHud(s, dt) {
   setText(padEl, input.padName ? `Controller: ${input.padName.slice(0, 38)}` : 'Controller: none (press a button on it)');
   setText(assistEl, `${Math.round(assistLevel * 100)}%`);
   setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
+  setText(goalsEl, `${goals}`);
   hud.classList.toggle('hidden', !showControls);
   for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
   const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
@@ -177,7 +229,9 @@ function frame() {
   acc += dt * SPEEDS[speedIndex]; // slower game speed = fewer physics steps per real second
 
   const s = input.read();
-  if (s.pressed.reset) { player.reset(); controller.reset(); }
+  if (s.pressed.reset) { player.reset(); controller.reset(); ballToFeet(); }
+  if (s.pressed.ballFeet) ballToFeet();
+  if (s.pressed.cross) crossIn();
   if (s.pressed.assistUp || s.pressed.assistDown) {
     assistLevel = Math.round(Math.min(1, Math.max(0, assistLevel + (s.pressed.assistUp ? 0.1 : -0.1))) * 10) / 10;
     showToast(`Balance assist ${Math.round(assistLevel * 100)}%`, 'D-pad ↑ more help · ↓ less help');
@@ -193,9 +247,11 @@ function frame() {
     controller.step(s, STEP, assistLevel); // pose targets + balance assist
     player.applyPose();
     world.step();
+    checkGoal(STEP);
     acc -= STEP;
   }
   player.syncMeshes();
+  ball.sync();
 
   // Camera: behind and slightly above the player, looking towards goal
   const pp = player.pelvisPos;
@@ -219,7 +275,8 @@ function blankInput() {
   return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false, pressed: {} };
 }
 window.game = {
-  player, world, input, controller, movement, attributes: ATTRIBUTES,
+  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn,
+  get goals() { return goals; },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
@@ -231,11 +288,14 @@ window.game = {
       controller.step(s, STEP, assistLevel);
       player.applyPose();
       world.step();
+      checkGoal(STEP);
       if (onStep) onStep(t);
     }
     player.syncMeshes();
+    ball.sync();
     simulating = false;
   },
 };
 
+ballToFeet();
 requestAnimationFrame(frame);

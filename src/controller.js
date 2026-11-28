@@ -60,7 +60,14 @@ const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to
 const KICK_TAP_POWER = 0.4;   // snap power from a quick tap (full charge = 1)
 const COCK_HIP = 0.5;         // rad the thigh draws back at full charge (ground kicks)
 const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
-const RUN_KICK_SWING = 1.0;   // rad: the thigh swings through to here on a running kick
+const SWING_KICK_TIME = 0.4;   // s a swing-through (MOVE) kick lasts
+const SWING_KNEE_DELAY = 0.09;
+const SWING_BACKSWING = 0.6;// rad the thigh draws back at full charge (easy-mode kicks) // s the thigh drives through before the knee whips straight
+const SWING_HIP_BOOST = 3.0; // hip strength multiplier driving the thigh through (x power)
+const KICK_REACH = 1.2;          // m: easy-mode kicks aim at a ball up to this far ahead
+const KICK_FOLLOW_THROUGH = 1.0;  // rad of swing past the ball (so the leg is still accelerating at contact)
+const KICK_SWING_HIPZ = -0.02;// MOVE kicks: the foot swings through under the hip, towards the middle
+const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 // Slide (L1 + left stick back while running fast)
 const SLIDE_MIN_SPEED = 2.2;  // m/s needed to slide
 const SLIDE_DECEL = 3.0;      // m/s lost per second sliding
@@ -370,8 +377,8 @@ export class BodyController {
       // L2 / R2 still cock and fire a kick (ground kick from the stance).
       this.crouch = 0;
       this.movement.idle(dt);
-      this.manualLeg('L', 0, 0, s.l2, t);
-      this.manualLeg('R', 0, 0, s.r2, t);
+      this.manualLeg('L', 0, 0, s.l2, t, RUN_KICK_SWING);
+      this.manualLeg('R', 0, 0, s.r2, t, RUN_KICK_SWING);
     } else if (layer === 'walk') {
       this.crouch = 0;
       turning = faceTurn;
@@ -570,6 +577,27 @@ export class BodyController {
     }
   }
 
+  // Easy-mode kick aim: if the ball is within reach of this leg, return the hip
+  // angles that swing the foot through it (x = swing forward incl. follow-
+  // through, z = sideways so the foot meets the ball). null = no ball in reach.
+  // power (0.4 tap .. 1 full charge) sets the follow-through: a tap's swing is
+  // already slowing as it meets the ball, a full-charge swing is still accelerating
+  kickAim(leg, power = 1) {
+    const ball = this.ball;
+    if (!ball) return null;
+    const P = this.player, h = this.heading;
+    const hip = P.parts['thigh' + leg].body.translation(); // ~ the hip joint
+    const b = ball.pos;
+    const dx = b.x - hip.x, dz = b.z - hip.z;
+    const fwd = dx * -Math.sin(h) + dz * -Math.cos(h);   // ball ahead of the hip (m)
+    const lat = dx * Math.cos(h) - dz * Math.sin(h);     // ball to the right (m)
+    if (fwd < -0.1 || fwd > KICK_REACH || Math.abs(lat) > 0.6 || b.y > 0.7) return null;
+    return {
+      x: clamp(Math.atan2(fwd, 0.85) + KICK_FOLLOW_THROUGH * (0.6 + 0.4 * power), 0.5, 1.8),
+      z: clamp(Math.atan2(lat, 0.85), -0.6, 0.6),          // + = foot to the right (either leg)
+    };
+  }
+
   // Running kick in MOVE mode, layered on top of the stride. At walking pace
   // (slow) it uses the standing kick instead - a swing-through scrapes the grass
   // when the body isn't carrying the foot forward.
@@ -578,7 +606,7 @@ export class BodyController {
     if (slow) {
       // (t = 1: set the targets outright - the stride rewrites this leg every step,
       // so easing towards the cocked position would never get there)
-      if (trigger > 0.1 || this.snap?.[leg]?.time > 0 || (this.prevTrig?.[leg] ?? 0) > 0.5) this.manualLeg(leg, 0, 0, trigger, 1);
+      if (trigger > 0.1 || this.snap?.[leg]?.time > 0 || (this.prevTrig?.[leg] ?? 0) > 0.5) this.manualLeg(leg, 0, 0, trigger, 1, RUN_KICK_SWING);
       return;
     }
     const charge = this.kickCharge(leg, trigger);
@@ -608,7 +636,16 @@ export class BodyController {
     this.snap ??= {}; this.prevTrig ??= {};
     if ((this.prevTrig[leg] ?? 0) > 0.5 && trigger < 0.3) {
       const c = this.charge?.[leg] ?? 0;
-      this.snap[leg] = { time: SNAP_TIME, x: swingTo ?? hip.x, y: hip.y, z: hip.z, power: lerp(KICK_TAP_POWER, 1, c) };
+      // a swing-through kick also brings the foot in under the hip (towards the
+      // middle, where the ball is); a snap kick keeps the thigh exactly where it was
+      let z = swingTo != null ? (leg === 'R' ? 1 : -1) * KICK_SWING_HIPZ : hip.z;
+      let x = swingTo ?? hip.x;
+      // Easy-mode (MOVE) kicks line the swing up with the ball if it's in reach
+      const power = lerp(KICK_TAP_POWER, 1, c);
+      const aim = swingTo != null ? this.kickAim?.(leg, power) : null;
+      if (aim) { x = aim.x; z = aim.z; }
+      const swing = swingTo != null;
+      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power: lerp(KICK_TAP_POWER, 1, c) };
       this.charge[leg] = 0;
     }
     if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
@@ -616,11 +653,16 @@ export class BodyController {
     const snap = this.snap[leg];
     if (snap && snap.time > 0) {
       snap.time -= this.lastDt;
-      hip.x = snap.x; hip.y = snap.y; hip.z = snap.z;       // thigh stays put
-      p['knee' + leg] = SNAP_KNEE;                           // shin fires out
+      snap.elapsed += this.lastDt;
+      hip.x = snap.x; hip.y = snap.y; hip.z = snap.z;        // snap: thigh stays put / swing: thigh drives through
+      // A swing kick drives the thigh through first with the knee still bent,
+      // then the knee whips straight just before contact (like a real kick).
+      // (a harder swing reaches the ball sooner, so the knee has to fire sooner too)
+      const kneeFires = !snap.swing || snap.elapsed > SWING_KNEE_DELAY * (1.3 - 0.7 * snap.power);
+      p['knee' + leg] = kneeFires ? SNAP_KNEE : -2.0; // (knee stays folded so the foot clears the grass)
       p['ankle' + leg].x = -0.45;                            // toe pointed (laces)
-      P.jointBoost['knee' + leg] = SNAP_BOOST * A.kickPower * snap.power;
-      P.jointBoost['hip' + leg] = SNAP_HIP_HOLD;             // brace the thigh against the recoil
+      P.jointBoost['knee' + leg] = kneeFires ? SNAP_BOOST * A.kickPower * snap.power : 1;
+      P.jointBoost['hip' + leg] = snap.swing ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) : SNAP_HIP_HOLD;
       return true;
     }
     P.jointBoost['knee' + leg] = 1;
@@ -629,7 +671,8 @@ export class BodyController {
   }
 
   // out: + = leg opens outwards, stickY: stick Y (up is negative), trigger: knee bend
-  manualLeg(leg, out, stickY, trigger, t) {
+  // swingTo: MOVE (easy) kicks swing the whole leg through instead of the snap
+  manualLeg(leg, out, stickY, trigger, t, swingTo = null) {
     const p = this.player.pose;
     const sign = leg === 'R' ? 1 : -1;
     const fwd = -stickY;
@@ -647,7 +690,13 @@ export class BodyController {
     const hip = p['hip' + leg];
     // charging the kick draws the thigh back (ground kicks; less so for volleys)
     const charge = this.kickCharge(leg, trigger);
-    const cock = COCK_HIP * charge * (1 - Math.max(0, fwd));
+    // (easy-mode swing kicks take a bigger backswing - the thigh draws well back)
+    // (easy-mode swing kicks: the same backswing whatever the charge - reached
+    // within ~0.2 s - so the foot always meets the ball the same way; the charge
+    // only sets the power. LEGS-mode kicks cock further the longer you hold.)
+    const cock = swingTo != null
+      ? (trigger > 0.3 ? SWING_BACKSWING * Math.min(1, charge * 3) : 0)
+      : COCK_HIP * charge * (1 - Math.max(0, fwd));
     hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch - cock, -1.5, 2.0), t);
     hip.z = lerp(hip.z, sign * clamp(STANCE.hipZ + abd, -1.1, 1.5), t);
     const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
@@ -657,9 +706,11 @@ export class BodyController {
     // trigger longer charges the kick: the leg cocks further back (thigh draws
     // back on a ground kick, knee folds tighter).
     this.kneeBase[leg] = lerp(STANCE.knee, -0.15, mag);
+    // (an easy-mode wind-up keeps a natural knee bend, so the foot comes
+    // through just above the grass; LEGS mode folds the knee right up)
     const knee = this.kneeBase[leg] - trigger * 1.8 - COCK_KNEE * charge;
 
-    if (this.snapKick(leg, trigger, hip)) return;
+    if (this.snapKick(leg, trigger, hip, swingTo)) return;
     p['knee' + leg] = lerp(p['knee' + leg], clamp(knee, -2.5, 0), t);
 
     // Ankle: keeps the foot flat while standing, points the toe (laces) when the leg is up

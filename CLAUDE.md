@@ -63,10 +63,18 @@ Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the sc
 - Keep the core loop tight: ball crossed in -> one attempt -> score/reset.
 - Original game: no real clubs, players, kits or branding.
 
+## Ball (`src/ball.js`)
+- Size 5 ball (r 0.11 m, 0.43 kg), restitution 0.65, linear damping `BALL_DRAG` (air drag), CCD on (also on feet, shins, head) so fast strikes can't tunnel. Collision group world, so it hits the player and the goal.
+- Goal: posts + bar colliders, soft net colliders (back, roof, sides). `checkGoal` in main.js: whole ball over the line between the posts and under the bar → "GOAL!" toast + counter.
+- △ (T) ball to feet (`BALL_TO_FEET` in front of the hips), □ (F) cross from alternating wings, aimed at forehead height just in front (`CROSS_AHEAD`, `CROSS_HEIGHT`) — the launch velocity accounts for air drag (closed-form with linear damping), otherwise crosses fall short.
+- **Easy-mode (MOVE) kicks swing the whole leg through** (`swingTo`): fixed backswing (`SWING_BACKSWING`), thigh drives first with the knee folded, knee whips straight after `SWING_KNEE_DELAY` (sooner on harder kicks), and `kickAim` lines the swing up with the ball if it's within `KICK_REACH` (sideways hip angle + forward swing to the ball + follow-through scaled by power). Typical: tap ~9 m/s, full ~16–21 m/s, mostly on target from the penalty spot. LEGS-mode kicks stay fully manual (thigh-frozen snap).
+- Kick tuning lesson: the foot must still be accelerating at contact (big follow-through), meet the ball near the bottom of its arc (knee straight just before contact), and not scrape the grass; changing several of these at once made results erratic — change one at a time.
+- Headers: crosses arrive ~0.3 m from the head; an L1 header lean timed to the arrival connects. Redirecting towards goal needs facing + timing (no header aim assist yet).
+
 ## Milestones
 1. [x] Ragdoll that stands using joint motors (+ balance assist)
-2. [ ] Full leg controls (hip, knee, ankle), torso and head
-3. [ ] Ball you can kick and head
+2. [x] Full leg controls (hip, knee, ankle), torso and head
+3. [x] Ball you can kick and head (header aiming still rough)
 4. [ ] Goal and a simple keeper
 5. [ ] Crossed balls for volleys and headers
 6. [ ] Scoring, replays, difficulty, polish

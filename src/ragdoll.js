@@ -86,7 +86,8 @@ export class Ragdoll {
       .setTranslation(pos[0], pos[1], pos[2])
       .setLinearDamping(0.05)
       .setAngularDamping(0.6)
-      .setCanSleep(false);
+      .setCanSleep(false)
+      .setCcdEnabled(!!shape.ccd); // fast parts (feet, shins, head) mustn't pass through the ball
     const body = world.createRigidBody(desc);
 
     let cdesc, geom;
@@ -131,12 +132,12 @@ export class Ragdoll {
     // Torso
     P('pelvis', { type: 'box', hx: 0.14, hy: 0.09, hz: 0.1 }, [0, 1.0, 0], SHORTS);
     P('torso', { type: 'capsule', hh: 0.14, r: 0.14 }, [0, 1.36, 0], SHIRT);
-    P('head', { type: 'ball', r: 0.11 }, [0, 1.8, 0], SKIN);
+    P('head', { type: 'ball', r: 0.11, ccd: true }, [0, 1.8, 0], SKIN);
     // Legs and arms (left = -X, the player faces -Z)
     for (const [side, sx] of [['L', -1], ['R', 1]]) {
       P('thigh' + side, { type: 'capsule', hh: 0.15, r: 0.07 }, [0.1 * sx, 0.7, 0], SHORTS);
-      P('shin' + side, { type: 'capsule', hh: 0.13, r: 0.06 }, [0.1 * sx, 0.28, 0], SOCKS);
-      P('foot' + side, { type: 'box', hx: 0.05, hy: 0.035, hz: 0.12, friction: 1.2 }, [0.1 * sx, 0.035, -0.05], BOOTS);
+      P('shin' + side, { type: 'capsule', hh: 0.13, r: 0.06, ccd: true }, [0.1 * sx, 0.28, 0], SOCKS);
+      P('foot' + side, { type: 'box', hx: 0.05, hy: 0.035, hz: 0.12, friction: 1.2, ccd: true }, [0.1 * sx, 0.035, -0.05], BOOTS);
       P('upperArm' + side, { type: 'capsule', hh: 0.09, r: 0.05 }, [0.24 * sx, 1.41, 0], SHIRT);
       P('lowerArm' + side, { type: 'capsule', hh: 0.085, r: 0.045 }, [0.24 * sx, 1.135, 0], SKIN);
     }
