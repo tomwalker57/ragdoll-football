@@ -37,7 +37,9 @@ export class AssistedMovement {
   // shuffle steps so the feet follow when turning on the spot).
   // Writes leg targets into player.pose.
   // squat: 0..1, a crouched run (charging a running jump)
-  update(moveX, moveZ, dt, lerpT, heading = 0, turn = 0, squat = 0) {
+  // carryVel: {x, z} = instead of the stick's speed, push the body along at this
+  // ground velocity (running on with L1 held: momentum kept, nothing fades)
+  update(moveX, moveZ, dt, lerpT, heading = 0, turn = 0, squat = 0, carryVel = null) {
     const pose = this.player.pose;
     const stick = Math.min(1, Math.hypot(moveX, moveZ));
     // (steps are never tiny while moving: small shuffles can't unstick planted feet)
@@ -87,7 +89,8 @@ export class AssistedMovement {
 
     // Nothing carries you through the air: no push or support while airborne
     if (this.player.airborne) return;
-    this.carry(moveX, moveZ, dt, heading);
+    if (carryVel) this.pushTowards(carryVel.x, carryVel.z, dt);
+    else this.carry(moveX, moveZ, dt, heading);
     this.supportHips(dt, HIP_HEIGHT - SQUAT.drop * squat);
   }
 
