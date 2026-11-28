@@ -20,23 +20,23 @@ const G = 9.81;
 export const SITUATIONS = [
   {
     name: 'Header', desc: 'cross from the right wing - get across to meet it at head height',
-    player: { x: 2, z: -4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 2.3,
+    player: { x: 2, z: -4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 1.5,
   },
   {
     name: 'Side volley', desc: 'cross from the left wing, waist high - open your hip to it',
-    player: { x: -2, z: -3.5 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 2.3,
+    player: { x: -2, z: -3.5 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 1.65,
   },
   {
     name: 'Overhead kick', desc: 'lofted from behind, dropping over you - turn your back to goal',
-    player: { x: 0, z: -6.5 }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.5, y: 1.35, z: -5 }, T: 3.0,
+    player: { x: 0, z: -6.5 }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.5, y: 1.35, z: -5 }, T: 2.2,
   },
   {
     name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
-    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 2.0,
+    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,
   },
   {
     name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
-    player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.8,
+    player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.3,
   },
 ];
 
