@@ -205,6 +205,17 @@ export class BodyController {
       this.legHold = {};
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, y: p[j].y, z: p[j].z };
     }
+    if (layer === 'body') {
+      // Is a leg up / out (e.g. raised with R1 first)? Then L1 + left stick
+      // sideways hops you round on the standing foot (ballerina spin) instead
+      // of leaning. Sticky while L1 is held, so the hops don't switch it off.
+      const off = (leg) => Math.abs(p['hip' + leg].x - STANCE.hipX) + Math.abs(Math.abs(p['hip' + leg].z) - STANCE.hipZ);
+      const footUp = (leg) => P.parts['foot' + leg].body.translation().y > 0.15;
+      const raisedNow = Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R');
+      this.legRaised = (this.layer === 'body' && this.legRaised) || raisedNow;
+    } else {
+      this.legRaised = false;
+    }
     this.layer = layer;
     // A jump is "in progress" from take-off until the body touches down again
     if (this.inJump) {
@@ -212,6 +223,7 @@ export class BodyController {
       if (!P.touchingGround()) this.leftGround = true;
       else if ((this.leftGround && this.jumpTimer <= 0) || this.inJumpTime > 0.5) {
         this.inJump = false;
+        this.liftedLeg = null;
         // landing with speed: run it out for a few steps instead of tripping
         const v = P.parts.pelvis.body.linvel();
         if (Math.hypot(v.x, v.z) > 1) this.runOut = RUN_OUT_TIME;
@@ -228,7 +240,7 @@ export class BodyController {
     const leanF = layer === 'body' ? -s.ry : 0; // + = forward
     // (controller left stick x = lean sideways - no turning in BODY; turn with
     // the right stick in MOVE)
-    const leanR = layer === 'body' ? s.rx : 0;     // + = to the right
+    const leanR = layer === 'body' && !this.legRaised ? s.rx : 0; // + = to the right (with a leg up, sideways = spin instead)
     const legLean = (leg) => airborne
       ? { hipX: 0, hipZ: 0, ankleX: 0, ankleZ: 0 }
       : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
@@ -301,6 +313,7 @@ export class BodyController {
       } else {
       P.legBoost = lerp(JUMP_BOOST[0], JUMP_BOOST[1], jp);
       for (const leg of ['L', 'R']) {
+        if (leg === this.liftedLeg) continue; // (a lifted leg stays where it is)
         const sign = leg === 'R' ? 1 : -1;
         p['hip' + leg].x = 0.1; p['hip' + leg].z = sign * STANCE.hipZ;
         p['knee' + leg] = lerp(JUMP_KNEE[0], JUMP_KNEE[1], jp);
@@ -316,11 +329,17 @@ export class BodyController {
       // crouched run, deeper the longer X is held
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning, this.crouch);
     } else if (jumpHeld) {
-      // Load up: crouch deeper (more power) the longer it's held
+      // Load up: crouch deeper (more power) the longer it's held.
+      // A leg that's lifted when you start stays lifted (one-legged jump).
+      if (this.crouch === 0) {
+        const fy = (leg) => P.parts['foot' + leg].body.translation().y;
+        this.liftedLeg = fy('L') > 0.2 && fy('R') < 0.12 ? 'L' : fy('R') > 0.2 && fy('L') < 0.12 ? 'R' : null;
+      }
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
       this.chargedMoving = false;
       const c = this.crouch;
       for (const leg of ['L', 'R']) {
+        if (leg === this.liftedLeg) continue;
         const sign = leg === 'R' ? 1 : -1;
         const ln = legLean(leg); // holding R1 while charging = leaning crouch (sets up rotation)
         p['hip' + leg].x = lerp(p['hip' + leg].x, STANCE.hipX + 0.5 * c + ln.hipX, t);
@@ -405,6 +424,17 @@ export class BodyController {
       // (longer hold = further + harder); letting go swings it through.
       this.moveKick('L', s.l2, t, speedNow < 1.5);
       this.moveKick('R', s.r2, t, speedNow < 1.5);
+    } else if (layer === 'body' && this.legRaised && Math.abs(s.rx) > 0.35 && !airborne && !this.glide) {
+      // Ballerina spin: a leg held up, hop round on the standing foot
+      this.crouch = 0;
+      this.movement.idle(dt);
+      this.holdLegs(s, t, legLean);
+      this.pivotTimer = (this.pivotTimer ?? 0) - dt;
+      if (this.pivotTimer <= 0 && P.groundedFeet().length > 0) {
+        P.launch(PIVOT_HOP);
+        this.pivotTimer = PIVOT_HOP_EVERY;
+      }
+      this.heading -= s.rx * PIVOT_RATE * A.agility * dt;
     } else if (layer === 'body' && this.glide && !airborne) {
       // L1 pressed while running: keep running on your momentum (it fades) so
       // you don't trip in the moment it takes to pull the stick back for a slide
