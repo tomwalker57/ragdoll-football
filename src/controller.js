@@ -28,6 +28,10 @@ const HIP_IN = 0.35;   // rad, stick across the body
 // ...with the knee bent (trigger held): heel kicks, roundhouse, scorpion
 const HIP_BACK_BENT = 1.4;  // rad behind you
 const HIP_IN_BENT = 0.9;    // rad across the body (behind or in front of the standing leg)
+const HIP_SWING_MAX = 1.5;
+const LEGS_YAW_HOLD = 400;    // facing hold in LEGS (running uses ragdoll.js YAW_HOLD 1000)
+const LEGS_YAW_DAMP = 0.4;    // rad: combined forward + outward hip angle the motor holds steadily
+const HIP_OUT_BENT_MAX = 1.2; // rad: the bent (trigger) leg opens at most this far (hip motor goes unstable beyond)
 const HIP_TWIST_OUT = 0.7;  // thigh rotation when the bent leg goes out (roundhouse: shin leads)
 const HIP_TWIST_IN = 0.5;   // ...when it comes across
 const HIP_TWIST_BACK = 0.5; // ...when it goes behind (heel / sole faces the ball)
@@ -100,6 +104,7 @@ const STAND_LEG_FREEDOM = 0.25;
 // LEGS on the ground: extra balance help, so moving the legs alone (R1 + sticks)
 // doesn't knock you over - falling over is what L1 is for
 const LEGS_HELP = 2.0;
+const KICK_MAX_RISE = 0.4; // m/s: the hips can't rise faster than this during a kick from the ground (no hop)
 const LEGS_HOP_DAMP = 12; // 1/s: damps upward bounces of the hips in LEGS (no jump)
 // △ get up: how long it takes and how hard the balance help pulls you upright
 const GET_UP_TIME = 1.2;
@@ -289,12 +294,15 @@ export class BodyController {
     // so a stride with both feet up never counts as being in the air.
     // (LEGS without a jump counts as standing too: a leg swing that bounces you
     // off your standing foot for a moment mustn't switch the balance help to "in the air")
-    const legsStanding = layer === 'legs' && !this.inJump && !s.jump && this.jumpTimer <= 0 && !this.down && P.headHeight > DOWN_HEAD;
+    // (same for a kick from the ground in any layer: the swing yanks the body
+    // up and could lift the standing foot - a kick never launches you)
+    const kicking = ['L', 'R'].some((leg) => this.snap?.[leg]?.time > 0 && this.snap[leg].fromGround);
+    const legsStanding = (layer === 'legs' || kicking) && !this.inJump && !s.jump && this.jumpTimer <= 0 && !this.down && !this.dive && !this.slide && P.headHeight > DOWN_HEAD;
     P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding) && !this.inJump);
     if (legsStanding) {
       // and the hop itself is damped, so the standing foot stays on the grass
       const pel = P.parts.pelvis.body, v = pel.linvel();
-      if (v.y > 0) pel.setLinvel({ x: v.x, y: v.y * Math.max(0, 1 - LEGS_HOP_DAMP * dt), z: v.z }, true);
+      if (v.y > 0) pel.setLinvel({ x: v.x, y: kicking ? Math.min(v.y, KICK_MAX_RISE) : v.y * Math.max(0, 1 - LEGS_HOP_DAMP * dt), z: v.z }, true);
     }
     const airborne = P.airborne;
     // LEGS on the ground with both sticks in use: you can't move both legs
@@ -775,6 +783,11 @@ export class BodyController {
       keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
+      // LEGS standing on one foot: a softer, better-damped facing hold - the
+      // firm running one overshoots against a heavy raised leg and twists the
+      // whole body to and fro
+      // (but firm again during a kick, so the strike doesn't twist you off line)
+      ...(layer === 'legs' && !this.glide && !airborne && !kicking ? { yawHold: LEGS_YAW_HOLD, yawDamp: LEGS_YAW_DAMP } : {}),
     });
   }
 
@@ -876,7 +889,8 @@ export class BodyController {
       const aim = swingTo != null ? this.kickAim?.(leg, power) : null;
       if (aim) { x = aim.x; z = aim.z; }
       const swing = swingTo != null;
-      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power: lerp(KICK_TAP_POWER, 1, c) };
+      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power: lerp(KICK_TAP_POWER, 1, c),
+        fromGround: !P.airborne && !this.inJump };
       this.charge[leg] = 0;
     }
     if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
@@ -928,8 +942,17 @@ export class BodyController {
     const cock = swingTo != null
       ? (trigger > 0.3 ? SWING_BACKSWING * Math.min(1, charge * 3) : 0)
       : COCK_HIP * charge * (1 - Math.max(0, fwd));
-    hip.x = lerp(hip.x, clamp(STANCE.hipX + pitch - cock, -1.5, 2.0), t);
-    hip.z = lerp(hip.z, sign * clamp(STANCE.hipZ + abd, -1.1, 1.5), t);
+    // Targets, kept inside the range the hip motor holds steadily: past a
+    // combined swing of ~HIP_SWING_MAX (forward + out together), or a bent,
+    // twisted leg opened past HIP_OUT_BENT_MAX, the motor fights itself and the
+    // whole body shakes (tested) - so the leg just stops at the edge of its range.
+    let tx = clamp(STANCE.hipX + pitch - cock, -1.5, 2.0);
+    let tz = clamp(STANCE.hipZ + abd, -1.1, lerp(1.5, HIP_OUT_BENT_MAX, bent));
+    const swingMax = HIP_SWING_MAX;
+    const swingNow = Math.hypot(tx, Math.max(0, tz));
+    if (swingNow > swingMax) { const f = swingMax / swingNow; tx *= f; if (tz > 0) tz *= f; }
+    hip.x = lerp(hip.x, tx, t);
+    hip.z = lerp(hip.z, sign * tz, t);
     const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
     hip.y = lerp(hip.y, sign * twist, t);
 

@@ -232,7 +232,7 @@ export class Ragdoll {
         if (bodyFwd.lengthSq() > 1e-4) {
           bodyFwd.normalize();
           const yawErr = Math.atan2(new THREE.Vector3().crossVectors(bodyFwd, fwd).y, bodyFwd.dot(fwd));
-          torque.y += YAW_HOLD * level * yawErr; // (firm, so the stride doesn't twist him about)
+          torque.y += (opts.yawHold ?? YAW_HOLD) * level * yawErr; // (firm, so the stride doesn't twist him about)
         }
       }
       body.applyTorqueImpulse({ x: torque.x * dt, y: torque.y * dt, z: torque.z * dt }, true);
@@ -240,7 +240,7 @@ export class Ragdoll {
       // Damping applied directly to velocity (stable at any strength)
       const w = body.angvel();
       const damp = 1 - 0.12 * level * uprightK;
-      const yawDamp = airborne ? 1 : 1 - YAW_DAMP * level;
+      const yawDamp = airborne ? 1 : 1 - (opts.yawDamp ?? YAW_DAMP) * level;
       body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
 
