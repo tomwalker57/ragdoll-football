@@ -75,6 +75,7 @@ const KICK_SWING_HIPZ = -0.02;// MOVE kicks: the foot swings through under the h
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 // Slide (L1 + left stick back while running fast)
 const SLIDE_MIN_SPEED = 1.7;  // m/s needed to slide
+const SLIDE_STICK = 0.4;      // how far back the left stick must be pulled to start a slide
 const SLIDE_KEEP = 0.9;       // fraction of the run-up speed (when L1 was pressed) the slide starts with
 const SLIDE_DECEL = 1.8;      // m/s lost per second sliding (slippery grass)
 const SLIDE_MAX_TIME = 2.4;   // s
@@ -185,15 +186,16 @@ export class BodyController {
     if (layer === 'walk' || this.inJump) this.glide = null;
     // Slide: running fast, hold L1 and pull the (controller) left stick back
     // against your run -> lean back and slide in on your run-up
-    if (layer === 'body' && !this.slide && !P.airborne && speedNow > SLIDE_MIN_SPEED && -s.ry < -0.6) {
-      const v = P.parts.pelvis.body.linvel();
-      const fwdSpeed = v.x * -Math.sin(this.heading) + v.z * -Math.cos(this.heading);
-      if (fwdSpeed > SLIDE_MIN_SPEED) {
-        // carry the run-up you had when you pressed L1 (swinging the stick back
-        // through the middle shouldn't cost you the slide)
-        const gl = this.glide, glSp = gl ? Math.hypot(gl.vx, gl.vz) : 0;
-        const keep = gl && glSp * SLIDE_KEEP > speedNow ? (glSp * SLIDE_KEEP) / speedNow : 1;
-        this.slide = { t: 0, vx: v.x * keep, vz: v.z * keep };
+    // (eligibility and slide speed come from the run-up you had when you pressed
+    // L1 - swinging the stick back through the middle, however slowly, shouldn't
+    // cost you the slide)
+    const gl = this.glide;
+    const runUp = gl ? { x: gl.vx, z: gl.vz } : P.parts.pelvis.body.linvel();
+    const runUpFwd = runUp.x * -Math.sin(this.heading) + runUp.z * -Math.cos(this.heading);
+    if (layer === 'body' && !this.slide && !P.airborne && runUpFwd > SLIDE_MIN_SPEED && -s.ry < -SLIDE_STICK) {
+      {
+        const keep = gl ? SLIDE_KEEP : 1;
+        this.slide = { t: 0, vx: runUp.x * keep, vz: runUp.z * keep };
         this.glide = null;
         P.setSliding(true);
       }
@@ -217,7 +219,7 @@ export class BodyController {
     }
     // While walking (and not jumping) the walking support carries the body,
     // so a stride with both feet up never counts as being in the air.
-    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer === 'legs')) && !this.inJump);
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk')) && !this.inJump);
     const airborne = P.airborne;
     this.movement.noBrake = this.inJump || s.jump; // keep momentum through a jump
     // BODY right stick y = whole-body lean, done purely with joints:
@@ -403,6 +405,16 @@ export class BodyController {
       // (longer hold = further + harder); letting go swings it through.
       this.moveKick('L', s.l2, t, speedNow < 1.5);
       this.moveKick('R', s.r2, t, speedNow < 1.5);
+    } else if (layer === 'body' && this.glide && !airborne) {
+      // L1 pressed while running: keep running on your momentum (it fades) so
+      // you don't trip in the moment it takes to pull the stick back for a slide
+      this.crouch = 0;
+      const gl = this.glide, f = Math.exp(-gl.t / GLIDE_TIME);
+      const sp0 = Math.hypot(gl.vx, gl.vz);
+      const mag = Math.min(1, (sp0 * f) / A.jogSpeed);
+      this.movement.update((gl.vx / sp0) * mag, (gl.vz / sp0) * mag, dt, Math.min(1, dt * 20), this.heading, 0);
+      this.moveKick('L', s.l2, t);
+      this.moveKick('R', s.r2, t);
     } else if (layer === 'legs' && this.glide && !airborne) {
       // R1 while running: the run-up fades out over a few strides. A leg you
       // aren't using keeps running; a leg you move (stick / trigger) is yours.
@@ -499,7 +511,7 @@ export class BodyController {
     if (layer === 'body') {
       const upper = (s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD) * A.flexibility; // stick up = lean forward
       // (in the air the right stick rotates the whole body instead - see airControl)
-      leanX = upper + (airborne ? 0 : -BODY_LEAN_SPINE * leanF);
+      leanX = upper + (airborne || this.glide ? 0 : -BODY_LEAN_SPINE * leanF);
       leanZ = -s.lx * LEAN_SIDE - (airborne ? 0 : BODY_LEAN_SPINE * leanR); // stick right = lean right
       // Header / chest control (controller right stick): the neck nods with the torso
       headX = (s.ly > 0 ? s.ly * NECK_BACK : s.ly * NECK_FWD);
@@ -560,7 +572,8 @@ export class BodyController {
     P.assist(assistLevel * A.balance, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
-      helpScale: this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
+      // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
+      helpScale: this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : this.glide ? 1 : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
       keepWeightOverFeet: !this.slide && ((layer !== 'walk' || this.standing) || this.recover > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
