@@ -188,7 +188,7 @@ const hintEl = document.getElementById('hint');
 const modeEl = document.getElementById('mode');
 let showControls = true;
 const SPEEDS = [1, 0.75, 0.5]; // game speed options (D-pad left = slower, right = faster)
-let speedIndex = 0;
+let speedIndex = 2; // start at 50%: easier to learn (D-pad right speeds it up)
 const padEl = document.getElementById('pad');
 const speedEl = document.getElementById('speed');
 const goalsEl = document.getElementById('goals');

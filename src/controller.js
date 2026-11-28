@@ -85,6 +85,15 @@ const SWING_HIP_BOOST = 3.0; // hip strength multiplier driving the thigh throug
 const KICK_REACH = 1.2;          // m: easy-mode kicks aim at a ball up to this far ahead
 const KICK_FOLLOW_THROUGH = 1.0;  // rad of swing past the ball (so the leg is still accelerating at contact)
 const KICK_SWING_HIPZ = -0.02;// MOVE kicks: the foot swings through under the hip, towards the middle
+const KICK_DIR_ASSIST = 0.85;
+const KICK_TURN = 0.6;        // rad: aiming a kick on the move opens the hips (turns him) up to this far off his run
+const KICK_LEG_DIR_MAX = 0.25; // rad: the leg's own swing angles at most this far off the run (the assist does the rest)// MOVE kicks: fraction of the way the ball's direction is bent towards the aim
+const KICK_DIR_MAX = Math.PI / 2;// kicks can be aimed up to 90 deg either side of the run
+const KICK_SWEEP = 0.6;       // rad of sideways sweep for a kick aimed fully sideways with the right stick
+const KICK_STRIKE_AT = 0.45;   // m: an early-released kick strikes once the ball is this close ahead of the hip...
+const KICK_LEAD_TIME = 0.12;   // ...plus this many seconds of closing speed (the swing takes time)
+const KICK_WAIT_RANGE = 3.0;   // m: ball this close and coming towards you = worth waiting for
+const KICK_WAIT_MAX = 1.0;     // s: longest the cocked leg waits
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 // Slide (L1 + left stick back while running fast)
 const SLIDE_MIN_SPEED = 1.7;  // m/s needed to slide
@@ -132,6 +141,12 @@ const GET_UP_TIME = 1.6;
 const GET_UP_HELP = 1;
 const GET_UP_TURN_RATE = 3.5;
 const GET_UP_PUSH_RATE = 1.4; // rad/s: the chest rising on the arms (first stage of the get-up) // rad/s: how fast the body turns upright
+const TILT_HELP_FROM = 0.45; // rad of torso tilt where the balance help starts fading...
+const TILT_HELP_FADE = 0.5;  // ...over this much more tilt...
+const TILT_HELP_MIN = 0.1;   // ...down to this fraction (beyond ~55 deg you're going over)
+const LAND_LOOSE_TILT = 0.35; // landing tilted more than this...
+const LAND_LOOSE_TIME = 0.5;  // ...lets the help go loose for this long...
+const LAND_LOOSE_HELP = 0.3;  // ...down to this fraction
 const DOWN_LIMP = 0.1;  // muscle strength while lying fallen (lies still instead of twitching)
 const DOWN_HEAD = 0.85;
 const DOWN_SETTLE = 0.6;    // s after going down before the body is brought to rest
@@ -188,6 +203,9 @@ export class BodyController {
     this.dive = null;
     this.recover = 0;
     this.getUp = 0;
+    // (kick state too - a cocked / pending kick mustn't survive a reset)
+    this.snap = {}; this.armed = {}; this.mtPeak = {}; this.trigPeak = {}; this.charge = { L: 0, R: 0 };
+    this.kickAimH = null; this.kickDirA = null; this.landLoose = 0; this.supportLeg = null; this.prevBallSpeed = 0;
     this.down = false;
     this.lowTime = 0;
     this.player.setSliding(false);
@@ -209,9 +227,29 @@ export class BodyController {
     // MOVE: the right stick points where you want to FACE (up = towards goal,
     // down = towards the camera, etc.); he turns to that direction and keeps it
     let faceTurn = 0;
+    // Kicking on the move: while a trigger is held (or a kick is cocked /
+    // swinging) and you're moving, the right stick aims the kick instead of
+    // turning you - e.g. running right, R2 + right stick up = a sweeping kick
+    // towards the goal. (Screen-relative, like everything else.)
+    const kickBusy = s.l2 > 0.1 || s.r2 > 0.1 || ['L', 'R'].some((l) => this.armed?.[l] || this.snap?.[l]?.time > 0
+      || (this.mtPeak?.[l] ?? 0) > 0.15 || (this.trigPeak?.[l] ?? 0) > 0.15); // (incl. the very step it's let go)
+    const aimingKick = layer === 'walk' && kickBusy && (moveStick > 0.2 || speedNow > 1);
+    const wrapA = (x) => Math.atan2(Math.sin(x), Math.cos(x));
+    if (aimingKick && Math.hypot(s.rx, s.ry) > 0.5) {
+      // aim (as a facing angle) and open the hips partly towards it, like a
+      // real player shaping to kick - at most KICK_TURN off the line you're running
+      const aimH = Math.atan2(-s.rx, -s.ry);
+      const pv = P.parts.pelvis.body.linvel();
+      const runH = Math.hypot(pv.x, pv.z) > 0.5 ? Math.atan2(-pv.x, -pv.z) : this.heading;
+      this.faceTarget = runH + clamp(wrapA(aimH - runH), -KICK_TURN, KICK_TURN);
+      this.kickAimH = aimH;
+    } else if (!kickBusy) { this.kickAimH = null; }
+    // kick direction relative to where he now faces (+ = to his right)
+    this.kickDirA = this.kickAimH != null ? -wrapA(this.kickAimH - this.heading) : null;
+    if (this.kickDirA != null) this.kickDirA = clamp(this.kickDirA, -KICK_DIR_MAX, KICK_DIR_MAX);
     if (layer === 'walk') {
       // (in the air the right stick twists you instead - see air control)
-      if (Math.hypot(s.rx, s.ry) > 0.5 && !P.airborne && !this.inJump) this.faceTarget = Math.atan2(-s.rx, -s.ry);
+      if (Math.hypot(s.rx, s.ry) > 0.5 && !P.airborne && !this.inJump && !aimingKick) this.faceTarget = Math.atan2(-s.rx, -s.ry);
       if (this.faceTarget != null) {
         const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
         const err = wrap(this.faceTarget - this.heading);
@@ -356,7 +394,11 @@ export class BodyController {
     // up and could lift the standing foot - a kick never launches you)
     const kicking = ['L', 'R'].some((leg) => this.snap?.[leg]?.time > 0 && this.snap[leg].fromGround);
     const legsStanding = (layer === 'legs' || kicking) && !this.inJump && !s.jump && this.jumpTimer <= 0 && !this.down && !this.dive && !this.slide && P.headHeight > DOWN_HEAD;
-    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding) && !this.inJump);
+    // (and the MOVE hop-turn on one foot: balanced on the toes, the foot can sit
+    // just above the "grounded" height - that's not flying)
+    const hopTurning = Math.hypot(s.rx, s.ry) > 0.5 || this.faceTarget != null;
+    const oneLegStand = layer === 'walk' && hopTurning && moveStick < 0.12 && (s.l2 > 0.3) !== (s.r2 > 0.3) && !s.jump && this.jumpTimer <= 0 && !this.down && P.headHeight > DOWN_HEAD;
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding || oneLegStand) && !this.inJump);
     if (legsStanding) {
       // and the hop itself is damped, so the standing foot stays on the grass
       const pel = P.parts.pelvis.body, v = pel.linvel();
@@ -367,7 +409,11 @@ export class BodyController {
     // firmer, and the hips held at standing height - so moving one leg
     // anywhere in its range never buckles you onto a knee.
     this.supportLeg = null;
-    if (legsStanding || (layer === 'body' && this.legRaised && !P.airborne)) {
+    // (also the MOVE hop-turn: standing, one trigger held = hop round on the other foot)
+    const pivotStand = layer === 'walk' && hopTurning && moveStick < 0.12 && (s.l2 > 0.3) !== (s.r2 > 0.3) && !this.inJump && !this.down && !(this.getUp > 0);
+    if (pivotStand) this.supportLeg = s.l2 > 0.3 ? 'R' : 'L';
+    if (pivotStand && P.groundedFeet().includes(this.supportLeg)) this.movement.supportHips(dt, SUPPORT_HIP_HEIGHT);
+    if (!pivotStand && (legsStanding || (layer === 'body' && this.legRaised && !P.airborne))) {
       const use = (x, y, tr, leg) => Math.hypot(x, y) + tr + (this.snap?.[leg]?.time > 0 ? 1 : 0);
       const uL = use(s.lx, s.ly, s.l2, 'L'), uR = use(s.rx, s.ry, s.r2, 'R');
       if (layer === 'body') this.supportLeg = P.parts.footL.body.translation().y < P.parts.footR.body.translation().y ? 'L' : 'R';
@@ -418,6 +464,9 @@ export class BodyController {
       // the facing you jumped with (a little landing wobble shouldn't turn you)
       const lean = P.torsoLean(this.heading);
       if (this.airTurned && Math.abs(lean.back) < 1.0 && Math.abs(lean.right) < 1.0) this.heading = P.yaw();
+      // Landing off balance: no miracle recovery - for a moment the balance
+      // help mostly lets go and gravity decides whether you stay up
+      if (Math.hypot(lean.back, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
       this.airTurned = false;
       this.faceTarget = null; this.wasAirborne = false;
     }
@@ -826,6 +875,32 @@ export class BodyController {
       P.steerSpin({ ...P.getSpin(this.heading), yaw: twistTarget }, this.heading, Math.min(1, AIR_HOLD * dt));
     }
 
+    // ---------- easy-mode kick direction (MOVE) ----------
+    // When a MOVE swing kick meets the ball, the ball's direction is bent most
+    // of the way towards where you're aiming (the facing, or the right-stick
+    // direction while moving) - running kicks are too messy to aim by foot alone.
+    // Its speed is untouched, so power still comes from the strike itself.
+    if (this.ball) {
+      const bv = this.ball.vel, bsp = Math.hypot(bv.x, bv.z);
+      const jump = bsp - (this.prevBallSpeed ?? 0);
+      this.prevBallSpeed = bsp;
+      for (const leg of ['L', 'R']) {
+        const sn = this.snap?.[leg];
+        // (first touch, then for the next ~0.1 s while the foot is still on it)
+        if (!(sn?.time > 0) || !sn.swing) continue;
+        if (sn.redirected ? (sn.elapsed - sn.redirected > 0.1 || bsp < 2) : jump < 2) continue;
+        const f = P.parts['foot' + leg].body.translation(), b = this.ball.pos;
+        if (Math.hypot(f.x - b.x, f.y - b.y, f.z - b.z) > 0.45) continue;
+        sn.redirected ||= sn.elapsed || 1e-3;
+        const want = this.heading + -(this.kickDirA ?? 0); // heading + = turned left; kickDirA + = right
+        const wx = -Math.sin(want), wz = -Math.cos(want);
+        const cur = Math.atan2(bv.x, bv.z), tgt = Math.atan2(wx, wz);
+        let d = Math.atan2(Math.sin(tgt - cur), Math.cos(tgt - cur));
+        const ang = cur + d * KICK_DIR_ASSIST;
+        this.ball.body.setLinvel({ x: Math.sin(ang) * bsp, y: bv.y, z: Math.cos(ang) * bsp }, true);
+      }
+    }
+
     // ---------- automatic counterbalance (torso + arms) ----------
     // Only for manual leg moves (kicks, volleys); walking and jumping have
     // their own body shape.
@@ -924,12 +999,26 @@ export class BodyController {
     // A deliberate whole-body lean makes the assist step aside in proportion, so
     // a full lean really takes you past your balance point (gravity does the rest).
     const leanMag = Math.min(1, Math.hypot(leanF, leanR));
+    // The balance help is for small wobbles, not for rescuing big tilts: past
+    // TILT_HELP_FROM it fades away, so a body that's really going over goes over
+    // (and △ gets you up). Also loose for a moment after an off-balance landing.
+    this.landLoose = Math.max(0, (this.landLoose ?? 0) - dt);
+    // (measured on the hips, relative to the tilt they're meant to have - the
+    // chest leans on purpose in headers, the hips tip away from a side volley)
+    const pr = P.parts.pelvis.body.rotation();
+    const pu = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(pr.x, pr.y, pr.z, pr.w));
+    const hh = this.heading;
+    const pBack = Math.atan2(pu.x * Math.sin(hh) + pu.z * Math.cos(hh), pu.y);
+    const pRight = Math.atan2(pu.x * Math.cos(hh) - pu.z * Math.sin(hh), pu.y);
+    const tilt = Math.hypot(pBack - pelvisTilt.x, pRight + pelvisTilt.z);
+    const tiltHelp = clamp(1 - (tilt - TILT_HELP_FROM) / TILT_HELP_FADE, TILT_HELP_MIN, 1) * (this.landLoose > 0 ? LAND_LOOSE_HELP : 1);
+    const ownMove = this.getUp > 0 || this.slide || this.dive || this.down;
     P.assist(assistLevel * A.balance, dt, pelvisTilt, torsoTilt, {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
-      helpScale: this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - leanMag ** 1.5 : 1,
-      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT),
+      helpScale: (this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
+      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT) && !(this.landLoose > 0),
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
       feet: this.supportLeg ? [this.supportLeg] : undefined,
@@ -1007,17 +1096,44 @@ export class BodyController {
   kickAim(leg, power = 1) {
     const ball = this.ball;
     if (!ball) return null;
+    const { fwd, lat, y } = this.ballFromHip(leg);
+    if (fwd < -0.1 || fwd > KICK_REACH || Math.abs(lat) > 0.6 || y > 0.7) return null;
+    // With a kick direction (right stick while moving, a = angle from straight
+    // ahead, + = right) the foot sweeps across the ball towards it instead of
+    // straight through: less forward swing, more sideways
+    const a = this.slowKick ? 0 : clamp(this.kickDirA ?? 0, -KICK_LEG_DIR_MAX, KICK_LEG_DIR_MAX);
+    return {
+      x: clamp(Math.atan2(fwd, 0.85) + KICK_FOLLOW_THROUGH * (0.6 + 0.4 * power) * Math.max(0.2, Math.cos(a)), 0.4, 1.8),
+      z: clamp(Math.atan2(lat, 0.85) + KICK_SWEEP * Math.sin(a), -0.8, 0.8), // + = foot to the right (either leg)
+    };
+  }
+
+  // Where the ball is from this leg's hip: fwd (m ahead along the facing),
+  // lat (m to the right), y (height), closing (m/s the gap is shrinking)
+  ballFromHip(leg) {
     const P = this.player, h = this.heading;
     const hip = P.parts['thigh' + leg].body.translation(); // ~ the hip joint
-    const b = ball.pos;
+    const b = this.ball.pos, bv = this.ball.vel, pv = P.parts.pelvis.body.linvel();
     const dx = b.x - hip.x, dz = b.z - hip.z;
-    const fwd = dx * -Math.sin(h) + dz * -Math.cos(h);   // ball ahead of the hip (m)
-    const lat = dx * Math.cos(h) - dz * Math.sin(h);     // ball to the right (m)
-    if (fwd < -0.1 || fwd > KICK_REACH || Math.abs(lat) > 0.6 || b.y > 0.7) return null;
+    const fx = -Math.sin(h), fz = -Math.cos(h);
     return {
-      x: clamp(Math.atan2(fwd, 0.85) + KICK_FOLLOW_THROUGH * (0.6 + 0.4 * power), 0.5, 1.8),
-      z: clamp(Math.atan2(lat, 0.85), -0.6, 0.6),          // + = foot to the right (either leg)
+      fwd: dx * fx + dz * fz,
+      lat: dx * Math.cos(h) - dz * Math.sin(h),
+      y: b.y,
+      closing: (pv.x - bv.x) * fx + (pv.z - bv.z) * fz,
     };
+  }
+
+  // Easy-mode kick timing: let go a little early as you run onto the ball and
+  // the leg stays cocked until the ball is right there, then strikes.
+  // ready = strike now; coming = worth waiting for
+  ballTiming(leg) {
+    if (!this.ball) return { ready: true, coming: false };
+    const { fwd, lat, y, closing } = this.ballFromHip(leg);
+    const near = Math.abs(lat) < 0.7 && y < 0.7;
+    const ready = near && fwd < KICK_STRIKE_AT + Math.max(0, closing) * KICK_LEAD_TIME && fwd > -0.15;
+    const coming = near && !ready && fwd > 0 && fwd < KICK_WAIT_RANGE && closing > 0.4;
+    return { ready, coming };
   }
 
   // Running kick in MOVE mode, layered on top of the stride. At walking pace
@@ -1025,16 +1141,42 @@ export class BodyController {
   // when the body isn't carrying the foot forward.
   moveKick(leg, trigger, t, slow = false) {
     const p = this.player.pose;
+    // Timing help: released early while running onto the ball? Keep the leg
+    // cocked (as if still held) until the ball arrives, then strike.
+    this.armed ??= {}; this.mtPeak ??= {};
+    const arm = this.armed[leg];
+    if (arm) {
+      arm.t -= this.lastDt;
+      const tm = this.ballTiming(leg);
+      if (trigger > 0.15 || tm.ready || !tm.coming || arm.t <= 0) delete this.armed[leg];
+      else trigger = arm.peak;
+    } else {
+      if (trigger > 0.1) this.mtPeak[leg] = Math.max(this.mtPeak[leg] ?? 0, trigger);
+      const peak = this.mtPeak[leg] ?? 0;
+      if (peak > 0.15 && trigger < Math.max(0.08, peak * 0.35)) {
+        this.mtPeak[leg] = 0;
+        if (this.ballTiming(leg).coming) { this.armed[leg] = { peak, t: KICK_WAIT_MAX }; trigger = peak; }
+      }
+    }
+    // kick direction (right stick while moving): cock the foot out on the far side
+    // (the leg itself angles at most KICK_LEG_DIR_MAX - a fully sideways swing
+    // can't reach a ball in front - and the kick assist bends the ball the rest)
+    const a = clamp(this.kickDirA ?? 0, -KICK_LEG_DIR_MAX, KICK_LEG_DIR_MAX);
     if (slow) {
       // (t = 1: set the targets outright - the stride rewrites this leg every step,
       // so easing towards the cocked position would never get there)
-      if (trigger > 0.1 || this.snap?.[leg]?.time > 0 || (this.prevTrig?.[leg] ?? 0) > 0.5) this.manualLeg(leg, 0, 0, trigger, 1, RUN_KICK_SWING);
+      const sign = leg === 'R' ? 1 : -1;
+      // (walking pace: no sideways sweep - the hip turn + kick assist aim it)
+      this.slowKick = true;
+      if (trigger > 0.1 || this.snap?.[leg]?.time > 0 || (this.trigPeak?.[leg] ?? 0) > 0.15) this.manualLeg(leg, 0, 0, trigger, 1, RUN_KICK_SWING);
+      this.slowKick = false;
       return;
     }
     const charge = this.kickCharge(leg, trigger);
     if (this.snapKick(leg, trigger, p['hip' + leg], RUN_KICK_SWING)) return;
     if (trigger > 0.3) {
-      p['hip' + leg].x = lerp(p['hip' + leg].x, -0.2 - 0.4 * charge, t);
+      p['hip' + leg].z = lerp(p['hip' + leg].z, (leg === 'R' ? 1 : -1) * STANCE.hipZ * 0.6 - KICK_SWEEP * Math.sin(a), t);
+      p['hip' + leg].x = lerp(p['hip' + leg].x, (-0.2 - 0.4 * charge) * Math.max(0.3, Math.cos(a)), t);
       p['knee' + leg] = lerp(p['knee' + leg], -1.6 - 0.5 * charge, t);
       p['ankle' + leg].x = lerp(p['ankle' + leg].x, -0.3, t);
     }
@@ -1075,7 +1217,7 @@ export class BodyController {
       // a swing-through kick also brings the foot in under the hip (towards the
       // middle, where the ball is); a snap kick keeps the thigh's line and swings
       // it on through (follow-through), more the harder the kick
-      let z = swingTo != null ? (leg === 'R' ? 1 : -1) * KICK_SWING_HIPZ : hip.z;
+      let z = swingTo != null ? (leg === 'R' ? 1 : -1) * KICK_SWING_HIPZ + KICK_SWEEP * Math.sin(this.slowKick ? 0 : clamp(this.kickDirA ?? 0, -KICK_LEG_DIR_MAX, KICK_LEG_DIR_MAX)) : hip.z;
       // Easy-mode (MOVE) kicks line the swing up with the ball if it's in reach
       const power = peak < SNAP_GENTLE ? lerp(0.2, KICK_TAP_POWER, peak / SNAP_GENTLE) : lerp(KICK_TAP_POWER, 1, c);
       let x = swingTo ?? Math.min(HIP_SWING_MAX, hip.x + SNAP_FOLLOW * power);
