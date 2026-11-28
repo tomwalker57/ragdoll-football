@@ -389,9 +389,10 @@ export class Ragdoll {
 
   // ---------- helpers ----------
 
-  reset() {
+  // at: where to stand (x, z offset from the spawn point), facing the goal
+  reset(at = { x: 0, z: 0 }) {
     for (const p of Object.values(this.parts)) {
-      p.body.setTranslation({ x: p.start[0], y: p.start[1], z: p.start[2] }, true);
+      p.body.setTranslation({ x: p.start[0] + at.x, y: p.start[1], z: p.start[2] + at.z }, true);
       p.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
       p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       p.body.setAngvel({ x: 0, y: 0, z: 0 }, true);

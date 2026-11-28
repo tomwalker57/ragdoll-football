@@ -11,30 +11,32 @@ const G = 9.81;
 
 // Positions are relative to the player, in world directions: -z = towards the
 // goal, +x = the right wing (as seen from behind, the default camera).
-// target: where (and how high) the ball arrives, relative to where you stand
-// when it's played in, before a random `spread` (x, z) that you have to move to
-// cover - the ghost ball shows the spot. start: where it's played from,
-// relative to that arrival spot. T: seconds in the air (long enough to get there).
+// Fixed, preset situations - exactly the same every time. All positions are
+// in world metres: x = across the pitch (+ = right wing as seen from behind),
+// z = towards the goal is negative (goal line at z = -11, spawn / penalty spot
+// at 0). player: where you're put, facing the goal. start: where the ball is
+// played from. target: where (and how high) it arrives - you have to move
+// there (the ghost ball shows it). T: seconds in the air.
 export const SITUATIONS = [
   {
-    name: 'Header', desc: 'cross from the right wing, at head height',
-    start: { x: 15, y: 0.3, z: -3 }, target: { x: 0, y: 1.65, z: -1.5 }, spread: { x: 3, z: 2 }, T: 2.3,
+    name: 'Header', desc: 'cross from the right wing - get across to meet it at head height',
+    player: { x: 2, z: -4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 2.3,
   },
   {
-    name: 'Side volley', desc: 'cross from the left wing, waist high',
-    start: { x: -15, y: 0.3, z: -4 }, target: { x: 0.5, y: 0.8, z: -1.5 }, spread: { x: 3, z: 2 }, T: 2.3,
+    name: 'Side volley', desc: 'cross from the left wing, waist high - open your hip to it',
+    player: { x: -2, z: -3.5 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 2.3,
   },
   {
-    name: 'Overhead kick', desc: 'lofted ball dropping over you from behind',
-    start: { x: 3, y: 0.3, z: 15 }, target: { x: 0, y: 1.35, z: 0.5 }, spread: { x: 2.5, z: 1.5 }, T: 3.0,
+    name: 'Overhead kick', desc: 'lofted from behind, dropping over you - turn your back to goal',
+    player: { x: 0, z: -6.5 }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.5, y: 1.35, z: -5 }, T: 3.0,
   },
   {
-    name: 'Low cross', desc: 'low across the six-yard box - slide or dive onto it',
-    start: { x: 13, y: 0.15, z: -6 }, target: { x: 0, y: 0.3, z: -2.5 }, spread: { x: 2, z: 1 }, T: 2.0,
+    name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
+    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 2.0,
   },
   {
     name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
-    start: { x: 0.3, y: 3.2, z: -4 }, target: { x: 0, y: BALL_R, z: -2 }, spread: { x: 2, z: 1 }, T: 1.8,
+    player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.8,
   },
 ];
 
@@ -100,13 +102,11 @@ export class Deliveries {
     return this.situation;
   }
 
-  // Play the selected situation in for the player where they stand now
+  // Play the selected situation's ball in (the caller has already put the
+  // player at sit.player)
   launch() {
-    const sit = this.situation, pp = this.player.pelvisPos;
-    // the arrival spot: near you, but you'll have to move to it
-    const rnd = this.fixedSpread != null ? (() => this.fixedSpread) : () => Math.random() * 2 - 1; // (tests can fix it)
-    const target = { x: pp.x + sit.target.x + rnd() * sit.spread.x, y: sit.target.y, z: pp.z + sit.target.z + rnd() * sit.spread.z };
-    const p0 = { x: target.x + sit.start.x, y: sit.start.y, z: target.z + sit.start.z };
+    const sit = this.situation;
+    const target = { ...sit.target }, p0 = { ...sit.start };
     const v0 = launchVelocity({ x: target.x - p0.x, y: target.y - p0.y, z: target.z - p0.z }, sit.T);
     this.ball.place(p0.x, p0.y, p0.z, v0);
     this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false };

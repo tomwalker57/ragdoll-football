@@ -148,8 +148,13 @@ function ballToFeet() {
   deliveries.clear();
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
 }
-// Square: play the selected situation in (see deliveries.js)
+// Square: set up the selected situation - you're put at its starting spot,
+// facing the goal, and the ball is played in (always exactly the same; see deliveries.js)
 function crossIn() {
+  const at = deliveries.situation.player;
+  player.reset(at);
+  controller.reset();
+  movement.momentum = 0; movement.amp = 0;
   deliveries.launch();
   shots++;
 }
