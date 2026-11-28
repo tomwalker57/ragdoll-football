@@ -81,7 +81,7 @@ Control **layers**: hold a button to change what the sticks do (shown as a colou
 - **Rotation is earned (standing jumps):** at take-off the body's pitch/roll spin is set from the lean the whole body agrees on (the smaller of the *weight lean* — centre of mass vs feet, `Ragdoll.weightLean` — and the torso lean, if both point the same way; so a running stride doesn't trigger flips) × jump power (`TAKEOFF_SPIN` in controller.js); this also cancels stray spin from the legs extending. A neutral jump doesn't rotate. Holding an L1 whole-body lean while charging a jump lets the weight move off the feet. Tucking (L2/R2 in the air) speeds up a spin physically.
 - "Airborne" (`Ragdoll.airborne`) = no body part touching the ground for > 0.1 s (`updateContact`), and never while walking.
 - Controls panel is HTML in `index.html` (sections per layer, the active one highlights); keep it in sync when controls change.
-- △ (G): get up. ○ (T): ball to feet. D-pad left/right (9/0): game speed 100/75/50%. Both are shown with their buttons in the top status card, and changing them pops up a big toast. Planned: automatic slow-motion when the ball is near (milestone 3+). Options: reset. Share (H): hide/show the controls panel.
+- △ (G): get up. ○ (T): ball to feet. □ (F): play the selected delivery in; D-pad up/down (2/1): pick the delivery; L3 (V): easy mode. D-pad left/right (9/0): game speed 100/75/50%. Both are shown with their buttons in the top status card, and changing them pops up a big toast. Planned: automatic slow-motion when the ball is near (milestone 3+). Options: reset. Share (H): hide/show the controls panel.
 Keyboard: WASD/IJKL = sticks, Q/E = L2/R2, Z = L1 (body), Shift or C = R1 (legs), Space = X (jump).
 
 Facing: the controller keeps a `heading` (0 = towards goal). The balance assist turns the pelvis towards it on the ground; in the air the heading follows the body. Camera stays looking at the goal (by design, revisit when the ball arrives).
@@ -102,10 +102,21 @@ Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the sc
 - Kick tuning lesson: the foot must still be accelerating at contact (big follow-through), meet the ball near the bottom of its arc (knee straight just before contact), and not scrape the grass; changing several of these at once made results erratic — change one at a time.
 - Headers: crosses arrive ~0.3 m from the head; an L1 header lean timed to the arrival connects. Redirecting towards goal needs facing + timing (no header aim assist yet).
 
+## Deliveries (`src/deliveries.js`, milestone 4)
+- `SITUATIONS`: 5 balls played in, positions relative to the player in world directions (-z = goal, +x = right wing): Header (right-wing cross, head height), Side volley (left-wing cross, waist high on the right), Overhead kick (lofted from behind, dropping over you), Low cross (fast, low, ahead of you — slide / dive), Knock-down (dropped in front to bounce — half-volley). Each launches with `launchVelocity` (drag-corrected) to hit `target` after `T` s; arrives within ~1 cm.
+- D-pad ↑/↓ (keys 2/1) picks the situation, □ (F) plays it in (`crossIn` → `deliveries.launch()`), ○ puts the ball at your feet (clears the delivery).
+- **Easy mode** (L3 / key V, default on): dashed predicted flight line, a yellow see-through "ghost ball" where it reaches you, a ring where it would land; automatic slow-mo (`SLOWMO` 0.45×, eased) while the ball is within `SLOWMO_DIST` of the head and just after the touch; header help (`headerHelp`: a ball coming off the head keeps ≥ `HEADER_KEEP` of the cross's pace and is bent `HEADER_AIM` of the way towards the middle of the goal at ~1 m). Hard mode = pure physics.
+- Touch detection: ball strays > `TOUCH_TOLERANCE` from the predicted path (a bounce on the grass near the predicted spot is not a touch — the knock-down is meant to bounce; after a bounce a sudden speed-up = struck).
+- Camera: while a delivery is in the air (`deliveries.framing()`), the camera eases back/up, widens FOV to 70 and looks 30% towards the ball, so player, ball and goal are in view (swinging sideways put the player under the HUD).
+- `physicsStep(s)` in main.js is the one step used by both the game loop and `game.sim`; game speed × `deliveries.slowmo`.
+- Measured: easy-mode timed headers from the spot score ~10/18 (hard 0/18 — headers need skill); scripted attempts touch the other situations' balls in 1–5 of 5.
+
 ## Milestones
 1. [x] Ragdoll that stands using joint motors (+ balance assist)
 2. [x] Full leg controls (hip, knee, ankle), torso and head
 3. [x] Ball you can kick and head (header aiming still rough)
-4. [ ] Goal and a simple keeper
-5. [ ] Crossed balls for volleys and headers
-6. [ ] Scoring, replays, difficulty, polish
+4. [ ] Deliveries and reading the ball: 5 delivery situations (header from a right-wing cross, side volley from a left-wing cross, overhead/scissor from a ball dropping over you, low fast cross across the six-yard box for slides/diving headers, knock-down at the edge of the box for a half-volley), predicted flight line + markers (easy mode), camera framing the ball in flight, automatic slow-mo near the ball, header aim help (easy mode)
+5. [ ] Goalkeeper: positions, reacts after a delay, dives; difficulty = reaction time / reach
+6. [ ] Challenge loop: pick a situation, one attempt, score + reset, style points (header / volley / scissor…), streaks, instant replay
+7. [ ] Tutorial and polish: guided tutorial at 50% speed through each layer and situation, attribute upgrades UI, sound, menus
+8. [ ] Later ideas: train / upgrade muscles (attributes) with drills, recreate famous goals, play as the goalkeeper, play as the defender, beat the defender, real match situations
