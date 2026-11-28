@@ -74,9 +74,10 @@ const KICK_FOLLOW_THROUGH = 1.0;  // rad of swing past the ball (so the leg is s
 const KICK_SWING_HIPZ = -0.02;// MOVE kicks: the foot swings through under the hip, towards the middle
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 // Slide (L1 + left stick back while running fast)
-const SLIDE_MIN_SPEED = 2.2;  // m/s needed to slide
-const SLIDE_DECEL = 3.0;      // m/s lost per second sliding
-const SLIDE_MAX_TIME = 1.6;   // s
+const SLIDE_MIN_SPEED = 1.7;  // m/s needed to slide
+const SLIDE_KEEP = 0.9;       // fraction of the run-up speed (when L1 was pressed) the slide starts with
+const SLIDE_DECEL = 1.8;      // m/s lost per second sliding (slippery grass)
+const SLIDE_MAX_TIME = 2.4;   // s
 const SLIDE_LEAN_BACK = 0.5;  // rad the torso leans back (relative to the hips)
 const SLIDE_UPRIGHT_HELP = 0.15; // balance help kept during a slide: half-sitting, not flat on your back
 const RECOVER_TIME = 1.0;     // s of help getting back up afterwards
@@ -188,7 +189,11 @@ export class BodyController {
       const v = P.parts.pelvis.body.linvel();
       const fwdSpeed = v.x * -Math.sin(this.heading) + v.z * -Math.cos(this.heading);
       if (fwdSpeed > SLIDE_MIN_SPEED) {
-        this.slide = { t: 0, vx: v.x, vz: v.z };
+        // carry the run-up you had when you pressed L1 (swinging the stick back
+        // through the middle shouldn't cost you the slide)
+        const gl = this.glide, glSp = gl ? Math.hypot(gl.vx, gl.vz) : 0;
+        const keep = gl && glSp * SLIDE_KEEP > speedNow ? (glSp * SLIDE_KEEP) / speedNow : 1;
+        this.slide = { t: 0, vx: v.x * keep, vz: v.z * keep };
         this.glide = null;
         P.setSliding(true);
       }
@@ -232,8 +237,11 @@ export class BodyController {
     else if (this.wasAirborne) {
       // re-read the facing on landing, but only if roughly upright (lying
       // face-down after a dive the "facing" reading is meaningless)
+      // and only if you deliberately turned / rotated in the air - otherwise keep
+      // the facing you jumped with (a little landing wobble shouldn't turn you)
       const lean = P.torsoLean(this.heading);
-      if (Math.abs(lean.back) < 1.0 && Math.abs(lean.right) < 1.0) this.heading = P.yaw();
+      if (this.airTurned && Math.abs(lean.back) < 1.0 && Math.abs(lean.right) < 1.0) this.heading = P.yaw();
+      this.airTurned = false;
       this.faceTarget = null; this.wasAirborne = false;
     }
 
@@ -466,6 +474,8 @@ export class BodyController {
     // right stick turns you round in the air; every other mode holds it still.
     if (inAir || this.jumpTimer > 0) {
       const twistTarget = layer === 'walk' && inAir ? -s.rx * AIR_TWIST_RATE * A.airControl : 0;
+      // remember deliberate turning / rotating, so the facing is re-read on landing
+      if (inAir && ((layer === 'walk' && Math.abs(s.rx) > 0.3) || layer === 'body')) this.airTurned = true;
       P.steerSpin({ ...P.getSpin(this.heading), yaw: twistTarget }, this.heading, Math.min(1, AIR_HOLD * dt));
     }
 

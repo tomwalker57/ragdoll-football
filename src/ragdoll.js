@@ -10,6 +10,8 @@ export const GROUP_WORLD = (0x0001 << 16) | 0xffff;
 const GROUP_RAGDOLL = (0x0002 << 16) | 0x0001;
 
 const DENSITY = 1000; // roughly human tissue, kg/m^3
+const YAW_HOLD = 1000;  // how firmly the pelvis keeps facing the controlled heading
+const YAW_DAMP = 0.2;   // damping of twisting (per step, x assist level)
 
 // Overall muscle strength. Lower = floppier and harder to control, higher = stiffer.
 // ~3 is very wobbly, ~8 is quite rigid.
@@ -70,7 +72,7 @@ export class Ragdoll {
 
   // Sliding (slide tackle): the body skims over the grass instead of gripping it
   setSliding(on) {
-    for (const p of Object.values(this.parts)) p.collider.setFriction(on ? 0.12 : p.friction);
+    for (const p of Object.values(this.parts)) p.collider.setFriction(on ? 0.06 : p.friction);
   }
 
   // Re-read muscle strength from the player's attributes (call after an upgrade)
@@ -230,7 +232,7 @@ export class Ragdoll {
         if (bodyFwd.lengthSq() > 1e-4) {
           bodyFwd.normalize();
           const yawErr = Math.atan2(new THREE.Vector3().crossVectors(bodyFwd, fwd).y, bodyFwd.dot(fwd));
-          torque.y += 400 * level * yawErr;
+          torque.y += YAW_HOLD * level * yawErr; // (firm, so the stride doesn't twist him about)
         }
       }
       body.applyTorqueImpulse({ x: torque.x * dt, y: torque.y * dt, z: torque.z * dt }, true);
@@ -238,7 +240,7 @@ export class Ragdoll {
       // Damping applied directly to velocity (stable at any strength)
       const w = body.angvel();
       const damp = 1 - 0.12 * level * uprightK;
-      const yawDamp = airborne ? 1 : 1 - 0.1 * level;
+      const yawDamp = airborne ? 1 : 1 - YAW_DAMP * level;
       body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
 
