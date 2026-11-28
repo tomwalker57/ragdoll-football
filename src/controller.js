@@ -81,7 +81,14 @@ const SLIDE_DECEL = 1.8;      // m/s lost per second sliding (slippery grass)
 const SLIDE_MAX_TIME = 2.4;   // s
 const SLIDE_LEAN_BACK = 0.5;  // rad the torso leans back (relative to the hips)
 const SLIDE_UPRIGHT_HELP = 0.15; // balance help kept during a slide: half-sitting, not flat on your back
-const RECOVER_TIME = 1.0;     // s of help getting back up afterwards
+// Running dive (L1 + left stick forward while running)
+const DIVE_MIN_SPEED = 1.5;   // m/s of run-up needed
+const DIVE_STICK = 0.5;       // how far forward the left stick must be pushed
+const DIVE_DECEL = 2.5;       // m/s lost per second
+const DIVE_SLIDE_AFTER = 0.35;// s until you're down and skidding on your front
+const DIVE_MAX_TIME = 2.0;    // s, then you get up (or let go of L1 sooner)
+const DIVE_ARMS = 2.4;        // rad: arms reach forward
+const RECOVER_TIME = 1.0;    // s of help getting back up afterwards
 const GLIDE_TIME = 0.6;     // s: how long running momentum takes to fade after pressing R1 / L1
 const PIVOT_RATE = 1.8;    // rad/s turning by hopping on one leg (a leg held up, L1 + right stick)
 const PIVOT_HOP = 1.1;      // m/s little hop that lets the standing foot turn
@@ -127,6 +134,7 @@ export class BodyController {
     this.runOut = 0;
     this.glide = null;
     this.slide = null;
+    this.dive = null;
     this.recover = 0;
     this.player.setSliding(false);
     this.faceTarget = null;
@@ -192,7 +200,14 @@ export class BodyController {
     const gl = this.glide;
     const runUp = gl ? { x: gl.vx, z: gl.vz } : P.parts.pelvis.body.linvel();
     const runUpFwd = runUp.x * -Math.sin(this.heading) + runUp.z * -Math.cos(this.heading);
-    if (layer === 'body' && !this.slide && !P.airborne && runUpFwd > SLIDE_MIN_SPEED && -s.ry < -SLIDE_STICK) {
+    // Running dive: L1 + left stick the way you're running = let yourself fall
+    // forward on your momentum (a diving header without jumping)
+    if (layer === 'body' && !this.slide && !this.dive && !P.airborne && runUpFwd > DIVE_MIN_SPEED && -s.ry > DIVE_STICK) {
+      const keep = gl ? SLIDE_KEEP : 1;
+      this.dive = { t: 0, vx: runUp.x * keep, vz: runUp.z * keep };
+      this.glide = null;
+    }
+    if (layer === 'body' && !this.slide && !this.dive && !P.airborne && runUpFwd > SLIDE_MIN_SPEED && -s.ry < -SLIDE_STICK) {
       {
         const keep = gl ? SLIDE_KEEP : 1;
         this.slide = { t: 0, vx: runUp.x * keep, vz: runUp.z * keep };
@@ -266,7 +281,25 @@ export class BodyController {
     this.prevJump = jumpHeld;
     let turning = 0;
 
-    if (this.slide) {
+    if (this.dive) {
+      // Diving forward: legs push off behind, arms reach forward, the balance
+      // help lets go and the run-up carries you over (then a short belly slide)
+      const dv = this.dive; dv.t += dt;
+      const sp0 = Math.hypot(dv.vx, dv.vz);
+      const target = Math.max(0, sp0 - DIVE_DECEL * dv.t);
+      if (dv.t > DIVE_SLIDE_AFTER && !dv.sliding) { dv.sliding = true; P.setSliding(true); }
+      if (!s.body || dv.t > DIVE_MAX_TIME) {
+        this.dive = null; P.setSliding(false); this.recover = RECOVER_TIME;
+      } else {
+        if (sp0 > 0.1) this.movement.pushTowards((dv.vx / sp0) * target, (dv.vz / sp0) * target, dt);
+        const tt = Math.min(1, dt * 12);
+        for (const leg of ['L', 'R']) {
+          p['hip' + leg].x = lerp(p['hip' + leg].x, -0.25, tt);
+          p['knee' + leg] = lerp(p['knee' + leg], -0.15, tt);
+          p['ankle' + leg].x = lerp(p['ankle' + leg].x, -0.5, tt);
+        }
+      }
+    } else if (this.slide) {
       // Slide tackle / sliding finish: lead leg out front, the other tucked,
       // leaning back, skimming along the grass on the run-up
       const sl = this.slide; sl.t += dt;
@@ -570,6 +603,7 @@ export class BodyController {
     }
 
     if (this.slide) { leanX = SLIDE_LEAN_BACK; runLean = 0; }
+    if (this.dive) { leanX = -0.3 + leanX * 0.5; runLean = 0; armL = armR = DIVE_ARMS; spread = 0.45; elbow = 0.3; }
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX + runLean, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
     p.spine.y = lerp(p.spine.y, 0, t);
@@ -603,8 +637,8 @@ export class BodyController {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
-      helpScale: this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : this.glide ? 1 : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
-      keepWeightOverFeet: !this.slide && ((layer !== 'walk' || this.standing) || this.recover > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
+      helpScale: this.dive ? 0 : this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : this.glide ? 1 : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
+      keepWeightOverFeet: !this.slide && !this.dive && ((layer !== 'walk' || this.standing) || this.recover > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
     });
