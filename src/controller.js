@@ -58,7 +58,8 @@ const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate co
 const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
 const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
 const AIR_UPRIGHT = 3.0;   // 1/s: without L1, a jump eases you back upright in the air
-const AIR_TUCK_BOOST = 1.3;// tucking (head opposite to the flip) spins you up to 130% faster
+const AIR_TUCK_BOOST = 1.3;// tucking (right stick forward) spins you up to 130% faster, either way round
+const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
 const AIR_FLIP_MAX = 10;    // rad/s cap
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -844,13 +845,14 @@ export class BodyController {
     if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
-        // Tuck: like a real flip, throw the body one way and tuck the head
-        // the other - left stick back (backflip) + right stick forward (chin
-        // in), or left stick forward (front flip) + right stick back. The more
-        // they oppose, the tighter the tuck (knees come up too) and the faster
-        // you rotate - that's what completes a flip.
-        this.airTuck = Math.max(0, -s.ry * s.ly);
-        const tuck = 1 + AIR_TUCK_BOOST * this.airTuck;
+        // Tuck: like a real flip, curl up - right stick forward (chin in,
+        // chest down, knees up) spins you faster whichever way you're
+        // flipping (left stick forward = front flip, back = backflip).
+        // Right stick back opens the body out and slows the spin (a flip
+        // laid out like that usually doesn't come round).
+        const flipping = Math.min(1, Math.hypot(s.rx, s.ry) * 2);
+        this.airTuck = Math.max(0, -s.ly) * flipping;
+        const tuck = Math.max(0.2, 1 + AIR_TUCK_BOOST * this.airTuck - AIR_OPEN_SLOW * Math.max(0, s.ly) * flipping);
         const target = {
           pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
           roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
