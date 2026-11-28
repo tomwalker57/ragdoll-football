@@ -218,7 +218,10 @@ export class BodyController {
   step(s, dt, assistLevel) {
     const P = this.player;
     const p = P.pose;
-    const t = Math.min(1, dt * 14);
+    // how quickly pose targets follow the sticks - in REAL time, so at a slow
+    // game speed / slow-mo the legs still answer the stick promptly
+    // (timeScale = game seconds per real second, set by main.js)
+    const t = Math.min(1, (dt * 14) / Math.max(0.3, this.timeScale ?? 1));
     this.lastDt = dt;
     // MOVE ('walk') is the default; hold R1 for LEGS, L1 for BODY. L1 wins if
     // both are held, so you can set a leg with R1 and then lean / spin with L1.

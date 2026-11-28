@@ -137,8 +137,12 @@ function checkGoal(dt) {
   goalCooldown = Math.max(0, goalCooldown - dt);
   const b = ball.pos;
   if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
-    goals++;
     goalCooldown = 3;
+    const at = deliveries.attempt;
+    if (at?.scored) return;
+    if (at?.expired) { showToast('Too late', 'it has to go in first time - □ to try again'); return; }
+    goals++;
+    if (at) at.scored = true;
     showToast('GOAL!', `${goals} scored`);
   }
 }
@@ -146,6 +150,7 @@ function checkGoal(dt) {
 function ballToFeet() {
   const pp = player.pelvisPos, h = controller.heading;
   deliveries.clear();
+  deliveries.attempt = null; // free play: goals always count
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
 }
 // Square: set up the selected situation - you're put at its starting spot,
@@ -154,6 +159,7 @@ function crossIn() {
   const at = deliveries.situation.player;
   player.reset(at);
   controller.reset();
+  controller.heading = at.yaw ?? 0;
   movement.momentum = 0; movement.amp = 0;
   deliveries.launch();
   shots++;
@@ -212,7 +218,7 @@ function showToast(text, sub) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1200);
 }
 function drawHud(s, dt) {
-  setText(padEl, input.padName ? `Controller: ${input.padName.slice(0, 38)}` : 'Controller: none (press a button on it)');
+  setText(padEl, input.padName ? '' : '· press a controller button');
   setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
   setText(goalsEl, `${goals}`);
   setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
@@ -238,6 +244,7 @@ function frame() {
   // slower game speed = fewer physics steps per real second (x automatic
   // slow motion as a delivery arrives, easy mode)
   acc += dt * SPEEDS[speedIndex] * deliveries.slowmo;
+  controller.timeScale = SPEEDS[speedIndex] * deliveries.slowmo;
 
   const s = input.read();
   if (s.pressed.reset) { player.reset(); controller.reset(); ballToFeet(); }
@@ -304,6 +311,7 @@ window.game = {
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
     simulating = true;
+    controller.timeScale = 1; // (tests run at normal pose timing)
     const n = Math.round(seconds / STEP);
     for (let i = 0; i < n; i++) {
       const t = i * STEP;

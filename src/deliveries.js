@@ -19,20 +19,24 @@ const G = 9.81;
 // there (the ghost ball shows it). T: seconds in the air.
 export const SITUATIONS = [
   {
-    name: 'Header', desc: 'cross from the right wing - get across to meet it at head height',
-    player: { x: 2, z: -4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 1.5,
+    name: 'Header', desc: 'cross from the right wing - step across and meet it at head height',
+    player: { x: 1, z: -5 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 1.5,
   },
   {
     name: 'Side volley', desc: 'cross from the left wing, waist high - open your hip to it',
-    player: { x: -2, z: -3.5 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 1.65,
+    player: { x: -0.5, z: -4.8 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 1.65,
   },
   {
-    name: 'Overhead kick', desc: 'lofted from behind, dropping over you - turn your back to goal',
-    player: { x: 0, z: -6.5 }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.5, y: 1.35, z: -5 }, T: 2.2,
+    name: 'Overhead kick', desc: 'back to goal, the ball drops towards you - over your head into the net',
+    player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 2.2,
   },
   {
     name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,
+  },
+  {
+    name: 'Diving header', desc: 'chest-high across the six-yard box - run on and dive to head it',
+    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.4, z: -10 }, target: { x: 0, y: 1.0, z: -6.5 }, T: 1.45,
   },
   {
     name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
@@ -40,9 +44,10 @@ export const SITUATIONS = [
   },
 ];
 
-const FLIGHT_SLOW = 0.6;     // easy mode: game speed multiplier for the whole flight (time to plan and move)...
-const SLOWMO = 0.45;         // ...and slower still as the ball arrives
-const LINE_BOUNCES = 2;      // the flight line carries on through this many bounces
+const FLIGHT_SLOW = 0.85;    // easy mode: game speed multiplier for the whole flight (time to plan and move)...
+const SLOWMO = 0.65;         // ...and a bit slower as the ball arrives (not too slow: the legs feel sluggish)
+const SCORE_WINDOW = 2.0;    // s after the ball's arrival time by which it must be in the net
+const LINE_BOUNCES = 2;     // the flight line carries on through this many bounces
 const BOUNCE_UP = 0.6;       // (prediction) height kept per bounce...
 const BOUNCE_KEEP = 0.8;     // ...and pace kept along the grass
 const SLOWMO_DIST = 3.2;     // m from the head where slow motion starts...
@@ -110,6 +115,9 @@ export class Deliveries {
     const v0 = launchVelocity({ x: target.x - p0.x, y: target.y - p0.y, z: target.z - p0.z }, sit.T);
     this.ball.place(p0.x, p0.y, p0.z, v0);
     this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false };
+    // the goal only counts if it's in within SCORE_WINDOW s of the ball's arrival
+    // (first time finishes - no controlling it and walking it in)
+    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false };
 
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)
@@ -129,7 +137,12 @@ export class Deliveries {
         if (vel.y < 0.6) break; // rolling from here
       }
     }
-    this.lineGeo.setFromPoints(pts);
+    // (a fresh geometry every time: three.js's setFromPoints reuses the old
+    // buffer, so a shorter path kept the tail of the previous one - the line
+    // seemed to "turn sharply towards the goal")
+    this.lineGeo.dispose();
+    this.lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    this.line.geometry = this.lineGeo;
     this.line.computeLineDistances();
     this.meet.position.set(target.x, target.y, target.z);
     if (landPt) this.land.position.set(landPt.x, 0.01, landPt.z);
@@ -144,6 +157,8 @@ export class Deliveries {
 
   // Call every physics step (dt = simulated seconds)
   step(dt) {
+    const at = this.attempt;
+    if (at && !at.expired) { at.t += dt; if (at.t > at.deadline) at.expired = true; }
     const d = this.live;
     let wantSlow = 1;
     if (d) {

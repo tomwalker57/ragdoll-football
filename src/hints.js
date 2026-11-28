@@ -54,21 +54,21 @@ export class Hints {
 
     // Highest priority first
     const rules = [
-      [deliveryTip, `${this.deliveries?.situation.name}: follow the dashed line - meet the ball at the yellow ghost ball. It slows down as it arrives.`],
-      [fallen, "You're down! Press △ (or G) to get back up."],
+      [deliveryTip, `${this.deliveries?.situation.name}: get to the yellow ghost ball and meet it there - it has to go in first time.`],
+      [fallen, "You're down - press △ to get up."],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
-        'BODY: left stick leans your whole body any way (lean then jump to dive; in the air: dive / flip; while running you keep going and a big lean makes you fall that way - forward = dive, back = slide). Right stick = header / chest - flick it for power.'],
-      [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards! Hold L1 (or Z) and push the right stick up to lean forward.'],
-      [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward. Hold L1 (or Z) and pull the right stick back.'],
-      [straightSwing, 'Foot stuck on the grass? Squeeze R2 / L2 to lift it, then swing and let go to strike.'],
-      [!this.hasWalked && this.time < 20, 'Left stick to run (push further to go faster). Point the right stick where you want to face. X to jump.'],
+        'BODY: left stick leans you (running: ↑ dive, ↓ slide). Right stick = header - flick it for power.'],
+      [lean > 0.3 && !airborne && !deliberateLean, 'Tipping backwards - hold L1 and push the right stick up.'],
+      [lean < -0.45 && !airborne && !deliberateLean, 'Leaning too far forward - hold L1 and pull the right stick back.'],
+      [straightSwing, 'Foot stuck? Squeeze R2 / L2 to lift it, then let go to strike.'],
+      [!this.hasWalked && this.time < 20, 'Left stick runs, right stick faces, X jumps.'],
       [this.hasWalked && this.time < 45 && !this.hasKicked && layer === 'walk',
-        'Hold R2 or L2 and let go to kick the ball. ○ puts the ball at your feet, □ plays a ball in (D-pad ↑ ↓ picks header / volley / overhead...).'],
+        'Hold R2 or L2 and let go to kick. □ plays a ball in - D-pad ↑↓ picks which.'],
       [this.hasWalked && !this.hasKicked && layer === 'walk' && this.controller.standing,
-        'Hold R1 (or Shift) to control your LEGS. Kick: hold R2, push the right stick up, let go of R2.'],
-      [this.hasKicked && !this.hasJumped && layer !== 'body', 'Jump: tap X (or Space) for a hop, hold it longer for a bigger jump - or run and jump.'],
+        'Hold R1 to move your legs with the sticks - squeeze R2 and let go to kick.'],
+      [this.hasKicked && !this.hasJumped && layer !== 'body', 'Hold X longer for a bigger jump - or run and jump.'],
       [this.hasJumped && this.layerTime.body === 0 && layer !== 'body',
-        'Hold L1 (or Z) for BODY control: headers, leaning, and diving / flipping in the air.'],
+        'Hold L1 for headers, leaning, dives and flips.'],
     ];
 
     const active = rules.find(([cond]) => cond);

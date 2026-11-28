@@ -15,6 +15,7 @@
     }
     .card { background: rgba(10,14,20,0.72); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
     #status .title { font-weight: 800; letter-spacing: 0.06em; font-size: 13px; margin-bottom: 4px; }
+    #status .title span { font-weight: 600; letter-spacing: 0; opacity: 0.7; font-size: 11px; }
     #status .row { display: flex; justify-content: space-between; opacity: 0.9; }
     #status .row b { font-weight: 700; }
     #status .setting { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
@@ -61,41 +62,37 @@
 <body>
   <div id="hud">
     <div id="status" class="card">
-      <div class="title">RAGDOLL FOOTBALL</div>
-      <div class="row"><span id="pad">Controller: none</span></div>
-      <div class="setting"><span>Speed <b id="speed">50%</b></span><span class="key">D-pad ← → · keys 9 / 0</span></div>
-      <div class="setting"><span>Goals <b id="goals">0</b></span><span class="key">○ ball to feet</span></div>
-      <div class="setting"><span>Ball in: <b id="delivery">1. Header</b></span><span class="key">D-pad ↑ ↓ pick · □ start it</span></div>
-      <div class="setting"><span>Easy mode <b id="easy">on</b></span><span class="key">L3 (press L stick) · key V</span></div>
-      <div class="setting"><span>Fallen over?</span><span class="key">△ get up (key G)</span></div>
+      <div class="title">RAGDOLL FOOTBALL <span id="pad"></span></div>
+      <div class="setting"><span><b id="delivery">1. Header</b></span><span class="key">↑↓ pick · □ go</span></div>
+      <div class="setting"><span>Goals <b id="goals">0</b> · Speed <b id="speed">50%</b></span><span class="key">←→ speed</span></div>
+      <div class="setting"><span>Easy <b id="easy">on</b></span><span class="key">L3 easy · △ get up · ○ ball</span></div>
     </div>
     <div id="controls" class="card">
       <div class="sec walk" data-layer="walk">
-        <h3>MOVE <span>default</span></h3>
+        <h3>MOVE</h3>
         <div class="ctl">
-          <div>L stick</div><div>run (push further = faster)</div>
-          <div>R stick</div><div>face that way · air: twist · + L2/R2 standing: hop round · running: aim the kick</div>
-          <div>L2 / R2</div><div>hold + let go = kick (firm = big)</div>
+          <div>L stick</div><div>run</div>
+          <div>R stick</div><div>face · with L2/R2: aim kick</div>
+          <div>L2 / R2</div><div>kick (hold = harder)</div>
           <div>X</div><div>jump (hold = higher)</div>
         </div>
       </div>
       <div class="sec legs" data-layer="legs">
         <h3>LEGS <span>hold R1</span></h3>
         <div class="ctl">
-          <div>L / R stick</div><div>move each leg (back → forward = kick)</div>
-          <div>L2 / R2</div><div>squeeze = chamber (harder = bigger) · let go = kick</div>
+          <div>sticks</div><div>move each leg</div>
+          <div>L2 / R2</div><div>chamber · let go = kick</div>
         </div>
       </div>
       <div class="sec body" data-layer="body">
         <h3>BODY <span>hold L1</span></h3>
         <div class="ctl">
-          <div>L stick</div><div>lean any way · air: dive, flip</div>
-          <div>R stick</div><div>header / chest (flick = power) · air: forward = tuck → full flip</div>
-          <div>L2 / R2</div><div>kick (firm press = big)</div>
-          <div>running + L</div><div>keeps your speed · big lean = fall that way (↑ dive · ↓ slide)</div>
+          <div>L stick</div><div>lean · run + ↑ dive / ↓ slide</div>
+          <div>R stick</div><div>header · air: ↑ tuck to flip</div>
+          <div>in air</div><div>L stick flips / rolls</div>
         </div>
       </div>
-      <div class="small">Sticks are screen-relative everywhere: down = towards the camera.<br>Options reset · Share hide panel<br>Keys: WASD / IJKL sticks · Q E triggers · Z = L1 · Shift = R1 · Space = X · G get up · T ball · F play ball in · 1/2 pick situation · V easy mode · R reset · H hide</div>
+      <div class="small">Down = towards the camera · Options reset · Share hide</div>
     </div>
   </div>
   <div id="mode">MOVE</div>
