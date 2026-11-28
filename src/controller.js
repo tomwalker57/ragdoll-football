@@ -29,6 +29,8 @@ const HIP_IN = 0.35;   // rad, stick across the body
 const HIP_BACK_BENT = 1.4;  // rad behind you
 const HIP_IN_BENT = 0.9;    // rad across the body (behind or in front of the standing leg)
 const HIP_SWING_MAX = 1.5;
+const AIR_BODY_HIP = 0.25;  // L1 pressed mid-jump (from MOVE): legs together, slightly forward...
+const AIR_BODY_KNEE = -0.5; // ...knees softly bent
 const LEGS_YAW_HOLD = 400;    // facing hold in LEGS (running uses ragdoll.js YAW_HOLD 1000)
 const LEGS_YAW_DAMP = 0.4;    // rad: combined forward + outward hip angle the motor holds steadily
 const HIP_OUT_BENT_MAX = 1.2; // rad: the bent (trigger) leg opens at most this far (hip motor goes unstable beyond)
@@ -44,10 +46,12 @@ const HEADER_FLICK_SPEED = 6;  // stick units per second that count as a header 
 const HEADER_SNAP_TIME = 0.25; // s of extra neck + core strength after a flick
 const HEADER_SNAP_BOOST = 2.5; // strength multiplier during the snap
 // BODY layer, right stick y: whole-body lean from joint angles (rad at full stick)
-const BODY_LEAN_ANKLE = 0.35;  // shins tip forward/back over the feet
-const BODY_LEAN_HIP = 0.3;     // hips extend/flex so the pelvis follows
-const BODY_LEAN_SPINE = 0.35;  // spine joins in
-const BODY_LEAN_SIDE = 0.3;    // hips + ankles roll for a sideways whole-body lean
+// (full stick = a committed lean: big angles, no balance help -> you go over, fast)
+const BODY_LEAN_ANKLE = 0.5;   // shins tip forward/back over the feet
+const BODY_LEAN_HIP = 0.45;    // hips extend/flex so the pelvis follows
+const BODY_LEAN_SPINE = 0.5;   // spine joins in
+const BODY_LEAN_SIDE = 0.45;   // hips + ankles roll for a sideways whole-body lean
+const LEAN_COMMIT = 0.75;      // past this much stick the weight-over-feet help lets go too
 // Air control in BODY mode (right stick)
 const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate control:
                             // half stick ~ a diving header, full + tuck ~ a flip)
@@ -85,7 +89,10 @@ const SLIDE_KEEP = 0.9;       // fraction of the run-up speed (when L1 was press
 const SLIDE_DECEL = 1.8;      // m/s lost per second sliding (slippery grass)
 const SLIDE_MAX_TIME = 2.4;   // s
 const SLIDE_LEAN_BACK = 0.5;  // rad the torso leans back (relative to the hips)
-const SLIDE_UPRIGHT_HELP = 0.15; // balance help kept during a slide: half-sitting, not flat on your back
+const SLIDE_UPRIGHT_HELP = 0.3;
+const SLIDE_PELVIS_BACK = 0.4;  // rad: hips tip back in a slide (legs out in front; torso ~45 deg back)
+const SLIDE_THROW_TIME = 0.35;  // s: the body is thrown back firmly at the start...
+const SLIDE_THROW_HELP = 0.5;   // ...this hard, then it rides on SLIDE_UPRIGHT_HELP // balance help kept during a slide: half-sitting, not flat on your back
 // Running dive (L1 + left stick forward while running)
 const DIVE_MIN_SPEED = 1.5;   // m/s of run-up needed
 const DIVE_STICK = 0.5;       // how far forward the left stick must be pushed
@@ -110,7 +117,10 @@ const LEGS_HOP_DAMP = 12; // 1/s: damps upward bounces of the hips in LEGS (no j
 const GET_UP_TIME = 1.2;
 const GET_UP_HELP = 1;
 const GET_UP_TURN_RATE = 3.5; // rad/s: how fast the body turns upright
-const DOWN_HEAD = 0.85; // m: head lower than this for 0.3 s (not mid-slide / dive) = fallen over
+const DOWN_LIMP = 0.1;  // muscle strength while lying fallen (lies still instead of twitching)
+const DOWN_HEAD = 0.85;
+const DOWN_SETTLE = 0.6;    // s after going down before the body is brought to rest
+const DOWN_REST_DAMP = 8;   // 1/s: how quickly it comes to rest // m: head lower than this for 0.3 s (not mid-slide / dive) = fallen over
 const RUN_LEAN_SPINE = 0.35;  // rad of torso lean at the edge of a gentle running lean
 const RUN_LEAN_HELP = 0.6;    // balance help given up at the edge of a gentle running lean
 const SIDE_FALL_LEAN = 0.6;   // rad: torso + legs roll for a sideways fall
@@ -264,6 +274,17 @@ export class BodyController {
       // remember where the legs were, so body leans happen on top of that position
       this.legHold = {};
       for (const j of ['hipL', 'hipR', 'ankleL', 'ankleR']) this.legHold[j] = { x: p[j].x, y: p[j].y, z: p[j].z };
+      // ...but L1 pressed during a jump from MOVE (not legs you set with R1):
+      // the take-off pose (a running jump's knee drive) isn't a position you
+      // chose, so the legs come together under you instead of staying flung up
+      if (this.layer === 'walk' && (this.inJump || P.airborne || s.jump || this.prevJump)) {
+        for (const leg of ['L', 'R']) {
+          const sign = leg === 'R' ? 1 : -1;
+          this.legHold['hip' + leg] = { x: AIR_BODY_HIP, y: 0, z: sign * STANCE.hipZ * 0.5 };
+          this.legHold['ankle' + leg] = { x: 0, y: 0, z: 0 };
+          this.kneeBase[leg] = AIR_BODY_KNEE;
+        }
+      }
     }
     if (layer === 'body') {
       // Is a leg up / out (e.g. raised with R1 first)? Then L1 + left stick
@@ -272,8 +293,10 @@ export class BodyController {
       const off = (leg) => Math.abs(p['hip' + leg].x - STANCE.hipX) + Math.abs(Math.abs(p['hip' + leg].z) - STANCE.hipZ);
       const footUp = (leg) => P.parts['foot' + leg].body.translation().y > 0.15;
       const raisedNow = Math.max(off('L'), off('R')) > 0.35 || footUp('L') !== footUp('R');
+      // Decided only at the moment L1 is pressed (a leg set up with R1 first):
+      // a foot coming up from a lean while L1 is held mustn't switch a lean into a spin.
       // (while running on, the stride lifting the feet doesn't count)
-      this.legRaised = !this.glide && ((this.layer === 'body' && this.legRaised) || raisedNow);
+      this.legRaised = !this.glide && (this.layer === 'body' ? this.legRaised : raisedNow);
     } else {
       this.legRaised = false;
     }
@@ -368,6 +391,18 @@ export class BodyController {
     this.lowTime = lowNow ? (this.lowTime ?? 0) + dt : 0;
     if (this.lowTime > 0.3) { this.down = true; this.glide = null; this.recover = 0; this.runOut = 0; }
     if (this.getUp > 0) this.down = false;
+    P.limp = this.down ? DOWN_LIMP : 1;
+    this.downTime = this.down ? (this.downTime ?? 0) + dt : 0;
+    if (this.down && this.downTime > DOWN_SETTLE) {
+      // lying on the grass: once the fall has played out, the body comes to rest
+      // and stays there (no creeping round) until △
+      const k = Math.max(0, 1 - DOWN_REST_DAMP * dt);
+      for (const part of Object.values(P.parts)) {
+        const b = part.body, w = b.angvel(), v = b.linvel();
+        b.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
+        b.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+      }
+    }
     if (this.getUp > 0) {
       // legs back under you, hips lifted, strong help tipping you upright
       this.getUp -= dt;
@@ -743,6 +778,7 @@ export class BodyController {
       armL = armR = RUN_JUMP_ARMS; elbow = 0.5; spread = 0.3; runLean = -0.1;
     }
 
+    if (this.down) { leanX = leanZ = headX = headZ = runLean = 0; armL = armR = 0; spread = 0.4; elbow = 0.4; }
     if (this.slide) { leanX = SLIDE_LEAN_BACK; runLean = 0; }
     if (this.dive && !this.dive.side) { leanX = -0.3 + leanX * 0.5; runLean = 0; armL = armR = DIVE_ARMS; spread = 0.45; elbow = 0.3; }
     if (this.dive?.side) { leanX = 0; leanZ = -SIDE_FALL_LEAN * this.dive.side; runLean = 0; armL = armR = 0.6; spread = 1.2; elbow = 0.3; }
@@ -768,7 +804,11 @@ export class BodyController {
     // The assist only ever helps you stay up; it never follows the sticks.
     // (The pelvis tilts away from a sideways leg lift so side volleys aren't fought.)
     const pelvisTilt = { x: 0, z: 0.3 * (abdR - abdL) };
-    const torsoTilt = { x: p.spine.x, z: pelvisTilt.z + p.spine.z };
+    // Slide tackle: the body is thrown back (hips + torso tip back) so the legs
+    // shoot out in front and the centre of mass carries on along the grass.
+    // Without this the legs swinging forward pitch the trunk forward (faceplant).
+    if (this.slide) pelvisTilt.x = SLIDE_PELVIS_BACK;
+    const torsoTilt = { x: pelvisTilt.x + p.spine.x, z: pelvisTilt.z + p.spine.z };
     // While charging a jump with a whole-body lean, let the weight actually move
     // off the feet: that real lean is what becomes rotation at take-off.
     const leaningJump = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > 0.3;
@@ -779,13 +819,16 @@ export class BodyController {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
-      helpScale: this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? SLIDE_UPRIGHT_HELP : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - 0.9 * leanMag : 1,
-      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide,
+      helpScale: this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - leanMag ** 1.5 : 1,
+      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT),
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
       // LEGS standing on one foot: a softer, better-damped facing hold - the
       // firm running one overshoots against a heavy raised leg and twists the
       // whole body to and fro
+      // lying on the grass (fallen / diving): no facing hold at all - reading the
+      // facing of a body lying face down is meaningless and it made him spin
+      ...(this.down || this.dive ? { yawHold: 0, yawDamp: 0 } : {}),
       // (but firm again during a kick, so the strike doesn't twist you off line)
       ...(layer === 'legs' && !this.glide && !airborne && !kicking ? { yawHold: LEGS_YAW_HOLD, yawDamp: LEGS_YAW_DAMP } : {}),
     });
