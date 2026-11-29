@@ -60,7 +60,7 @@ export class Input {
       buttons.prevSit = b(BTN.UP) > 0.5;   // pick the delivery situation
       buttons.nextSit = b(BTN.DOWN) > 0.5;
       buttons.easy = b(BTN.L3) > 0.5;      // easy mode on / off (press the left stick)
-      buttons.keeper = b(BTN.R3) > 0.5;    // keeper level (press the right stick)
+      s.cam = b(BTN.R3) > 0.5;             // camera: hold R3 + move the right stick = orbit, click = reset
     }
 
     // Keyboard fallback (adds on top of the pad)
@@ -84,7 +84,8 @@ export class Input {
     buttons.prevSit = buttons.prevSit || !!k('Digit2');
     buttons.nextSit = buttons.nextSit || !!k('Digit1');
     buttons.easy = buttons.easy || !!k('KeyV');
-    buttons.keeper = buttons.keeper || !!k('KeyB');
+    buttons.keeper = !!k('KeyB');          // keeper level (keyboard only now - R3 is the camera)
+    s.cam = s.cam || !!k('KeyX');
 
     for (const name of Object.keys(buttons)) {
       s.pressed[name] = buttons[name] && !this.prevButtons[name];

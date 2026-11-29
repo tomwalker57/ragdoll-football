@@ -267,6 +267,11 @@ const camTarget = new THREE.Vector3();
 const camBall = new THREE.Vector3();
 const camFrame = { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 }; // eases between normal and delivery framing
 const CAM_BACK_MAX = 8;
+const CAM_ORBIT_RATE = 2.2;   // rad/s the camera swings at full stick (R3 held)
+const CAM_YAW_MAX = 2.6;      // rad either way (nearly round to the front)
+const CAM_AUTO_YAW = 0.55;    // rad: during a cross the camera swings this far round towards the wing it comes from
+const camOrbit = { yaw: 0, pitch: 0, held: false, moved: false, manual: false };
+let camYawNow = 0, camAuto = 0, camAutoSide = 0;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -276,6 +281,31 @@ function frame() {
   controller.timeScale = SPEEDS[speedIndex] * deliveries.slowmo;
 
   const s = input.read();
+  // Camera orbit: hold R3 and move the right stick to swing the camera round
+  // (the stick doesn't steer the player meanwhile); a plain click of R3 puts it
+  // back to the default view.
+  if (s.cam) {
+    const m = Math.hypot(s.rx, s.ry);
+    if (m > 0.2) {
+      camOrbit.moved = true; camOrbit.manual = true;
+      camOrbit.yaw = THREE.MathUtils.clamp(camOrbit.yaw - s.rx * CAM_ORBIT_RATE * dt, -CAM_YAW_MAX, CAM_YAW_MAX);
+      camOrbit.pitch = THREE.MathUtils.clamp(camOrbit.pitch + s.ry * CAM_ORBIT_RATE * 0.6 * dt, -0.5, 1);
+    }
+    s.rx = 0; s.ry = 0;
+  } else if (camOrbit.held && !camOrbit.moved) {
+    camOrbit.yaw = 0; camOrbit.pitch = 0; camOrbit.manual = false;
+    showToast('Camera reset', 'hold R3 + move the right stick to swing it round');
+  }
+  if (s.cam && !camOrbit.held) camOrbit.moved = false;
+  camOrbit.held = s.cam;
+  // Sticks stay screen-relative when the camera is swung round: up = into the screen
+  {
+    const a = camYawNow, c = Math.cos(a), sn = Math.sin(a);
+    for (const [x, y] of [['lx', 'ly'], ['rx', 'ry']]) {
+      const vx = s[x], vy = s[y];
+      s[x] = vx * c + vy * sn; s[y] = -vx * sn + vy * c;
+    }
+  }
   if (s.pressed.reset) { player.reset(); controller.reset(); keeper.reset(); ballToFeet(); }
   if (s.pressed.ballFeet) ballToFeet();
   if (s.pressed.cross) crossIn();
@@ -285,7 +315,7 @@ function frame() {
   }
   if (s.pressed.keeper) {
     keeper.setLevel(keeper.level + 1);
-    showToast(`Keeper: ${keeper.settings.name}`, 'R3 (press the right stick) to change');
+    showToast(`Keeper: ${keeper.settings.name}`, 'B to change');
   }
   if (s.pressed.easy) {
     deliveries.easy = !deliveries.easy;
@@ -316,8 +346,20 @@ function frame() {
   for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * Math.min(1, dt * 2.5);
   if (Math.abs(camera.fov - camFrame.fov) > 0.05) { camera.fov = camFrame.fov; camera.updateProjectionMatrix(); }
   camTarget.lerp(new THREE.Vector3(pp.x, 1.0, pp.z), 0.1);
-  camera.position.lerp(new THREE.Vector3(camTarget.x + camFrame.side, camFrame.up, camTarget.z + camFrame.back), 0.08);
-  const lookAt = new THREE.Vector3(camTarget.x, 1.0, camTarget.z - 2);
+  // Crosses: the camera swings round a little towards the wing the ball comes
+  // from, so its flight across you shows some depth (from straight behind it's
+  // hard to tell whether it'll pass in front of or behind your head). Decided
+  // once per delivery; a camera you've swung round yourself (R3) wins.
+  if (fr && !camAutoSide) camAutoSide = Math.sign(fr.ball.x - pp.x) || 1;
+  if (!fr) camAutoSide = 0;
+  camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * camAutoSide) - camAuto) * Math.min(1, dt * 2);
+  camYawNow = camOrbit.yaw + camAuto;
+  {
+    const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
+    const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;
+    camera.position.lerp(new THREE.Vector3(camTarget.x + ox, Math.max(0.4, camFrame.up + camOrbit.pitch * 2), camTarget.z + oz), 0.08);
+  }
+  const lookAt = new THREE.Vector3(camTarget.x - 2 * Math.sin(camYawNow), 1.0, camTarget.z - 2 * Math.cos(camYawNow));
   if (fr) camBall.copy(fr.ball);
   lookAt.lerp(camBall, camFrame.look);
   camera.lookAt(lookAt);
