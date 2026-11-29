@@ -271,7 +271,8 @@ const CAM_ORBIT_RATE = 2.2;   // rad/s the camera swings at full stick (R3 held)
 const CAM_YAW_MAX = 2.6;      // rad either way (nearly round to the front)
 const CAM_AUTO_YAW = 0.55;    // rad: during a cross the camera swings this far round towards the wing it comes from
 const camOrbit = { yaw: 0, pitch: 0, held: false, moved: false, manual: false };
-let camYawNow = 0, camAuto = 0, camAutoSide = 0;
+const CAM_AUTO_WIDE = 5;      // m: a ball played in from at least this far to the side is a cross from wide
+let camYawNow = 0, camAuto = 0, camAutoSide = null;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -350,9 +351,15 @@ function frame() {
   // from, so its flight across you shows some depth (from straight behind it's
   // hard to tell whether it'll pass in front of or behind your head). Decided
   // once per delivery; a camera you've swung round yourself (R3) wins.
-  if (fr && !camAutoSide) camAutoSide = Math.sign(fr.ball.x - pp.x) || 1;
-  if (!fr) camAutoSide = 0;
-  camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * camAutoSide) - camAuto) * Math.min(1, dt * 2);
+  // (the view turns TOWARDS the wing the ball comes from - the camera orbits
+  // the other way round you - and only for crosses from wide: a ball dropping
+  // over you from behind, the overhead kick, is best seen straight on)
+  if (fr && camAutoSide == null) {
+    const dx = fr.ball.x - pp.x, dz = fr.ball.z - pp.z;
+    camAutoSide = Math.abs(dx) > Math.max(CAM_AUTO_WIDE, Math.abs(dz) * 0.7) ? -Math.sign(dx) : 0;
+  }
+  if (!fr) camAutoSide = null;
+  camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * Math.min(1, dt * 2);
   camYawNow = camOrbit.yaw + camAuto;
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);

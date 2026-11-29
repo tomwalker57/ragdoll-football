@@ -222,7 +222,16 @@ const TURN_RATE = 2.6;      // rad/s turning on the spot / while walking
 const JUMP_TIME = 0.22;          // seconds of explosive leg extension
 const CROUCH_RATE = 1.4;         // power gained per second of holding
 const CROUCH_HIP = 0.75, CROUCH_KNEE = 1.15, CROUCH_ANKLE = 0.45; // squat depth at full charge (was 0.5 / 0.8 / 0.3)
-const JUMP_MIN_POWER = 0.08;     // shorter taps than this do nothing
+const SHIMMY_MAX_SPEED = 2.2;   // m/s: X pressed slower than this = a squat / squat shimmy (faster = running jump)
+const SHIMMY_DIVE_LEAN = 0.8;  // rad: an L1 lean out of the shimmy counts as this much lean (full = a full dive)
+const SHIMMY_DIVE_STOP = 0.85; // a full dive out of the shimmy keeps only 15% of the shuffle's speed
+const SHIMMY_DIVE_LIFT = 0.7;  // fraction of the upward speed kept in a full dive out of the shimmy
+const SHIMMY_GRACE = 0.35;     // s: a spring out of the shimmy still works this long after the feet lift
+const SQUAT_FOOT_Y = 0.18;     // m: crouched on X with both feet below this = on the ground
+const SHIMMY_SPEED = 2.0; // m/s at 3/4 stick or more (was a fraction of the stick speed)   // the squat shimmy moves at this fraction of the stick's speed
+const SHIMMY_SQUAT = 2.0;       // how deep (x the running squat, movement.js SQUAT): hips down ~0.3 m
+const BODY_GLIDE_FROM = 2.0;    // m/s: L1 from slower than this is a lean, not a run-on
+const JUMP_MIN_POWER = 0.08;    // shorter taps than this do nothing
 const JUMP_BOOST = [1.0, 1.3];   // leg muscle strength multiplier during take-off
 const JUMP_KNEE = [-0.85, -0.3]; // knee target during take-off (straighter = higher)
 const JUMP_SPEED_RUN = [1.8, 3.6]; // running take-off, plus RUN_SPEED_TO_LIFT x run speed
@@ -269,7 +278,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -386,7 +395,9 @@ export class BodyController {
     // that fades naturally) so you can strike mid-run instead of stopping dead
     // (only a real run - stick pushed, upright: a body still tumbling from a
     // landing isn't a run-up, and L1 then carried that speed on for as long as it was held)
-    if (this.layer === 'walk' && layer !== 'walk' && speedNow > 1.2 && !P.airborne && (this.prevMoveStickRaw ?? 0) > 0.3 && P.headHeight > 1.3 && !this.down && !(this.getUp > 0)) {
+    // (L1 from a walk or a squat shimmy is a lean, not a run-on: a crouched
+    // spring / low dive from gentle movement goes any way you lean)
+    if (this.layer === 'walk' && layer !== 'walk' && speedNow > (layer === 'body' ? BODY_GLIDE_FROM : 1.2) && !(s.jump && this.shimmy) && !P.airborne && (this.prevMoveStickRaw ?? 0) > 0.3 && P.headHeight > 1.3 && !this.down && !(this.getUp > 0)) {
       const v = capSpeed(P.centreOfMass().vel);
       this.glide = { vx: v.x, vz: v.z, t: 0 };
     }
@@ -523,7 +534,12 @@ export class BodyController {
     // mustn't hop him off his feet - it did, and in the air the help let go)
     const headerStand = layer === 'body' && !this.glide && !s.jump && this.jumpTimer <= 0 && !this.inJump && !this.down && !this.dive && !this.slide
       && !(this.getUp > 0) && !this.legRaised && Math.hypot(s.rx, s.ry) < UPPER_ONLY_LEAN && P.headHeight > DOWN_HEAD;
-    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding || oneLegStand || headerStand) && !this.inJump);
+    // (crouched on X the feet are up on the toes, just over the "foot down"
+    // height: out of the squat shimmy, adding L1 read as airborne, the help let
+    // go and a lean toppled him in 0.25 s before he could spring)
+    const fyMax = Math.max(P.parts.footL.body.translation().y, P.parts.footR.body.translation().y);
+    const squatStand = s.jump && this.shimmied && this.crouch > 0 && this.jumpTimer <= 0 && !this.down && fyMax < SQUAT_FOOT_Y && P.headHeight > 0.9;
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding || oneLegStand || headerStand || squatStand) && !this.inJump);
     // Soft landing: for a moment after touching down the body can't spring back
     // up faster than LAND_MAX_RISE - landing a flip in a deep tucked squat, the
     // legs straightening to the stance threw him ~1 m back into the air
@@ -636,6 +652,10 @@ export class BodyController {
     const jumpReleased = this.prevJump && !jumpHeld;
     const jumpPressed = jumpHeld && !this.prevJump;
     this.prevJump = jumpHeld;
+    // X pressed while still or moving gently = a squat (shimmy if you move);
+    // pressed while running = a running jump
+    if (jumpPressed) { this.shimmy = speedNow < SHIMMY_MAX_SPEED && !P.airborne; this.shimmied = false; }
+    else if (!jumpHeld && !jumpReleased) this.shimmy = false;
     // Running dive (L1 + stick forward) + X straight after = a diving leap:
     // lean first, then jump, like a real diving header
     if (this.dive && !this.dive.side && jumpPressed && this.dive.t < DIVE_JUMP_WINDOW && P.groundedFeet().length > 0) {
@@ -845,7 +865,9 @@ export class BodyController {
         if (!this.runningJump && this.releaseVel) {
           const cv = P.centreOfMass().vel, g0 = dj?.given ?? 0;
           const ex = this.releaseVel.x + (dj?.push?.x ?? 0) * g0, ez = this.releaseVel.z + (dj?.push?.z ?? 0) * g0;
-          const k = (ending ? 1 : 0.25) * (1 - (dj?.k ?? 0)); // (a real dive keeps all its tipping momentum)
+          // (a real dive keeps all its tipping momentum - but out of the shimmy
+          // the momentum is the shuffle's, so it's steered like any jump)
+          const k = (ending ? 1 : 0.25) * (dj?.shimmy ? 1 : 1 - (dj?.k ?? 0));
           P.addVelocity({ x: (ex - cv.x) * k, z: (ez - cv.z) * k });
         }
         P.steerSpin({ pitch: ts.pitch, roll: ts.roll }, ts.heading, ending ? 0.6 : 0.15);
@@ -881,7 +903,19 @@ export class BodyController {
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
       } // (running jump: the legs keep their stride pose)
-    } else if (jumpHeld && !airborne && ((layer === 'walk' && (moveStick > 0.2 || speedNow > 1)) || (layer === 'body' && this.glide))) {
+    } else if (jumpHeld && !airborne && layer === 'walk' && this.shimmy && moveStick > 0.12) {
+      // Squat shimmy: X held while moving gently = a deep crouch, shuffling
+      // along low, coiled to spring any way (lean with L1 and let go = a low
+      // dive that way; let go without L1 = a hop carrying the shuffle)
+      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.chargedMoving = false; this.shimmied = true; // (really shuffled: a squat from standing still keeps the old lean dives)
+      this.chargeStick = { x: 0, y: 0 };
+      const sq = SHIMMY_SQUAT * Math.min(1, 0.4 + this.crouch);
+      // (pushed at a set speed: the deep squat's short steps alone barely moved him)
+      const sv = SHIMMY_SPEED * Math.min(1, moveStick / 0.75) / Math.max(moveStick, 1e-3);
+      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, faceTurn, sq, { x: s.lx * sv, z: s.ly * sv });
+      turning = faceTurn;
+    } else if (jumpHeld && !airborne && !this.shimmy && ((layer === 'walk' && (moveStick > 0.2 || speedNow > 1)) || (layer === 'body' && this.glide))) {
       // Running jump: keep running while the jump charges, then take off
       // from the stride on release, with the whole run-up.
       // (also running on with L1: lean as you let go of X = a running diving leap)
@@ -916,7 +950,9 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + CROUCH_ANKLE * c + ln.ankleX, t);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ + ln.ankleZ, t);
       }
-    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && !airborne) {
+    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && (!airborne || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
+      // (out of the shimmy a full lean tips you so fast that the feet are off
+      // the grass a moment before you let go: that still springs)
       const jp = this.crouch;
       this.jumpPower = jp;
       this.jumpTimer = JUMP_TIME;
@@ -948,7 +984,22 @@ export class BodyController {
       // tipped: leaning back, the weight takes a second to get behind the heels
       // though the body is already tipped back - weight alone sent him forwards)
       const pl = P.torsoLean(this.heading, 'pelvis');
-      const lb = (wl.back + pl.back) / 2, lr = (wl.right + pl.right) / 2;
+      let lb = (wl.back + pl.back) / 2, lr = (wl.right + pl.right) / 2;
+      // Out of a squat shimmy the shuffle itself tips the weight (moving left
+      // leans you left), which outweighed the L1 lean: a lean against the
+      // shuffle cancelled out into a big straight-up jump, and letting go of X
+      // without L1 dived the way you were shuffling. So here the dive comes from
+      // the L1 lean alone (half lean = a higher diving jump, full = a low, flat
+      // dive), and without L1 it's a plain hop carrying the shuffle.
+      if (this.shimmied) {
+        // (the stick, not how far the body has got: a spring has to be quick -
+        // the lean takes ~0.4 s to build, and the dive spin tips you into it anyway)
+        const cs0 = this.chargeStick ?? { x: 0, y: 0 };
+        const bl = layer === 'body' ? { f: -cs0.y, r: cs0.x } : { f: 0, r: 0 }, L = Math.hypot(bl.f, bl.r);
+        const m = L > 0.05 ? LEAN_DEADZONE + SHIMMY_DIVE_LEAN * Math.min(1, L) : 0;
+        lb = L > 0.05 ? -bl.f / L * m : 0; lr = L > 0.05 ? bl.r / L * m : 0;
+        this.takeoffSpin.pitch = 0; this.takeoffSpin.roll = 0; // (the shuffle's lean earns no spin)
+      }
       const wlMag = Math.hypot(lb, lr) || 1e-6;
       const th = Math.max(0, wlMag - LEAN_DEADZONE);
       if (!running && th > 0.03) {
@@ -971,6 +1022,13 @@ export class BodyController {
           k, lift: 1 - (1 - DIVE_JUMP_LIFT) * k, reach: k, fwd: Math.abs(ub),
           push: { x: (-fx * ub + rx * ur) * sp, z: (-fz * ub + rz * ur) * sp },
         };
+        // (a dive out of the shimmy goes where you lean, not where you were
+        // shuffling: most of the shuffle's speed is spent planting to spring)
+        // (and flatter: a low spring along the grass, the goalkeeper's dive)
+        if (this.shimmied && this.releaseVel) {
+          const f = 1 - SHIMMY_DIVE_STOP * k; this.releaseVel.x *= f; this.releaseVel.z *= f;
+          this.diveJump.shimmy = true; this.diveJump.lift = 1 - (1 - SHIMMY_DIVE_LIFT) * k;
+        }
         // rotation: a small lean earns a flip's spin as always; a dive instead
         // turns gently into the dive (you choose more in the air)
         const ds = DIVE_JUMP_SPIN * (0.6 + 0.4 * jp);
