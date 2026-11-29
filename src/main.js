@@ -160,6 +160,7 @@ function launchNow() {
   launchIn = -1;
   deliveries.launch();
   shots++;
+  if (gameMode === 'levels') { run().tries[progress.level - 1]++; saveProgress(); }
 }
 
 // ---------- game modes: LEVELS (score each delivery to unlock the next) and FREE PLAY ----------
@@ -167,7 +168,7 @@ const LEVELS_KEY = 'ragdollFootball.levels';
 const LEVEL_READY = 1.2;   // s (game time) between being put on your spot and the ball being played in
 const RESULT_DELAY = 0.9;  // s after the goal / the end of the attempt before the result shows
 const FREE_RETURN = { far: 14, still: 1.5, afterGoal: 1.5 }; // free play: when the ball comes back to your feet
-let progress = { unlocked: 1, level: 1 };
+let progress = { unlocked: 1, level: 1, bestRun: 0 };
 try { progress = { ...progress, ...JSON.parse(localStorage.getItem(LEVELS_KEY) || '{}') }; } catch { /* fresh start */ }
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 let gameMode = 'menu';     // 'menu' | 'levels' | 'free'
@@ -176,9 +177,17 @@ let levelResult = null;    // levels: { scored, title, sub } once an attempt is 
 let resultIn = -1;
 let freeGoalAt = -1, freeStill = 0;
 let lastMode = null;       // the mode the menu was opened from
+// Stars (user): a level scored at the first try of the run earns a star - the
+// goal is a 10-star run. A run starts on level 1 (again once level 1 has been
+// scored in it, so retrying a missed level 1 can't win its star back).
+const run = () => (progress.run ??= { stars: SITUATIONS.map(() => 0), tries: SITUATIONS.map(() => 0), won: SITUATIONS.map(() => 0) });
+const runStars = () => run().stars.reduce((a, b) => a + b, 0);
+function newRun() { progress.run = null; run(); saveProgress(); }
 
 function startLevel(n) {
   n = Math.max(1, Math.min(SITUATIONS.length, n));
+  // (back to level 1 once it's been scored, or after going on past it = a new run)
+  if (n === 1 && (run().won?.[0] || run().tries.slice(1).some((x) => x > 0))) newRun();
   progress.level = n; saveProgress();
   deliveries.index = n - 1;
   levelResult = null; resultIn = -1;
@@ -208,8 +217,16 @@ function showResult() {
   if (at?.scored) {
     progress.unlocked = Math.max(progress.unlocked, Math.min(SITUATIONS.length, n + 1));
     if (n === SITUATIONS.length) progress.allDone = true;
+    const first = run().tries[n - 1] === 1;
+    (run().won ??= SITUATIONS.map(() => 0))[n - 1] = 1;
+    if (first) run().stars[n - 1] = 1;
+    const st = runStars();
+    progress.bestRun = Math.max(progress.bestRun ?? 0, st);
     saveProgress();
-    levelResult = { scored: true, title: n === SITUATIONS.length ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`, sub: 'GOAL!' };
+    const perfect = n === SITUATIONS.length && st === SITUATIONS.length;
+    levelResult = { scored: true, star: first,
+      title: perfect ? `-STAR RUN!` : n === SITUATIONS.length ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`,
+      sub: first ? `GOAL! ★ first time · ${st} ★ this run` : `GOAL! · no star (try ${run().tries[n - 1]}) · ${st} ★ this run` };
   } else {
     const why = at?.late ? 'Too late - first time only' : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
     levelResult = { scored: false, title: `LEVEL ${n}`, sub: why };
@@ -294,7 +311,9 @@ const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
-const [levelT, levelS, levelK] = levelEl.children;
+const [levelStar, levelT, levelS, levelK] = levelEl.children;
+const starsEl = document.getElementById('stars'), starRowEl = document.getElementById('starRow'), bestRunEl = document.getElementById('bestRun'), menuStarsEl = document.getElementById('menuStars');
+let starsShown = '';
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Big pop-up when a setting changes
@@ -321,6 +340,12 @@ function drawHud(s, dt) {
     setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
     setText(deliveryKeyEl, canNext() ? 'level · □ ○ next' : 'level · □ go');
   }
+  // stars this run (a ★ for each level scored at the first try)
+  starRowEl.style.display = gameMode === 'free' ? 'none' : '';
+  const sk = run().stars.join('');
+  if (sk !== starsShown) { starsShown = sk; starsEl.innerHTML = run().stars.map((x) => (x ? '★' : '<i>☆</i>')).join(''); }
+  setText(bestRunEl, `best ★ ${progress.bestRun ?? 0}`);
+  setText(menuStarsEl, `this run ${runStars()} ★ · best ${progress.bestRun ?? 0}/${SITUATIONS.length}`);
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
@@ -330,7 +355,7 @@ function drawHud(s, dt) {
   levelEl.classList.toggle('off', !lr);
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
-    setText(levelT, lr.title); setText(levelS, lr.sub);
+    setText(levelStar, lr.star ? '★' : ''); setText(levelT, lr.title); setText(levelS, lr.sub);
     setText(levelK, canNext() ? '□ play again · ○ next level' : lr.scored ? '□ play again · ↑↓ pick a level' : '□ try again');
   }
   setText(easyEl, deliveries.easy ? 'on' : 'off');

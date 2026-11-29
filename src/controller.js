@@ -1014,14 +1014,22 @@ export class BodyController {
       // (a kick pressed during the take-off isn't lost: remember the press,
       // and it fires once you're up)
       this.trigPeak ??= {};
+      // (...but one let go DURING the take-off strikes at once - user: "letting
+      // go of R2 he's not immediately doing the kicking motion". Waiting until
+      // airborne was 0.1-0.2 s of game time = up to ~0.5 s real at 50% speed
+      // + slow-mo. That leg stops pushing; the jump's top-up still lifts you.)
+      const kickNow = {};
       for (const [leg, tr] of [['L', s.l2], ['R', s.r2]]) {
-        if (tr > 0.1) { this.trigPeak[leg] = Math.max(this.trigPeak[leg] ?? 0, tr); this.kickCharge(leg, tr); }
+        const pk = this.trigPeak[leg] ?? 0;
+        kickNow[leg] = (pk > 0.15 && tr < Math.max(0.08, pk * 0.35)) || this.snap?.[leg]?.time > 0;
+        if (tr > 0.1 && !kickNow[leg]) { this.trigPeak[leg] = Math.max(pk, tr); this.kickCharge(leg, tr); }
       }
       // A running take-off comes from the stride: the legs just carry on
       if (this.runningJump) {
         // one-footed take-off: the swing knee drives up, the other leg pushes off the toes
         const tt = Math.min(1, dt * 25);
         for (const leg of ['L', 'R']) {
+          if (kickNow[leg]) continue;
           const drive = leg === this.driveLeg;
           p['hip' + leg].x = lerp(p['hip' + leg].x, drive ? 1.4 : -0.15, tt);
           p['knee' + leg] = lerp(p['knee' + leg], drive ? -1.7 : -0.15, tt);
@@ -1030,13 +1038,18 @@ export class BodyController {
       } else {
       P.legBoost = lerp(JUMP_BOOST[0], JUMP_BOOST[1], jp);
       for (const leg of ['L', 'R']) {
-        if (leg === this.liftedLeg) continue; // (a lifted leg stays where it is)
+        if (leg === this.liftedLeg || kickNow[leg]) continue; // (a lifted leg stays where it is)
         const sign = leg === 'R' ? 1 : -1;
         p['hip' + leg].x = 0.1; p['hip' + leg].z = sign * STANCE.hipZ;
         p['knee' + leg] = lerp(JUMP_KNEE[0], JUMP_KNEE[1], jp);
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
       } // (running jump: the legs keep their stride pose)
+      for (const leg of ['L', 'R']) {
+        if (!kickNow[leg]) continue;
+        const own = layer === 'legs';
+        this.manualLeg(leg, own ? (leg === 'L' ? -s.lx : s.rx) : 0, own ? (leg === 'L' ? s.ly : s.ry) : 0, leg === 'L' ? s.l2 : s.r2, t);
+      }
     } else if (jumpHeld && !airborne && layer === 'walk' && this.shimmy && moveStick > 0.12) {
       // Squat shimmy: X held while moving gently = a deep crouch, shuffling
       // along low, coiled to spring any way (lean with L1 and let go = a low
@@ -1921,7 +1934,7 @@ export class BodyController {
       // instead of sweeping it through the plane the leg sits in)
       const untwist = clamp(Math.abs(hip.z) / SNAP_UNTWIST_OUT, 0, 1);
       this.snap[leg] = { time: (swing ? SWING_KICK_TIME : Math.max(SNAP_TIME, (through?.dur ?? 0) + THROUGH_HOLD)) + windup, windup, elapsed: 0, swing, x, y: swing ? 0 : hip.y * (1 - untwist), z, power, through,
-        high: swing ? 0 : high, chamberX: hip.x + CHAMBER_HIP * 0.5, fromGround: !P.airborne && !this.inJump, trunk };
+        high: swing ? 0 : high, chamberX: hip.x + CHAMBER_HIP * 0.5, fromGround: !P.airborne && !this.inJump && !(this.jumpTimer > 0), trunk };
       this.charge[leg] = 0;
     }
     if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it

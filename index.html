@@ -71,6 +71,9 @@
     #level .k { font-size: 14px; font-weight: 700; }
     #level.win .t { color: #7dff9a; }
     .panel.off { display: none; }
+    .stars { color: #ffd23a; letter-spacing: 1px; font-size: 14px; }
+    .stars i { font-style: normal; color: rgba(255,255,255,0.3); }
+    #level .star { font-size: 34px; color: #ffd23a; line-height: 1; }
   </style>
 </head>
 <body>
@@ -78,6 +81,7 @@
     <div id="status" class="card">
       <div class="title">RAGDOLL FOOTBALL <span id="pad"></span></div>
       <div class="setting"><span><b id="delivery">Level 1</b></span><span class="key" id="deliveryKey">□ go</span></div>
+      <div class="setting" id="starRow"><span id="stars" class="stars"></span><span class="key" id="bestRun">best ★ 0</span></div>
       <div class="setting"><span>Goals <b id="goals">0</b> · Speed <b id="speed">50%</b></span><span class="key">←→ speed</span></div>
       <div class="setting"><span>Easy <b id="easy">on</b> · Keeper <b id="keeper">easy</b></span><span class="key">L3 easy</span></div>
       <div class="setting"><span>△ get up · Options menu</span><span class="key">R3 camera</span></div>
@@ -111,11 +115,11 @@
   </div>
   <div id="menu" class="panel">
     <h1>RAGDOLL FOOTBALL</h1>
-    <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small></div>
+    <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
     <div class="opt" data-opt="1">FREE PLAY<small>ball at your feet · any delivery with □</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
   </div>
-  <div id="level" class="panel off"><div class="t"></div><div class="s"></div><div class="k"></div></div>
+  <div id="level" class="panel off"><div class="star"></div><div class="t"></div><div class="s"></div><div class="k"></div></div>
   <div id="mode">MOVE</div>
   <div id="toast"></div>
   <div id="hint"></div>
