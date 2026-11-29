@@ -15,8 +15,9 @@ const STRIDE = [0.4, 0.5, 0.6];    // hip swing (rad) [walk, jog, sprint] - the 
 const MOMENTUM_BUILD = 0.45;       // per second (x acceleration attribute): ~2 s to full sprint
 const MOMENTUM_LOSE = 0.8;         // per second when easing off
 const MOMENTUM_TURN_LOSE = 2.5;    // per second while turning sharply (/ agility)
-const SIDE_SPEED = 0.75;           // sideways speed as a fraction of forwards
-const BACK_SPEED = 0.55;           // backwards speed as a fraction of forwards
+const SIDE_SPEED = 0.85;           // sideways speed as a fraction of forwards (was 0.75)
+const BACK_SPEED = 0.68;           // backwards speed as a fraction of forwards (was 0.55)
+const OFF_DIR_BUILD = 0.8;         // momentum builds this fast (x forwards) running sideways / backwards
 const STRAIGHT = Math.cos(0.45);  // within ~25 deg of the way you're going counts as straight
 const PUSH = 6.0;        // how firmly the body is pushed towards the target speed (1/s)
 const HIP_HEIGHT = 0.92; // pelvis height held while walking
@@ -138,18 +139,21 @@ export class AssistedMovement {
       forwards = along > 0.7;
     }
 
-    // Momentum: builds while running flat out, forwards, in a straight line
+    // Momentum: builds while running flat out in a straight line - any
+    // direction (sideways / backpedalling pick up speed too, a little slower)
     const vh = Math.hypot(v.x, v.z);
-    const straight = stick > 0.01 && vh > 1.5 && (moveX * v.x + moveZ * v.z) / (stick * vh) > STRAIGHT;
-    if (jog > 0.95 && straight && forwards) this.momentum += MOMENTUM_BUILD * A.acceleration * dt;
+    const straight = stick > 0.01 && vh > 1.2 && (moveX * v.x + moveZ * v.z) / (stick * vh) > STRAIGHT;
+    if (jog > 0.95 && straight) this.momentum += MOMENTUM_BUILD * A.acceleration * (forwards ? 1 : OFF_DIR_BUILD) * dt;
     else if (!straight && vh > 1.5 && stick > 0.5) this.momentum -= (MOMENTUM_TURN_LOSE / A.agility) * dt;
     else this.momentum -= MOMENTUM_LOSE * dt;
     this.momentum = Math.max(0, Math.min(1, this.momentum));
 
     // speed: walk up to JOG_FROM, then jog, then momentum takes it towards a sprint
-    const target = Math.min(stick, JOG_FROM) / JOG_FROM * A.walkSpeed
-      + jog * (A.jogSpeed - A.walkSpeed + this.momentum * (A.sprintSpeed - A.jogSpeed));
-    const speed = stick > 1e-3 ? (target * dirFactor) / stick : 0;
+    // (sideways / backwards the sprint part counts for less: you can build up a
+    // quick shuffle or backpedal, but it never matches a sprint)
+    const target = (Math.min(stick, JOG_FROM) / JOG_FROM * A.walkSpeed
+      + jog * (A.jogSpeed - A.walkSpeed)) * dirFactor + jog * this.momentum * (A.sprintSpeed - A.jogSpeed) * dirFactor * dirFactor;
+    const speed = stick > 1e-3 ? target / stick : 0;
     const dvx = moveX * speed - v.x;
     const dvz = moveZ * speed - v.z;
     const k = this.totalMass * PUSH * dt * 0.5;

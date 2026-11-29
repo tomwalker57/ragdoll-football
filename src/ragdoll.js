@@ -265,6 +265,10 @@ export class Ragdoll {
         sx += f.x; sz += f.z;
       }
       sx /= over.length; sz /= over.length;
+      // (opts.comOffset: hold the weight this far off the feet - a deliberate
+      // lean from the ankles; without it the help pulled the weight back over
+      // the feet and the only way left to lean was to stick the hips out behind)
+      if (opts.comOffset) { sx += opts.comOffset.x; sz += opts.comOffset.z; }
       const M = this.totalMass;
       let fx = M * level * help * (20 * (sx - com.x) - 5 * vel.x);
       let fz = M * level * help * (20 * (sz - com.z) - 5 * vel.z);
