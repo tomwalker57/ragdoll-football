@@ -21,7 +21,7 @@ export class Ball {
         .setCcdEnabled(true)        // a 25 m/s strike must never pass through it
         .setCanSleep(false),
     );
-    world.createCollider(
+    this.collider = world.createCollider(
       RAPIER.ColliderDesc.ball(BALL_R)
         .setDensity(BALL_MASS / volume)
         .setRestitution(BOUNCE)

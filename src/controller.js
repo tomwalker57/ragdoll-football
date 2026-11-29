@@ -45,6 +45,8 @@ const NECK_FWD = 0.7, NECK_BACK = 0.6, NECK_SIDE = 0.5; // header nod range (rad
 const HEADER_FLICK_SPEED = 6;  // stick units per second that count as a header "snap"
 const HEADER_SNAP_TIME = 0.25; // s of extra neck + core strength after a flick
 const HEADER_SNAP_BOOST = 2.5; // strength multiplier during the snap
+const HEADER_STICK_RATE = 3.0; // stick units per real second the chest / head follow the header stick (full lean ~0.3 s)
+const HEADER_SNAP_RATE = 3;    // ...this many times faster during a flick
 // BODY layer, right stick y: whole-body lean from joint angles (rad at full stick)
 // (full stick = a committed lean: big angles, no balance help -> you go over, fast)
 const BODY_LEAN_ANKLE = 0.5;   // shins tip forward/back over the feet
@@ -57,7 +59,7 @@ const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate co
                             // half stick ~ a diving header, full + tuck ~ a flip)
 const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
 const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
-const AIR_UPRIGHT = 3.0;   // 1/s: without L1, a jump eases you back upright in the air
+const AIR_UPRIGHT = 0;     // 1/s: without L1 a jump doesn't rotate you - but it doesn't right you either (your job)
 const AIR_TUCK_BOOST = 1.3;// tucking (right stick forward) spins you up to 130% faster, either way round
 const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
 const AIR_FLIP_MAX = 10;    // rad/s cap
@@ -71,12 +73,18 @@ const SNAP_KNEE = -0.05;    // knee target: almost straight
 const SNAP_BOOST = 3.0;     // knee strength multiplier during the snap (x kickPower attribute)
 const SNAP_HIP_HOLD = 3.0;  // hip strength multiplier during the snap, so the thigh stays put
 const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to full)
-const FIRM_PRESS = 0.95;      // trigger pressure that counts as a firm, full-power press
+const FIRM_PRESS = 0.85;     // trigger pressure that counts as a firm, full-power press
 const KICK_TAP_POWER = 0.4;  // snap power from a quick tap (full charge = 1)
 const CHAMBER_HIP = 0.6;      // rad the thigh lifts at a full trigger squeeze (LEGS / BODY / air)
 const SNAP_FOLLOW = 0.9;      // rad the thigh swings on through a full-power snap kick (follow-through)
 const SNAP_GENTLE = 0.5;      // trigger squeezes below this are gentle: a smaller, softer kick
 const SCISSOR_BACK = 0.7;     // rad the other leg swings back during a kick in the air (scissor)
+const CHAMBER_KNEE = -2.1;   // rad: the knee counts as chambered once folded this far
+const CHAMBER_WINDUP = 0.2;// s: a quick press let go before the knee folded chambers this long, then strikes
+const VOLLEY_DRIVE = 0;       // rad the raised thigh drives down during a volley snap (tried 0.5: the foot slammed into the grass)
+const VOLLEY_TOE = 0.5;      // rad of extra toe point when the kicking leg is up high (laces face the ball, keeps volleys down)
+const AIR_KICK_STEADY = 0.85; // in the air: how firmly the trunk keeps its spin while the leg kicks (per step)
+const AIR_SNAP_HIP = 0.5;     // in the air the thigh's hold is softer too (less reaction on the body)
 const COCK_HIP = 0.5;        // rad the thigh draws back at full charge (ground kicks)
 const COCK_KNEE = 0.4;        // rad the knee folds further at full charge
 const SWING_KICK_TIME = 0.4;   // s a swing-through (MOVE) kick lasts
@@ -145,9 +153,10 @@ const GET_UP_PUSH_RATE = 1.4; // rad/s: the chest rising on the arms (first stag
 const TILT_HELP_FROM = 0.45; // rad of torso tilt where the balance help starts fading...
 const TILT_HELP_FADE = 0.5;  // ...over this much more tilt...
 const TILT_HELP_MIN = 0.1;   // ...down to this fraction (beyond ~55 deg you're going over)
-const LAND_LOOSE_TILT = 0.35; // landing tilted more than this...
-const LAND_LOOSE_TIME = 0.5;  // ...lets the help go loose for this long...
-const LAND_LOOSE_HELP = 0.3;  // ...down to this fraction
+const LAND_LOOSE_TILT = 0.2;  // landing tilted more than this...
+const LAND_RUN_LEAN = 0.4;    // rad of forward lean that's normal when landing at running speed
+const LAND_LOOSE_TIME = 0.8; // ...lets the help go loose for this long...
+const LAND_LOOSE_HELP = 0.1;  // ...down to this fraction (land at an angle = you're probably going over)
 const DOWN_LIMP = 0.1;  // muscle strength while lying fallen (lies still instead of twitching)
 const DOWN_HEAD = 0.85;
 const DOWN_SETTLE = 0.6;    // s after going down before the body is brought to rest
@@ -179,6 +188,18 @@ const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 const TAKEOFF_SPIN = 16;         // rad/s of spin per radian of lean, at full power
 const TAKEOFF_SPIN_MAX = 7;     // rad/s (a full flip also needs a tuck + air nudge)
 const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (normal wobble)
+// Every standing jump leaves the ground at least this fast (COM m/s = a + b x power):
+// legs caught in an odd position or a foot snagged under you used to give a tiny hop
+const JUMP_TOPUP = [0.3, 3.2];
+const RUN_TOPUP = 1.05;          // running jumps: at least this x a standing jump's take-off speed
+// Diving jump: lean (L1 + left stick) first, then jump = launch that way
+const DIVE_JUMP_MIN = 0.3;     // stick lean that turns a jump into a dive
+const DIVE_JUMP_SPEED = 3.0;   // m/s thrown in the lean direction at full lean + power
+const DIVE_JUMP_LIFT = 0.7;    // fraction of the upward speed kept at full lean (a dive is flatter)
+const DIVE_JUMP_SPIN = 1.6;    // rad/s rotation into the dive (forward = head first, sideways = keeper roll)
+const DIVE_JUMP_WINDOW = 0.35; // s: X pressed this soon after a running dive starts = a diving leap
+const DIVE_JUMP_POWER = 1.0;   // jump power of that leap (no time to charge)
+const DIVE_JUMP_CARRY = 1.0;   // m/s extra forward speed on top of the run-up
 
 export class BodyController {
   constructor(player, movement) {
@@ -208,6 +229,7 @@ export class BodyController {
     this.snap = {}; this.armed = {}; this.mtPeak = {}; this.trigPeak = {}; this.charge = { L: 0, R: 0 };
     this.kickAimH = null; this.kickDirA = null; this.landLoose = 0; this.supportLeg = null; this.prevBallSpeed = 0;
     this.down = false;
+    this.diveJump = null; this.airStickRef = null;
     this.lowTime = 0;
     this.player.setSliding(false);
     this.faceTarget = null;
@@ -385,6 +407,13 @@ export class BodyController {
       else if ((this.leftGround && this.jumpTimer <= 0) || this.inJumpTime > 0.5) {
         this.inJump = false;
         this.liftedLeg = null;
+        // a diving jump lands on your front / side and skids (like the running dive)
+        if (this.diveJump && P.headHeight < 0.9 && s.body) {
+          const v = P.parts.pelvis.body.linvel();
+          this.dive = { t: DIVE_SLIDE_AFTER, vx: v.x * 0.6, vz: v.z * 0.6, side: 0, sliding: true, landed: true };
+          P.setSliding(true);
+        }
+        this.diveJump = null; this.airStickRef = null;
         // landing with speed: run it out for a few steps instead of tripping
         const v = P.parts.pelvis.body.linvel();
         if (Math.hypot(v.x, v.z) > 1) this.runOut = RUN_OUT_TIME;
@@ -454,10 +483,14 @@ export class BodyController {
     // (controller left stick x = lean sideways - no turning in BODY; turn with
     // the right stick in MOVE)
     const leanR = layer === 'body' && !this.legRaised && !busy ? s.rx : 0; // + = to the right (with a leg up, sideways = spin instead)
+    // (while charging a jump the lean pose is capped at half - a full lean
+    // while crouching just topples you before you can take off; the full stick
+    // still sets how far you dive)
+    const poseK = layer === 'body' && s.jump && !airborne ? Math.min(1, 0.5 / Math.max(0.5, Math.hypot(leanF, leanR))) : 1;
     const legLean = (leg) => airborne
       ? { hipX: 0, hipZ: 0, ankleX: 0, ankleZ: 0 }
-      : { hipX: -BODY_LEAN_HIP * leanF, hipZ: -BODY_LEAN_SIDE * leanR,
-          ankleX: BODY_LEAN_ANKLE * leanF, ankleZ: BODY_LEAN_SIDE * leanR };
+      : { hipX: -BODY_LEAN_HIP * leanF * poseK, hipZ: -BODY_LEAN_SIDE * leanR * poseK,
+          ankleX: BODY_LEAN_ANKLE * leanF * poseK, ankleZ: BODY_LEAN_SIDE * leanR * poseK };
     // In the air the facing is frozen (reading it mid-flip would jump 180 deg
     // when upside down); on landing adopt wherever the body points, so there's no snap.
     if (airborne) this.wasAirborne = true;
@@ -470,7 +503,11 @@ export class BodyController {
       if (this.airTurned && Math.abs(lean.back) < 1.0 && Math.abs(lean.right) < 1.0) this.heading = P.yaw();
       // Landing off balance: no miracle recovery - for a moment the balance
       // help mostly lets go and gravity decides whether you stay up
-      if (Math.hypot(lean.back, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
+      // (a running landing leans forward with the run - that's not off balance)
+      const pv = P.parts.pelvis.body.linvel(), runLand = Math.hypot(pv.x, pv.z) > 1.5;
+      const fwdOk = runLand ? LAND_RUN_LEAN : 0;
+      const landBack = lean.back < 0 ? Math.min(0, lean.back + fwdOk) : lean.back;
+      if (Math.hypot(landBack, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
       this.airTurned = false;
       this.faceTarget = null; this.wasAirborne = false;
     }
@@ -479,7 +516,22 @@ export class BodyController {
     P.legBoost = 1;
     const jumpHeld = s.jump;
     const jumpReleased = this.prevJump && !jumpHeld;
+    const jumpPressed = jumpHeld && !this.prevJump;
     this.prevJump = jumpHeld;
+    // Running dive (L1 + stick forward) + X straight after = a diving leap:
+    // lean first, then jump, like a real diving header
+    if (this.dive && !this.dive.side && jumpPressed && this.dive.t < DIVE_JUMP_WINDOW && P.groundedFeet().length > 0) {
+      this.dive = null; P.setSliding(false);
+      const jp = DIVE_JUMP_POWER;
+      this.jumpPower = jp; this.jumpTimer = JUMP_TIME * 0.5;
+      this.runningJump = false; this.liftedLeg = null;
+      this.diveJump = { f: 1, r: 0, mag: 0.4, speed: DIVE_JUMP_CARRY }; // (mag: keeps most of the lift - you're already falling forward)
+      this.takeoffSpin = { pitch: -DIVE_JUMP_SPIN * (0.6 + 0.4 * jp), roll: 0, heading: this.heading };
+      this.airStickRef = { x: s.rx, y: s.ry };
+      this.inJump = true; this.inJumpTime = 0; this.leftGround = false;
+      P.launch(lerp(JUMP_SPEED[0], JUMP_SPEED[1], jp) * A.jumpPower);
+      this.crouch = 0;
+    }
     let turning = 0;
 
     // △: get back up (from lying on your front, back or side)
@@ -615,11 +667,32 @@ export class BodyController {
         // End of take-off: the body leaves the ground rotating exactly as much
         // as the weight lean earned (cancels the stray spin from the legs extending)
         const ts = this.takeoffSpin;
+        const dj = this.diveJump;
+        // a standing jump always gets off the ground properly, however the
+        // legs were placed (they only add to it when they push well)
+        // (running jumps too: an awkward stride phase used to give less than a standing jump)
+        {
+          const want = (JUMP_TOPUP[0] + JUMP_TOPUP[1] * this.jumpPower) * (this.runningJump ? A.runningJumpPower * RUN_TOPUP : A.jumpPower) * (dj ? 1 - (1 - DIVE_JUMP_LIFT) * dj.mag : 1);
+          const vy = P.centreOfMass().vel.y;
+          if (vy < want) P.addVelocity({ y: want - vy });
+        }
+        if (dj) {
+          // diving jump: thrown the way you were leaning
+          const h = ts.heading, sp = dj.speed;
+          const fx = -Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
+          P.addVelocity({ x: (fx * dj.f + rx * dj.r) * sp, z: (fz * dj.f + rz * dj.r) * sp });
+        }
         P.setSpin(ts.pitch, ts.roll, ts.heading);
         this.airSpin = { pitch: ts.pitch, roll: ts.roll }; // air control starts from the earned spin
         this.takeoffSpin = null;
       }
       const jp = this.jumpPower;
+      // (a kick pressed during the take-off isn't lost: remember the press,
+      // and it fires once you're up)
+      this.trigPeak ??= {};
+      for (const [leg, tr] of [['L', s.l2], ['R', s.r2]]) {
+        if (tr > 0.1) { this.trigPeak[leg] = Math.max(this.trigPeak[leg] ?? 0, tr); this.kickCharge(leg, tr); }
+      }
       // A running take-off comes from the stride: the legs just carry on
       if (this.runningJump) {
         // one-footed take-off: the swing knee drives up, the other leg pushes off the toes
@@ -640,14 +713,19 @@ export class BodyController {
         p['ankle' + leg].x = -0.5; p['ankle' + leg].z = -sign * STANCE.hipZ;
       }
       } // (running jump: the legs keep their stride pose)
-    } else if (jumpHeld && layer === 'walk' && !airborne && (moveStick > 0.2 || speedNow > 1)) {
+    } else if (jumpHeld && !airborne && ((layer === 'walk' && (moveStick > 0.2 || speedNow > 1)) || (layer === 'body' && this.glide))) {
       // Running jump: keep running while the jump charges, then take off
       // from the stride on release, with the whole run-up.
+      // (also running on with L1: lean as you let go of X = a running diving leap)
       this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
       this.chargedMoving = true;
-      turning = faceTurn;
+      turning = layer === 'walk' ? faceTurn : 0;
       // crouched run, deeper the longer X is held
-      this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning, this.crouch);
+      if (layer === 'walk') this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, turning, this.crouch);
+      else {
+        const gl = this.glide, sp0 = Math.hypot(gl.vx, gl.vz), mag = Math.min(1, sp0 / A.jogSpeed);
+        this.movement.update((gl.vx / sp0) * mag, (gl.vz / sp0) * mag, dt, Math.min(1, dt * 20), this.heading, 0, this.crouch, { x: gl.vx, z: gl.vz });
+      }
     } else if (jumpHeld) {
       // Load up: crouch deeper (more power) the longer it's held.
       // A leg that's lifted when you start stays lifted (one-legged jump).
@@ -687,6 +765,21 @@ export class BodyController {
       this.takeoffSpin = running
         ? { pitch: 0, roll: 0, heading: this.heading }
         : { pitch: spinFrom(lean.back), roll: spinFrom(lean.right), heading: this.heading };
+      // Leaning with L1 when you jump = a diving jump that way (diving header,
+      // keeper dive): thrown in the lean direction and rotating into it
+      const diveMag = Math.min(1, Math.hypot(leanF, leanR));
+      this.diveJump = null;
+      if (layer === 'body' && diveMag > DIVE_JUMP_MIN) {
+        const f = leanF / Math.hypot(leanF, leanR), r = leanR / Math.hypot(leanF, leanR);
+        const k = (diveMag - DIVE_JUMP_MIN) / (1 - DIVE_JUMP_MIN), pw = 0.4 + 0.6 * jp;
+        // (sideways a bit further: a keeper-style dive has to cover ground)
+        this.diveJump = { f, r, mag: diveMag, speed: DIVE_JUMP_SPEED * (0.3 + 0.7 * k) * pw * (1 + 0.5 * Math.abs(r)) };
+        const spin = DIVE_JUMP_SPIN * (0.4 + 0.6 * k) * (0.6 + 0.4 * jp);
+        this.takeoffSpin = { pitch: -spin * f, roll: spin * r, heading: this.heading };
+        // holding the lean in the air keeps this dive's rotation (it doesn't
+        // add a flip on top); push further / ease off to change it
+        this.airStickRef = { x: s.rx, y: s.ry };
+      }
       this.inJump = true;
       this.inJumpTime = 0;
       this.leftGround = false;
@@ -856,9 +949,13 @@ export class BodyController {
         const flipping = Math.min(1, Math.hypot(s.rx, s.ry) * 2);
         this.airTuck = Math.max(0, -s.ly) * flipping;
         const tuck = Math.max(0.2, 1 + AIR_TUCK_BOOST * this.airTuck - AIR_OPEN_SLOW * Math.max(0, s.ly) * flipping);
+        // (after a diving jump the lean you dived with is the neutral point:
+        // holding it keeps the dive's rotation; let go of the stick to reset)
+        if (this.airStickRef && Math.hypot(s.rx, s.ry) < 0.15) this.airStickRef = null;
+        const ref = this.airStickRef ?? { x: 0, y: 0 };
         const target = {
-          pitch: clamp(this.airSpin.pitch + s.ry * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
-          roll: clamp(this.airSpin.roll + s.rx * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          pitch: clamp(this.airSpin.pitch + (s.ry - ref.y) * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          roll: clamp(this.airSpin.roll + (s.rx - ref.x) * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
         };
         P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt));
       } else if (layer === 'walk' && this.inJump) {
@@ -925,13 +1022,22 @@ export class BodyController {
     // the spine's share of the whole-body lean (right stick)
     let leanX = 0, leanZ = 0, headX = 0, headZ = 0;
     if (layer === 'body') {
-      const upper = (s.ly > 0 ? s.ly * LEAN_BACK : s.ly * LEAN_FWD) * A.flexibility; // stick up = lean forward
+      // The header stick moves the chest at a steady pace rather than
+      // instantly (it felt far quicker than the whole-body lean); a quick
+      // flick still snaps it through (see the header snap below)
+      const hs = this.headerStick ??= { x: 0, y: 0 };
+      // (only partly real-time: in slow motion it was still lightning fast next to the ball)
+      const maxStep = HEADER_STICK_RATE * (this.headerSnap > 0 ? HEADER_SNAP_RATE : 1) * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1));
+      hs.x += clamp(s.lx - hs.x, -maxStep, maxStep);
+      hs.y += clamp(s.ly - hs.y, -maxStep, maxStep);
+      const hx = hs.x, hy = hs.y;
+      const upper = (hy > 0 ? hy * LEAN_BACK : hy * LEAN_FWD) * A.flexibility; // stick up = lean forward
       // (in the air the right stick rotates the whole body instead - see airControl)
-      leanX = upper + (airborne ? 0 : runningOn ? -RUN_LEAN_SPINE * clamp(leanF / fallStick, -1, 1) : -BODY_LEAN_SPINE * leanF);
-      leanZ = -s.lx * LEAN_SIDE - (airborne ? 0 : runningOn ? RUN_LEAN_SPINE * clamp(leanR / fallStick, -1, 1) : BODY_LEAN_SPINE * leanR); // stick right = lean right
+      leanX = upper + (airborne ? 0 : runningOn ? -RUN_LEAN_SPINE * clamp(leanF / fallStick, -1, 1) : -BODY_LEAN_SPINE * leanF * poseK);
+      leanZ = -hx * LEAN_SIDE - (airborne ? 0 : runningOn ? RUN_LEAN_SPINE * clamp(leanR / fallStick, -1, 1) : BODY_LEAN_SPINE * leanR * poseK); // stick right = lean right
       // Header / chest control (controller right stick): the neck nods with the torso
-      headX = (s.ly > 0 ? s.ly * NECK_BACK : s.ly * NECK_FWD);
-      headZ = -s.lx * NECK_SIDE;
+      headX = (hy > 0 ? hy * NECK_BACK : hy * NECK_FWD);
+      headZ = -hx * NECK_SIDE;
       // Wind-up power: flicking the stick quickly (back then forward, or side
       // to side) briefly strengthens the neck and core for a harder header
       const prev = this.prevHeaderStick ?? { x: 0, y: 0 };
@@ -953,6 +1059,12 @@ export class BodyController {
     // Running jump: both arms throw up and forward to help the take-off
     if (this.runningJump && this.inJump && (this.jumpTimer > 0 || airborne)) {
       armL = armR = RUN_JUMP_ARMS; elbow = 0.5; spread = 0.3; runLean = -0.1;
+    }
+    // Diving jump: arms reach out the way you're diving (ahead for a diving
+    // header, up past the head for a sideways dive)
+    if (this.diveJump && this.inJump) {
+      const dj = this.diveJump;
+      armL = armR = lerp(2.8, DIVE_ARMS, Math.abs(dj.f)); spread = 0.3 + 0.5 * Math.abs(dj.r); elbow = 0.2; runLean = 0;
     }
 
     if (this.down) { leanX = leanZ = headX = headZ = runLean = 0; armL = armR = 0; spread = 0.4; elbow = 0.4; }
@@ -980,7 +1092,7 @@ export class BodyController {
     this.headerSnap = Math.max(0, (this.headerSnap ?? 0) - dt);
     P.jointBoost.neck = this.headerSnap > 0 ? HEADER_SNAP_BOOST * A.strength.neck : 1;
     P.jointBoost.spine = this.headerSnap > 0 ? HEADER_SNAP_BOOST * A.strength.core : 1;
-    if (layer !== 'body') this.prevHeaderStick = null;
+    if (layer !== 'body') { this.prevHeaderStick = null; this.headerStick = null; }
 
     p.shoulderL.x = lerp(p.shoulderL.x, armL, t);
     p.shoulderR.x = lerp(p.shoulderR.x, armR, t);
@@ -1000,7 +1112,11 @@ export class BodyController {
     const torsoTilt = { x: pelvisTilt.x + p.spine.x, z: pelvisTilt.z + p.spine.z };
     // While charging a jump with a whole-body lean, let the weight actually move
     // off the feet: that real lean is what becomes rotation at take-off.
-    const leaningJump = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > 0.3;
+    // (a lean past DIVE_JUMP_MIN is a diving jump instead: its direction comes
+    // from the stick, so the weight stays over the feet while it charges -
+    // otherwise you'd topple over before you could take off)
+    const leaningJump = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > 0.2 && Math.hypot(leanF, leanR) <= DIVE_JUMP_MIN;
+    const divePending = layer === 'body' && jumpHeld && Math.hypot(leanF, leanR) > DIVE_JUMP_MIN;
     // A deliberate whole-body lean makes the assist step aside in proportion, so
     // a full lean really takes you past your balance point (gravity does the rest).
     const leanMag = Math.min(1, Math.hypot(leanF, leanR));
@@ -1022,8 +1138,8 @@ export class BodyController {
       heading: this.heading,
       // (a slide lets you go down; getting up afterwards gets extra help)
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
-      helpScale: (this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
-      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT) && !(this.landLoose > 0),
+      helpScale: (this.getUp > 0 ? GET_UP_HELP : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? 1 : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? (divePending ? Math.max(0.8, 1 - leanMag ** 1.5) : 1 - leanMag ** 1.5) : 1) * (ownMove ? 1 : tiltHelp),
+      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump && !this.glide && !(layer === 'body' && leanMag > LEAN_COMMIT && !divePending) && !(this.landLoose > 0),
       // rotating on purpose in the air (BODY layer): don't pull upright
       airControl: inAir && layer === 'body',
       feet: this.supportLeg ? [this.supportLeg] : undefined,
@@ -1206,9 +1322,13 @@ export class BodyController {
   snapKick(leg, trigger, hip, swingTo = null) {
     const P = this.player, p = P.pose;
     this.snap ??= {}; this.prevTrig ??= {};
-    // (a LEGS / BODY snap only fires with the foot off the grass: snapping a
-    // planted leg straight just launches you into the air)
-    const planted = swingTo == null && !P.airborne && P.parts['foot' + leg].body.translation().y < 0.09;
+    // (a LEGS / BODY snap from the foot you're standing on - the other one up -
+    // doesn't fire: that would kick your only support away. With both feet
+    // down it does - it used to be cancelled then too, leaving the leg doing
+    // nothing; the hips' rise is capped instead, KICK_MAX_RISE)
+    const other = leg === 'L' ? 'R' : 'L';
+    const grounded = P.groundedFeet();
+    const planted = swingTo == null && !P.airborne && grounded.includes(leg) && !grounded.includes(other);
     // Any press counts, not just a hard one: track how deep it went, and fire
     // when it's let go. A gentle press = a gentle, smaller kick.
     this.trigPeak ??= {};
@@ -1225,12 +1345,24 @@ export class BodyController {
       let z = swingTo != null ? (leg === 'R' ? 1 : -1) * KICK_SWING_HIPZ + KICK_SWEEP * Math.sin(this.slowKick ? 0 : clamp(this.kickDirA ?? 0, -KICK_LEG_DIR_MAX, KICK_LEG_DIR_MAX)) : hip.z;
       // Easy-mode (MOVE) kicks line the swing up with the ball if it's in reach
       const power = peak < SNAP_GENTLE ? lerp(0.2, KICK_TAP_POWER, peak / SNAP_GENTLE) : lerp(KICK_TAP_POWER, 1, c);
-      let x = swingTo ?? Math.min(HIP_SWING_MAX, hip.x + SNAP_FOLLOW * power);
+      // (a volley - thigh already up high - instead drives the knee down over
+      // the ball as the shin fires: the foot comes through flat, not scooping up)
+      const high = clamp((hip.x - 0.6) / 0.6, 0, 1);
+      let x = swingTo ?? Math.min(HIP_SWING_MAX, hip.x + SNAP_FOLLOW * power * (1 - high) - VOLLEY_DRIVE * power * high);
       const aim = swingTo != null ? this.kickAim?.(leg, power) : null;
       if (aim) { x = aim.x; z = aim.z; }
       const swing = swingTo != null;
-      this.snap[leg] = { time: swing ? SWING_KICK_TIME : SNAP_TIME, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power,
-        fromGround: !P.airborne && !this.inJump };
+      // A quick press (let go before the knee had folded) still gives a whole
+      // kick: the leg chambers first, for a moment, then strikes
+      // (until the knee has really folded, at most CHAMBER_WINDUP; gentle presses stay gentle)
+      const windup = !swing && peak >= SNAP_GENTLE && P.kneeAngle(leg) > CHAMBER_KNEE ? CHAMBER_WINDUP : 0;
+      // in the air the kick is just the leg: the rest of the body keeps
+      // turning the way it was (a flicking thigh mustn't throw the trunk about)
+      const trunk = P.airborne || this.inJump
+        ? Object.fromEntries(['pelvis', 'torso', 'head'].map((n) => { const w = P.parts[n].body.angvel(); return [n, { x: w.x, y: w.y, z: w.z }]; }))
+        : null;
+      this.snap[leg] = { time: (swing ? SWING_KICK_TIME : SNAP_TIME) + windup, windup, elapsed: 0, swing, x, y: swing ? 0 : hip.y, z, power,
+        high: swing ? 0 : high, chamberX: hip.x + CHAMBER_HIP * 0.5, fromGround: !P.airborne && !this.inJump, trunk };
       this.charge[leg] = 0;
     }
     if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
@@ -1239,20 +1371,58 @@ export class BodyController {
     if (snap && snap.time > 0) {
       snap.time -= this.lastDt;
       snap.elapsed += this.lastDt;
+      if (snap.elapsed < snap.windup && P.kneeAngle(leg) < CHAMBER_KNEE) {
+        // folded: strike now
+        snap.time -= snap.windup - snap.elapsed; snap.windup = snap.elapsed;
+      }
+      if (snap.elapsed < snap.windup) {
+        // (quick press: chamber first - knee folds, thigh lifts a little)
+        hip.x = Math.min(HIP_SWING_MAX, snap.chamberX); hip.y = snap.y; hip.z = snap.z;
+        p['knee' + leg] = -2.5;
+        p['ankle' + leg].x = -0.3;
+        P.jointBoost['knee' + leg] = 2.5;
+        P.jointBoost['hip' + leg] = 1.5;
+        this.holdTrunk(snap);
+        return true;
+      }
       hip.x = snap.x; hip.y = snap.y; hip.z = snap.z;        // snap: thigh stays put / swing: thigh drives through
       // A swing kick drives the thigh through first with the knee still bent,
       // then the knee whips straight just before contact (like a real kick).
       // (a harder swing reaches the ball sooner, so the knee has to fire sooner too)
-      const kneeFires = !snap.swing || snap.elapsed > SWING_KNEE_DELAY * (1.3 - 0.7 * snap.power);
+      const kneeFires = !snap.swing || snap.elapsed - snap.windup > SWING_KNEE_DELAY * (1.3 - 0.7 * snap.power);
       p['knee' + leg] = kneeFires ? SNAP_KNEE : -2.0; // (knee stays folded so the foot clears the grass)
-      p['ankle' + leg].x = -0.45;                            // toe pointed (laces)
+      // toe pointed (laces) - more so the higher the leg comes up, so the
+      // laces meet a volley facing forward and keep it down instead of lifting it
+      p['ankle' + leg].x = -0.45 - VOLLEY_TOE * snap.high;
       P.jointBoost['knee' + leg] = kneeFires ? SNAP_BOOST * A.kickPower * snap.power : 1;
-      P.jointBoost['hip' + leg] = snap.swing ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) : SNAP_HIP_HOLD * (0.4 + 0.6 * snap.power);
+      P.jointBoost['hip' + leg] = snap.swing ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) : SNAP_HIP_HOLD * (0.4 + 0.6 * snap.power) * (snap.trunk ? AIR_SNAP_HIP : 1);
+      this.holdTrunk(snap);
       return true;
     }
     P.jointBoost['knee' + leg] = 1;
     P.jointBoost['hip' + leg] = 1;
     return false;
+  }
+
+  // Kicking in the air: keep the trunk (hips, chest, head) turning the way it
+  // was when the kick was let go, so the strike is just the leg - the thigh
+  // flicking through no longer jerks the whole body round (overhead kicks)
+  // (the joint solver hands the reaction to the trunk inside the physics step,
+  // so this runs AFTER world.step - see postStep - and the leg takes it instead)
+  holdTrunk(snap) {
+    if (!snap.trunk) return;
+    this.trunkHold = snap.trunk;
+  }
+
+  // Called by main.js right after each world.step
+  postStep() {
+    const hold = this.trunkHold;
+    this.trunkHold = null;
+    if (!hold) return;
+    for (const [n, w0] of Object.entries(hold)) {
+      const b = this.player.parts[n].body, w = b.angvel();
+      b.setAngvel({ x: lerp(w.x, w0.x, AIR_KICK_STEADY), y: lerp(w.y, w0.y, AIR_KICK_STEADY), z: lerp(w.z, w0.z, AIR_KICK_STEADY) }, true);
+    }
   }
 
   // out: + = leg opens outwards, stickY: stick Y (up is negative), trigger: knee bend
@@ -1319,7 +1489,8 @@ export class BodyController {
 
     // Ankle: keeps the foot flat while standing, points the toe (laces) when the leg is up
     const ankle = p['ankle' + leg];
-    ankle.x = lerp(ankle.x, lerp(STANCE.ankleX, -0.4, mag), t);
+    // (a leg swung up in front points its toe further: laces facing the ball)
+    ankle.x = lerp(ankle.x, lerp(STANCE.ankleX, -0.4 - 0.3 * Math.max(0, fwd), mag), t);
     ankle.z = lerp(ankle.z, -sign * STANCE.hipZ * (1 - mag), t);
   }
 }

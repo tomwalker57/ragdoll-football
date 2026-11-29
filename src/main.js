@@ -143,6 +143,8 @@ function checkGoal(dt) {
     pendingSave = 0; // (he touched it but it still went in)
     const at = deliveries.attempt;
     if (at?.scored) return;
+    // (a delivery that drifts in without touching you doesn't count)
+    if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - □ to try again"); return; }
     if (at?.expired) { showToast('Too late', 'it has to go in first time - □ to try again'); return; }
     goals++;
     if (at) at.scored = true;
@@ -185,6 +187,17 @@ const hints = new Hints(player, controller);
 const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
 hints.deliveries = deliveries;
 
+// Is the ball in contact with any part of the player right now?
+const playerColliders = new Set(Object.values(player.parts).map((p) => p.collider.handle));
+function ballTouchesPlayer() {
+  let hit = false;
+  world.contactPairsWith(ball.collider, (other) => {
+    if (hit || !playerColliders.has(other.handle)) return;
+    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = true; });
+  });
+  return hit;
+}
+
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
 function physicsStep(s) {
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
@@ -192,6 +205,8 @@ function physicsStep(s) {
   keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
   keeper.step(STEP);
   world.step();
+  controller.postStep(); // (air kicks: keep the trunk steady)
+  if (deliveries.attempt && !deliveries.attempt.touched && ballTouchesPlayer()) deliveries.attempt.touched = true;
   checkGoal(STEP);
   deliveries.step(STEP);
   // the keeper got a hand to a shot: a save, unless it still goes in shortly

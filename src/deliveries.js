@@ -18,6 +18,11 @@ const G = 9.81;
 // played from. target: where (and how high) it arrives - you have to move
 // there (the ghost ball shows it). T: seconds in the air.
 export const SITUATIONS = [
+  // (easiest first)
+  {
+    name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
+    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,
+  },
   {
     name: 'Header', desc: 'cross from the right wing - step across and meet it at head height',
     player: { x: 1, z: -5 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 1.5,
@@ -28,14 +33,10 @@ export const SITUATIONS = [
   },
   {
     name: 'Overhead kick', desc: 'back to goal, the ball drops towards you - over your head into the net',
-    player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 2.2,
+    player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 1.9,
   },
   {
-    name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
-    player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,
-  },
-  {
-    name: 'Diving header', desc: 'chest-high across the six-yard box - run on and dive to head it',
+    name: 'Diving header', desc: 'chest-high across the six-yard box - lean (L1) then jump (X) to dive at it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.4, z: -10 }, target: { x: 0, y: 1.0, z: -6.5 }, T: 1.45,
   },
   {
@@ -56,6 +57,12 @@ const TOUCH_TOLERANCE = 0.25; // m off the predicted path = someone touched it
 const HEADER_AIM = 0.4;      // easy mode: a header's direction is bent this fraction of the way to goal
 const HEADER_AIM_HEIGHT = 1.0; // m: ...aiming at about this height in the middle of the goal
 const HEADER_KEEP = 0.6;     // easy mode: a header keeps at least this much of the cross's speed
+const VOLLEY_AIM = 0.4;      // easy mode: a volley's direction is bent this fraction of the way to goal...
+const VOLLEY_PITCH = 0.6;    // ...and its climb this fraction (knee-extension volleys fly up - real ones are kept down by technique)
+const VOLLEY_AIM_HEIGHT = 1.2;
+const GHOST_NEAR = 0.25;     // m: the ghost ball is fully green when part of you is this close to it...
+const GHOST_FAR = 1.2;       // ...and plain yellow from this far
+const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.Color(0x3cff6a);
 
 // Launch velocity that reaches `dp` after T seconds with linear damping k:
 // d = v0 (1 - e^-kT)/k sideways; vertically with gravity added.
@@ -86,18 +93,29 @@ export class Deliveries {
 
     // predicted flight: line + "meet it here" ring + landing mark
     this.lineGeo = new THREE.BufferGeometry();
+    // (depth-tested: your body hides the line where you're in front of it,
+    // so you can see whether you're in front of or behind the flight)
     this.line = new THREE.Line(this.lineGeo, new THREE.LineDashedMaterial({
-      color: 0xfff27a, dashSize: 0.25, gapSize: 0.15, transparent: true, opacity: 0.9, depthTest: false,
+      color: 0xfff27a, dashSize: 0.25, gapSize: 0.15, transparent: true, opacity: 0.9,
     }));
     this.line.renderOrder = 10;
-    // a see-through "ghost ball" where the ball will be when it reaches you
-    this.meet = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14),
-      new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.45, depthTest: false }));
+    // a see-through "ghost ball" where the ball will be when it reaches you -
+    // it turns green as part of you gets close to it (you're in the right spot)
+    this.meetMat = new THREE.MeshBasicMaterial({ color: GHOST_FAR_COLOR, transparent: true, opacity: 0.55, depthWrite: false });
+    this.meet = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14), this.meetMat);
     this.meet.renderOrder = 11;
+    // ...with a spot on the grass under it and a thin stalk down to it, so
+    // you can see how far away (in depth) it really is
+    this.spotMat = new THREE.MeshBasicMaterial({ color: GHOST_FAR_COLOR, transparent: true, opacity: 0.5, depthWrite: false });
+    this.spot = new THREE.Mesh(new THREE.CircleGeometry(0.22, 28), this.spotMat);
+    this.spot.rotation.x = -Math.PI / 2;
+    this.stalkGeo = new THREE.BufferGeometry();
+    this.stalk = new THREE.Line(this.stalkGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
     this.land = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.24, 32),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
     this.land.rotation.x = -Math.PI / 2;
-    for (const m of [this.line, this.meet, this.land]) { m.visible = false; scene.add(m); }
+    this.markers = [this.line, this.meet, this.land, this.spot, this.stalk];
+    for (const m of this.markers) { m.visible = false; scene.add(m); }
   }
 
   get situation() { return SITUATIONS[this.index]; }
@@ -145,14 +163,37 @@ export class Deliveries {
     this.line.geometry = this.lineGeo;
     this.line.computeLineDistances();
     this.meet.position.set(target.x, target.y, target.z);
+    this.spot.position.set(target.x, 0.012, target.z);
+    this.stalkGeo.dispose();
+    this.stalkGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(target.x, 0.012, target.z), new THREE.Vector3(target.x, target.y - BALL_R, target.z)]);
+    this.stalk.geometry = this.stalkGeo;
     if (landPt) this.land.position.set(landPt.x, 0.01, landPt.z);
+    this.showMarkers(this.easy);
     this.land.visible = !!landPt && this.easy;
-    this.line.visible = this.meet.visible = this.easy;
   }
+
+  showMarkers(on) { for (const m of this.markers) m.visible = on; }
 
   clear() {
     this.live = null;
-    this.line.visible = this.meet.visible = this.land.visible = false;
+    this.showMarkers(false);
+  }
+
+  // Ghost ball colour: yellow, turning green as the nearest part of you
+  // (head, feet, shins, chest...) gets close to where the ball will arrive
+  updateGhost() {
+    if (!this.meet.visible) return;
+    const g = this.meet.position;
+    let near = Infinity;
+    for (const [name, part] of Object.entries(this.player.parts)) {
+      if (name.includes('Arm')) continue; // (hands don't count)
+      const p = part.body.translation();
+      near = Math.min(near, Math.hypot(p.x - g.x, p.y - g.y, p.z - g.z) - part.reach - BALL_R);
+    }
+    const k = Math.min(1, Math.max(0, (GHOST_FAR - near) / (GHOST_FAR - GHOST_NEAR)));
+    this.meetMat.color.copy(GHOST_FAR_COLOR).lerp(GHOST_NEAR_COLOR, k);
+    this.spotMat.color.copy(this.meetMat.color);
+    this.meetMat.opacity = 0.55 + 0.3 * k;
   }
 
   // Call every physics step (dt = simulated seconds)
@@ -176,10 +217,11 @@ export class Deliveries {
         if (touch) {
           d.touched = true;
           d.touchT = d.t;
-          this.line.visible = this.meet.visible = this.land.visible = false;
-          if (this.easy) this.headerHelp();
+          this.showMarkers(false);
+          if (this.easy) this.headerHelp() || this.volleyHelp();
         }
       }
+      this.updateGhost();
       d.prevSpeed = sp;
       // slow motion while the ball is arriving (and just after the touch)
       const head = this.player.parts.head.body.translation();
@@ -197,10 +239,10 @@ export class Deliveries {
   headerHelp() {
     const d = this.live;
     const b = this.ball.pos, head = this.player.parts.head.body.translation();
-    if (Math.hypot(b.x - head.x, b.y - head.y, b.z - head.z) > 0.5) return; // not a header
+    if (Math.hypot(b.x - head.x, b.y - head.y, b.z - head.z) > 0.5) return false; // not a header
     const v = this.ball.vel;
     const aimX = 0 - b.x, aimZ = this.goal.z - b.z, dist = Math.hypot(aimX, aimZ);
-    if (aimZ > -1) return; // goal isn't in front of the ball
+    if (aimZ > -1) return false; // goal isn't in front of the ball
     // pace: a header redirects the cross, keeping much of its speed
     const k = BALL_DRAG, e = Math.exp(-k * d.touchT);
     const vin = { x: d.v0.x * e, z: d.v0.z * e, y: (d.v0.y + G / k) * e - G / k };
@@ -217,6 +259,36 @@ export class Deliveries {
     const hs = Math.cos(pitch) * speed;
     this.ball.body.setLinvel({ x: Math.sin(ang) * hs, y: Math.sin(pitch) * speed, z: Math.cos(ang) * hs }, true);
     d.headed = true;
+    return true;
+  }
+
+  // Easy mode: a volley (off a foot / shin) is bent part of the way towards
+  // the goal and, more, kept down - a snapped knee alone sends volleys
+  // skywards; real players keep them down with technique. Speed is kept.
+  volleyHelp() {
+    const b = this.ball.pos, P = this.player.parts;
+    const near = ['footL', 'footR', 'shinL', 'shinR'].some((n) => {
+      const p = P[n].body.translation();
+      return Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) < 0.5;
+    });
+    if (!near) return false;
+    const v = this.ball.vel, speed = Math.hypot(v.x, v.y, v.z);
+    const aimX = 0 - b.x, aimZ = this.goal.z - b.z, dist = Math.hypot(aimX, aimZ);
+    if (aimZ > -1 || speed < 4) return false;
+    const hs0 = Math.hypot(v.x, v.z) || 1;
+    // (only if it's going roughly goalwards already - a sliced miss stays a miss)
+    const cur = Math.atan2(v.x, v.z), tgt = Math.atan2(aimX, aimZ);
+    const off = Math.atan2(Math.sin(tgt - cur), Math.cos(tgt - cur));
+    if (Math.abs(off) > 1.2) return false;
+    const ang = cur + off * VOLLEY_AIM;
+    const tt = dist / speed;
+    const pitchNow = Math.atan2(v.y, hs0);
+    const pitchWant = Math.atan2((VOLLEY_AIM_HEIGHT - b.y) / tt + 0.5 * G * tt, speed);
+    const pitch = pitchNow + (pitchWant - pitchNow) * VOLLEY_PITCH;
+    const hs = Math.cos(pitch) * speed;
+    this.ball.body.setLinvel({ x: Math.sin(ang) * hs, y: Math.sin(pitch) * speed, z: Math.cos(ang) * hs }, true);
+    this.live.volleyed = true;
+    return true;
   }
 
   // Camera help: while a delivery is coming in, where to look and how far back

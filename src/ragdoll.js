@@ -211,7 +211,8 @@ export class Ragdoll {
     if (level <= 0) return;
     const grounded = this.groundedFeet();
     const airborne = this.airborne;
-    const uprightScale = airborne ? 0.2 : 1;
+    // (in the air: no righting - landing upright is your own job)
+    const uprightScale = airborne ? 0 : 1;
 
     // Don't fight a rotation you earned at take-off (flips, overhead kicks)
     const tw = this.parts.torso.body.angvel();
@@ -385,6 +386,23 @@ export class Ragdoll {
       p.body.applyImpulse({ x: 0, y: upSpeed * p.body.mass(), z: 0 }, true);
     }
     if (spin) this.setSpin(spin.pitch, spin.roll, spin.heading ?? 0);
+  }
+
+  // Actual knee bend (rad, negative = bent, like the pose targets)
+  kneeAngle(leg) {
+    const a = this.parts['thigh' + leg].body.rotation(), b = this.parts['shin' + leg].body.rotation();
+    const qa = new THREE.Quaternion(a.x, a.y, a.z, a.w), qb = new THREE.Quaternion(b.x, b.y, b.z, b.w);
+    const rel = qa.invert().multiply(qb);
+    const e = new THREE.Euler().setFromQuaternion(rel, 'XYZ');
+    return e.x;
+  }
+
+  // Give every body part the same extra velocity (m/s, world axes)
+  addVelocity(d) {
+    for (const p of Object.values(this.parts)) {
+      const v = p.body.linvel();
+      p.body.setLinvel({ x: v.x + (d.x ?? 0), y: v.y + (d.y ?? 0), z: v.z + (d.z ?? 0) }, true);
+    }
   }
 
   // ---------- helpers ----------
