@@ -199,7 +199,10 @@ const LAND_RUN_LEAN = 0.4;    // rad of forward lean that's normal when landing 
 const LAND_SOFT_TIME = 0.6;  // s after landing...
 const LAND_MAX_RISE = 1.0;   // ...the body rises at most this fast (m/s) - no bouncing back up
 const LAND_LOOSE_TIME = 0.8; // ...lets the help go loose for this long...
-const LAND_LOOSE_HELP = 0.1;  // ...down to this fraction (land at an angle = you're probably going over)
+const AIR_MOVED_TILT = 0.5;    // rad of hip tilt in the air with L1 that counts as "moved in the air"
+const AIR_HANG_HIP = 0.25, AIR_HANG_KNEE = -0.35, AIR_HANG_RATE = 2.5; // legs after moving in the air: hang loosely (no landing pose)
+const AIR_MOVED_LOOSE_TIME = 1.5; // ...or this long after moving in the air (scissor / overhead kicks)
+const LAND_LOOSE_HELP = 0.1; // ...down to this fraction (land at an angle = you're probably going over)
 const CRUMPLE_HEAD = 0.3;  // m: head this low...
 const CRUMPLE_ABOVE = 0.3; // ...with the hips this far above it = landed on your head: crumple
 const DOWN_LIMP = 0.1; // muscle strength while lying fallen (lies still instead of twitching)
@@ -227,7 +230,8 @@ const SHIMMY_DIVE_LEAN = 0.8;  // rad: an L1 lean out of the shimmy counts as th
 const SHIMMY_DIVE_STOP = 0.85; // a full dive out of the shimmy keeps only 15% of the shuffle's speed
 const SHIMMY_DIVE_LIFT = 0.7;  // fraction of the upward speed kept in a full dive out of the shimmy
 const SHIMMY_GRACE = 0.35;     // s: a spring out of the shimmy still works this long after the feet lift
-const SQUAT_FOOT_Y = 0.18;     // m: crouched on X with both feet below this = on the ground
+const CROUCH_STEP_SPEED = 0.35; // m/s: holding X faster than this with the stick let go = braking steps in the squat
+const SQUAT_FOOT_Y = 0.18;    // m: crouched on X with both feet below this = on the ground
 const SHIMMY_SPEED = 2.0; // m/s at 3/4 stick or more (was a fraction of the stick speed)   // the squat shimmy moves at this fraction of the stick's speed
 const SHIMMY_SQUAT = 2.0;       // how deep (x the running squat, movement.js SQUAT): hips down ~0.3 m
 const BODY_GLIDE_FROM = 2.0;    // m/s: L1 from slower than this is a lean, not a run-on
@@ -257,9 +261,22 @@ const DIVE_STICK_DIR = 0.8;    // how much the lean stick's direction (vs the me
 const DIVE_MIN_POWER = 0.55;  // jump power a dive gets however briefly X was pressed
 const DIVE_JUMP_LIFT = 0.7;   // fraction of the upward speed kept in a full dive (flatter)
 const DIVE_JUMP_SPIN = 1.6;    // rad/s rotation into a dive (a small lean earns a flip's spin instead)
-const DIVE_JUMP_WINDOW = 0.35; // s: X pressed this soon after a running dive starts = a diving leap
-const DIVE_JUMP_POWER = 1.0;   // jump power of that leap (no time to charge)
-const DIVE_JUMP_CARRY = 1.0;   // m/s extra forward speed on top of the run-up
+// Crocodile dive: hold X while falling (feet on / by the grass), let go = spring on along the fall
+const FALL_SPRING_TILT = 0.45;  // rad of hip tilt that counts as falling (or a running dive)
+const FALL_SPRING_FOOT = 0.3;   // m: the lower foot must be this close to the grass
+const FALL_SPRING_HEAD = 0.3;   // m: ...and the head still this high (not already lying)
+const FALL_SPRING_GRACE = 0.15; // s: let go this soon after the feet left the grass still springs
+const FALL_SPRING_RATE = 3.5;   // charge per second (full in ~0.3 s - a fall doesn't wait)
+const FALL_SPRING_MIN = 0.35;   // a quick tap still springs this hard
+const FALL_SPRING_H = [1.2, 3.0]; // m/s added along the fall (tap .. full)
+const FALL_SPRING_UP = [0.4, 1.0]; // m/s upward (just enough to clear the grass)
+const FALL_SPRING_MAX = 6.5;    // m/s top horizontal speed out of it
+const FALL_SPRING_STICK = 0.85; // how much the L1 stick steers it (a lean while shuffling the other way came out ~30 deg off)
+const FALL_SPRING_TIME = 0.08;  // s the push is eased in over
+const FALL_CHARGE_SPIN = 1.8;   // rad/s: while gathering for the spring, the fall tips you no faster than this
+const FALL_SPRING_FLAT = 0.3;  // s the body is kept from tumbling after the spring (glides flat)
+const FALL_SPRING_COOL = 0.6;  // s before you can spring again
+const FALL_SPRING_HIP = 0.9, FALL_SPRING_KNEE = 1.4, FALL_SPRING_ANKLE = 0.5; // knees bent under you at full charge
 
 export class BodyController {
   constructor(player, movement) {
@@ -278,7 +295,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -626,8 +643,20 @@ export class BodyController {
     this.bodyLean = airborne ? { f: 0, r: 0 } : { f: leanF, r: leanR };
     // In the air the facing is frozen (reading it mid-flip would jump 180 deg
     // when upside down); on landing adopt wherever the body points, so there's no snap.
-    if (airborne) this.wasAirborne = true;
-    else if (this.wasAirborne) {
+    if (airborne) {
+      this.wasAirborne = true;
+      // Did you take control in the air (R1 legs, L1 body)? Then the jump is
+      // yours from here on: letting go doesn't stop your rotation dead or bring
+      // the legs back under you for a tidy landing - after a scissor kick he
+      // used to right himself and land on his feet. (A MOVE jump with a MOVE
+      // kick is easy mode: it still lands tidily.)
+      // (only once it has really tipped you over: a header nod or a small
+      // jumping volley still lands tidily - without the hold, the slow spin
+      // a volley leaves behind put him on his face)
+      // (with R1 alone only back / sideways counts - the way scissor and
+      // overhead kicks take you; forwards is L1's diving header)
+      if ((layer === 'legs' || layer === 'body') && (() => { const pl = P.torsoLean(this.heading, 'pelvis'); return Math.hypot(layer === 'body' ? pl.back : Math.max(0, pl.back), pl.right) > AIR_MOVED_TILT; })()) this.airMoved = true;
+    } else if (this.wasAirborne) {
       // re-read the facing on landing, but only if roughly upright (lying
       // face-down after a dive the "facing" reading is meaningless)
       // and only if you deliberately turned / rotated in the air - otherwise keep
@@ -641,6 +670,14 @@ export class BodyController {
       const fwdOk = runLand ? LAND_RUN_LEAN : 0;
       const landBack = lean.back < 0 ? Math.min(0, lean.back + fwdOk) : lean.back;
       if (Math.hypot(landBack, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
+      // (after moving in the air the hips count too - legs up, chest still
+      // fairly upright is a scissor kick landing on your back - and it stays
+      // loose longer: you go down, △ gets you up)
+      if (this.airMoved) {
+        const pl = P.torsoLean(this.heading, 'pelvis');
+        if (Math.max(Math.hypot(landBack, lean.right), Math.hypot(pl.back, pl.right)) > LAND_LOOSE_TILT) this.landLoose = AIR_MOVED_LOOSE_TIME;
+      }
+      this.airMoved = false;
       this.landSoft = LAND_SOFT_TIME;
       this.airTurned = false;
       this.faceTarget = null; this.wasAirborne = false;
@@ -656,22 +693,75 @@ export class BodyController {
     // pressed while running = a running jump
     if (jumpPressed) { this.shimmy = speedNow < SHIMMY_MAX_SPEED && !P.airborne; this.shimmied = false; }
     else if (!jumpHeld && !jumpReleased) this.shimmy = false;
-    // Running dive (L1 + stick forward) + X straight after = a diving leap:
-    // lean first, then jump, like a real diving header
-    if (this.dive && !this.dive.side && jumpPressed && this.dive.t < DIVE_JUMP_WINDOW && P.groundedFeet().length > 0) {
-      this.dive = null; P.setSliding(false);
-      const jp = DIVE_JUMP_POWER;
-      this.jumpPower = jp; this.jumpTimer = JUMP_TIME * 0.5;
-      this.runningJump = false; this.liftedLeg = null;
-      // (pushed on forward over the take-off, no extra spin: you're already falling into it)
-      const fx = -Math.sin(this.heading), fz = -Math.cos(this.heading);
-      this.diveJump = { k: 1, lift: 0.85, push: { x: fx * DIVE_JUMP_CARRY, z: fz * DIVE_JUMP_CARRY }, reach: 1, fwd: 1 };
-      this.takeoffDur = JUMP_TIME * 0.5;
-      this.airStickRef = { x: s.rx, y: s.ry };
-      this.takeoffSpin = { ...P.getSpin(this.heading), heading: this.heading };
-      this.inJump = true; this.inJumpTime = 0; this.leftGround = false; this.takeoffT = 0;
-      P.launch(lerp(JUMP_SPEED[0], JUMP_SPEED[1], jp) * A.jumpPower);
-      this.crouch = 0;
+    // Crocodile dive (spring while falling): already going over - a running
+    // dive, a lean fall, even nearly flat - but feet still on or by the grass?
+    // Hold X and the knees bend under you; let go and the legs spring you on
+    // along the fall, nearly all of it horizontally (a low, flat, long dive -
+    // keepers' low dives too). Replaces the old instant tap-X leap.
+    {
+      const fy = Math.min(P.parts.footL.body.translation().y, P.parts.footR.body.translation().y);
+      // (how far over you are = the line from the feet to the head, not the
+      // hips: in a deep squat the hips tip forward a lot but you're not falling)
+      const fmid = { x: (P.parts.footL.body.translation().x + P.parts.footR.body.translation().x) / 2, y: fy, z: (P.parts.footL.body.translation().z + P.parts.footR.body.translation().z) / 2 };
+      const hd = P.parts.head.body.translation();
+      const tilt = Math.atan2(Math.hypot(hd.x - fmid.x, hd.z - fmid.z), Math.max(0.01, hd.y - fmid.y));
+      this.fallSpringCool = Math.max(0, (this.fallSpringCool ?? 0) - dt);
+      const falling = (this.dive && !this.dive.sliding) || tilt > FALL_SPRING_TILT;
+      const can = falling && fy < FALL_SPRING_FOOT && P.headHeight > FALL_SPRING_HEAD && !this.inJump && !this.slide
+        && !this.down && !(this.getUp > 0) && !(this.fallSpringCool > 0);
+      if (can) this.fallSpringNear = FALL_SPRING_GRACE; else this.fallSpringNear = Math.max(0, (this.fallSpringNear ?? 0) - dt);
+      if (jumpHeld && can) {
+        // (a squat already charging when you tipped over carries on into it)
+        this.fallSpring ??= { c: this.crouch };
+        this.fallSpring.c = Math.min(1, this.fallSpring.c + dt * FALL_SPRING_RATE);
+        // (gathering the knees under you slows the tumble: a running dive threw
+        // the legs up behind so fast the feet were 0.7 m off the grass before
+        // there was time to spring)
+        const sp = P.getSpin(this.heading);
+        P.steerSpin({ pitch: clamp(sp.pitch, -FALL_CHARGE_SPIN, FALL_CHARGE_SPIN), roll: clamp(sp.roll, -FALL_CHARGE_SPIN, FALL_CHARGE_SPIN) }, this.heading, 0.3);
+      } else if (jumpReleased && this.fallSpring && this.fallSpringNear > 0) {
+        const pw = Math.max(FALL_SPRING_MIN, this.fallSpring.c);
+        // which way: the way you're falling (feet -> head along the grass)...
+        const fm = { x: (P.parts.footL.body.translation().x + P.parts.footR.body.translation().x) / 2, z: (P.parts.footL.body.translation().z + P.parts.footR.body.translation().z) / 2 };
+        const hp = P.parts.head.body.translation(), cv = P.centreOfMass().vel;
+        let dx = hp.x - fm.x, dz = hp.z - fm.z, dm = Math.hypot(dx, dz);
+        if (dm < 0.2) { dx = cv.x; dz = cv.z; dm = Math.hypot(dx, dz); }
+        if (dm < 0.2) { dx = -Math.sin(this.heading); dz = -Math.cos(this.heading); dm = 1; }
+        dx /= dm; dz /= dm;
+        // ...steered towards the L1 stick
+        if (layer === 'body' && Math.hypot(s.rx, s.ry) > 0.4) {
+          const h = this.heading, sm = Math.hypot(s.rx, s.ry);
+          const wx = (-Math.sin(h) * -s.ry + Math.cos(h) * s.rx) / sm, wz = (-Math.cos(h) * -s.ry - Math.sin(h) * s.rx) / sm;
+          dx = lerp(dx, wx, FALL_SPRING_STICK); dz = lerp(dz, wz, FALL_SPRING_STICK);
+          const m = Math.hypot(dx, dz) || 1; dx /= m; dz /= m;
+        }
+        const add = (FALL_SPRING_H[0] + FALL_SPRING_H[1] * pw) * A.jumpPower;
+        let vx = cv.x + dx * add, vz = cv.z + dz * add;
+        const vm = Math.hypot(vx, vz);
+        if (vm > FALL_SPRING_MAX) { vx *= FALL_SPRING_MAX / vm; vz *= FALL_SPRING_MAX / vm; }
+        const vy = Math.max(cv.y, FALL_SPRING_UP[0] + FALL_SPRING_UP[1] * pw);
+        // (eased in over a moment, not one jerk)
+        // (and the spring stops the tumble: a crocodile dive glides flat - with
+        // the forward rotation of the fall left on, the push just rolled him
+        // over onto his head)
+        this.fallPush = { x: vx - cv.x, y: vy - cv.y, z: vz - cv.z, left: FALL_SPRING_TIME, flat: FALL_SPRING_FLAT };
+        // (skids on along the grass as soon as it lands: gripping, a low spring
+        // out of a running dive only carried ~1 m)
+        if (s.body) { this.dive = { t: 0, vx, vz, side: 0, sprung: true, sliding: true }; P.setSliding(true); this.glide = null; }
+        this.fallSpring = null; this.fallSpringCool = FALL_SPRING_COOL;
+        this.crouch = 0;
+      } else if (!jumpHeld || !falling) this.fallSpring = null;
+      if (this.fallPush) {
+        const f = this.fallPush;
+        if (f.left > 1e-6) {
+          const share = Math.min(1, dt / f.left);
+          P.addVelocity({ x: f.x * share, y: f.y * share, z: f.z * share });
+          f.x *= 1 - share; f.y *= 1 - share; f.z *= 1 - share; f.left -= dt;
+        }
+        P.steerSpin({ pitch: 0, roll: 0 }, this.heading, 0.35);
+        f.flat -= dt;
+        if (f.left <= 1e-6 && f.flat <= 0) this.fallPush = null;
+      }
     }
     let turning = 0;
 
@@ -915,6 +1005,18 @@ export class BodyController {
       const sv = SHIMMY_SPEED * Math.min(1, moveStick / 0.75) / Math.max(moveStick, 1e-3);
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, faceTurn, sq, { x: s.lx * sv, z: s.ly * sv });
       turning = faceTurn;
+    } else if (jumpHeld && !airborne && layer === 'walk' && moveStick < 0.12 && speedNow > CROUCH_STEP_SPEED && !(this.getUp > 0) && !this.down) {
+      // Stopping with X held: keep taking little braking steps in the squat
+      // until he's stopped. Before, the feet planted while the body slid on
+      // ~0.5 m past them, so he sank onto his knees instead of into a squat,
+      // then rocked back - and the jump came out smaller.
+      // (whether it's a running jump is left as it was: let go of the stick a
+      // moment before X and it's still the running jump you were charging)
+      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      if (!this.chargedMoving) this.chargeStick = { x: 0, y: 0 };
+      const v = P.parts.pelvis.body.linvel(), vm = Math.hypot(v.x, v.z);
+      const sq = SHIMMY_SQUAT * Math.min(1, 0.4 + this.crouch);
+      this.movement.update(v.x / vm * 0.5, v.z / vm * 0.5, dt, Math.min(1, dt * 20), this.heading, 0, sq, { x: 0, z: 0 });
     } else if (jumpHeld && !airborne && !this.shimmy && ((layer === 'walk' && (moveStick > 0.2 || speedNow > 1)) || (layer === 'body' && this.glide))) {
       // Running jump: keep running while the jump charges, then take off
       // from the stride on release, with the whole run-up.
@@ -1078,6 +1180,19 @@ export class BodyController {
       const sp = Math.hypot(v.x, v.z);
       const mag = sp > 0.2 ? Math.min(1, sp / 3) * Math.min(1, this.runOut / RUN_OUT_TIME) * 0.8 : 0;
       this.movement.update(sp > 0.2 ? (v.x / sp) * mag : 0, sp > 0.2 ? (v.z / sp) * mag : 0, dt, Math.min(1, dt * 20), this.heading, 0);
+    } else if (layer === 'walk' && airborne && this.airMoved && !(s.l2 > 0.1) && !(s.r2 > 0.1) && !this.snap?.L && !this.snap?.R) {
+      // After moving in the air: no automatic landing pose - the legs just
+      // drift to hanging loosely from the hips, so rotated back you land on
+      // your back and upright you land on your feet: physics decides
+      this.crouch = 0;
+      this.movement.idle(dt);
+      const k = Math.min(1, dt * AIR_HANG_RATE);
+      for (const leg of ['L', 'R']) {
+        const sign = leg === 'R' ? 1 : -1, hip = p['hip' + leg], ank = p['ankle' + leg];
+        hip.x += (AIR_HANG_HIP - hip.x) * k; hip.y += (0 - hip.y) * k; hip.z += (sign * STANCE.hipZ * 0.5 - hip.z) * k;
+        p['knee' + leg] += (AIR_HANG_KNEE - p['knee' + leg]) * k;
+        ank.x += (0 - ank.x) * k; ank.y += (0 - ank.y) * k; ank.z += (0 - ank.z) * k;
+      }
     } else if (layer === 'walk' && (airborne || this.standing)) {
       // MOVE mode standing still, or in the air: normal stance - in the air
       // that brings the feet under you ready to land (no running in mid-air).
@@ -1205,6 +1320,17 @@ export class BodyController {
       }
     }
 
+    // Crocodile dive charging: knees bend under you whatever else the legs were doing
+    if (this.fallSpring) {
+      const c = this.fallSpring.c, k = Math.min(1, dt * 14);
+      this.crouch = 0; // (not a normal jump: this one springs along the fall)
+      for (const leg of ['L', 'R']) {
+        p['hip' + leg].x = lerp(p['hip' + leg].x, 0.2 + FALL_SPRING_HIP * c, k);
+        p['knee' + leg] = lerp(p['knee' + leg], -0.3 - FALL_SPRING_KNEE * c, k);
+        p['ankle' + leg].x = lerp(p['ankle' + leg].x, FALL_SPRING_ANKLE * c, k);
+      }
+    }
+
     // Running momentum carrying on into LEGS / BODY mode, fading out
     if (this.glide && layer === 'body') {
       // (BODY: no fading - the run goes on at full speed while L1 is held; it
@@ -1246,7 +1372,8 @@ export class BodyController {
           roll: clamp(this.airSpin.roll + (s.rx - ref.x) * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
         };
         P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt));
-      } else if (layer === 'walk' && this.inJump) {
+      } else if (layer === 'walk' && this.inJump && !this.airMoved) {
+        // (not after moving in the air: the rotation you built keeps going)
         // No L1 = no rotation: a plain (running) jump just keeps you upright,
         // easing any lean from the run-up out so you land on your feet.
         const lean = P.torsoLean(this.heading);
