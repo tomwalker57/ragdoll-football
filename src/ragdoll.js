@@ -240,7 +240,7 @@ export class Ragdoll {
         if (bodyFwd.lengthSq() > 1e-4) {
           bodyFwd.normalize();
           const yawErr = Math.atan2(new THREE.Vector3().crossVectors(bodyFwd, fwd).y, bodyFwd.dot(fwd));
-          torque.y += (opts.yawHold ?? YAW_HOLD) * level * yawErr; // (firm, so the stride doesn't twist him about)
+          torque.y += (opts.yawHold ?? YAW_HOLD) * (opts.yawScale ?? 1) * level * yawErr; // (firm, so the stride doesn't twist him about)
         }
       }
       body.applyTorqueImpulse({ x: torque.x * dt, y: torque.y * dt, z: torque.z * dt }, true);
@@ -248,7 +248,7 @@ export class Ragdoll {
       // Damping applied directly to velocity (stable at any strength)
       const w = body.angvel();
       const damp = 1 - 0.12 * level * uprightK;
-      const yawDamp = airborne ? 1 : 1 - (opts.yawDamp ?? YAW_DAMP) * level;
+      const yawDamp = airborne ? 1 : 1 - (opts.yawDamp ?? YAW_DAMP) * (opts.yawScale ?? 1) * level;
       body.setAngvel({ x: w.x * damp, y: w.y * yawDamp, z: w.z * damp }, true);
     }
 
@@ -332,8 +332,8 @@ export class Ragdoll {
 
   // How far the torso leans relative to a heading (rad): back = + leaning
   // backwards, right = + leaning to the right.
-  torsoLean(heading = 0) {
-    const r = this.parts.torso.body.rotation();
+  torsoLean(heading = 0, part = 'torso') {
+    const r = this.parts[part].body.rotation();
     const u = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
     const back = u.x * Math.sin(heading) + u.z * Math.cos(heading);
     const right = u.x * Math.cos(heading) - u.z * Math.sin(heading);
