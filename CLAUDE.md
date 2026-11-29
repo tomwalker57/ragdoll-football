@@ -119,6 +119,11 @@ Contextual hints (`src/hints.js`) show one tip at a time at the bottom of the sc
 - Keep the core loop tight: ball crossed in -> one attempt -> score/reset.
 - Original game: no real clubs, players, kits or branding.
 
+## Looks (`src/looks.js`, `src/scenery.js`) — visuals only, physics untouched
+- **Players:** `playerParts()` builds a shaped group per ragdoll part in that part's body frame (tapered lathe limbs via `limb()`, torso wider at the shoulders, head with hair / ears / eyes / nose, short sleeves, shorts, socks with a calf, studded boots, hands, number on the back); `Ragdoll.dress()` swaps them in for the collider-shaped meshes. Kits are `PLAYER_KIT` / `KEEPER_KIT` (original colours; a future kit picker can pass its own). The keeper: `keeperBody()` (legs in a ready stance, origin = torso capsule centre, faces +Z) and `keeperArm()` (long sleeves, gloves with fingers). Visuals are a bit slimmer than the keeper's collider capsule (r 0.22).
+- **Scenery:** canvas-drawn textures (no image files): mown grass with blade noise (5 m stripes, a stripe edge on the goal line), full half-pitch markings (touchlines, halfway line, centre circle, the D, corner arcs; the boxes are still in main.js), a textured goal net with a slight sag and support poles (looks only — the net colliders are flat boxes), ad boards with made-up names, four stands with a crowd, roofs, floodlights, gradient sky. Camera far plane 1000.
+- `game.camView = { pos, look }` holds the camera (screenshots / tests; `null` = normal camera); `game.camera` / `game.scene` exposed.
+
 ## Ball (`src/ball.js`)
 - Size 5 ball (r 0.11 m, 0.43 kg), restitution 0.65, linear damping `BALL_DRAG` (air drag), CCD on (also on feet, shins, head) so fast strikes can't tunnel. Collision group world, so it hits the player and the goal.
 - Goal: posts + bar colliders, soft net colliders (back, roof, sides). `checkGoal` in main.js: whole ball over the line between the posts and under the bar → "GOAL!" toast + counter.

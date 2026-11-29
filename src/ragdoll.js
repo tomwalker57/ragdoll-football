@@ -2,6 +2,7 @@
 // towards a target "pose". The player changes the pose; physics does the rest.
 import * as THREE from 'three';
 import { ATTRIBUTES } from './attributes.js';
+import { playerParts } from './looks.js';
 
 // Collision groups: (memberships << 16) | filter
 // Ragdoll parts are in group 2 and only collide with group 1 (world, ball),
@@ -66,6 +67,7 @@ export class Ragdoll {
     this.jointBoost = {}; // temporary per-joint strength multipliers, e.g. { kneeR: 3 } for a snap kick
     this.applyAttributes();
     this.build();
+    this.dress(playerParts());
     this.totalMass = Object.values(this.parts).reduce((m, p) => m + p.body.mass(), 0);
     this.pose = this.restPose();
   }
@@ -120,6 +122,19 @@ export class Ragdoll {
     // smallest half-size of the part, used to tell when it's resting on the ground
     const reach = shape.type === 'box' ? Math.min(shape.hx, shape.hy, shape.hz) : shape.r;
     this.parts[name] = { body, mesh, start: pos.slice(), reach, collider, friction: shape.friction ?? 0.8 };
+  }
+
+  // Swap the plain collider-shaped meshes for the shaped body parts in looks.js
+  // (same body frames, so the physics is untouched)
+  dress(groups) {
+    for (const [name, grp] of Object.entries(groups)) {
+      const p = this.parts[name];
+      if (!p) continue;
+      this.scene.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      p.mesh = grp;
+      this.scene.add(grp);
+    }
   }
 
   addJoint(name, a, b, anchor, type, gainKey) {

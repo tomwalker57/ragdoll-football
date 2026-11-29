@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GROUP_WORLD } from './ragdoll.js';
 import { BALL_R, BALL_DRAG } from './ball.js';
+import { keeperBody, keeperArm } from './looks.js';
 
 const G = 9.81;
 
@@ -49,26 +50,9 @@ export class Keeper {
       col(RAPIER.ColliderDesc.ball(GLOVE_R).setTranslation(0, ARM_HALF + 0.05, 0), a); // glove
     }
 
-    // looks: keeper kit (yellow-green), gloves
-    const kit = new THREE.MeshStandardMaterial({ color: 0xc9e83a, roughness: 0.6 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc68642, roughness: 0.7 });
-    const glove = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-    const shorts = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.7 });
-    this.torsoMesh = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(TORSO_R, TORSO_HALF * 2, 6, 14), kit);
-    const legs = new THREE.Mesh(new THREE.CapsuleGeometry(TORSO_R * 0.95, TORSO_HALF * 0.8, 6, 14), shorts);
-    legs.position.y = -TORSO_HALF * 0.55;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), skin);
-    head.position.y = TORSO_HALF + TORSO_R + 0.08;
-    this.torsoMesh.add(body, legs, head);
-    this.armMeshes = this.arms.map(() => {
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(new THREE.CapsuleGeometry(ARM_R, ARM_HALF * 2, 4, 10), kit));
-      const gl = new THREE.Mesh(new THREE.SphereGeometry(GLOVE_R, 12, 10), glove);
-      gl.position.y = ARM_HALF + 0.05;
-      g.add(gl);
-      return g;
-    });
+    // looks (looks.js): keeper kit, long sleeves, gloves
+    this.torsoMesh = keeperBody();
+    this.armMeshes = this.arms.map(() => keeperArm());
     for (const m of [this.torsoMesh, ...this.armMeshes]) {
       m.traverse((o) => { o.castShadow = true; });
       scene.add(m);

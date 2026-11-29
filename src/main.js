@@ -9,6 +9,7 @@ import { ATTRIBUTES } from './attributes.js';
 import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS } from './deliveries.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
+import { buildScenery } from './scenery.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -26,10 +27,8 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8ec5ff);
-scene.fog = new THREE.Fog(0x8ec5ff, 40, 120);
 
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 1000);
 camera.position.set(0, 2, 4);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x3a6b2a, 0.9));
@@ -61,23 +60,8 @@ function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
 
 // ---------- pitch ----------
 {
-  const stripes = document.createElement('canvas');
-  stripes.width = 2; stripes.height = 16;
-  const g = stripes.getContext('2d');
-  for (let i = 0; i < 16; i++) {
-    g.fillStyle = i % 2 ? '#3f8f3a' : '#47a040';
-    g.fillRect(0, i, 2, 1);
-  }
-  const tex = new THREE.CanvasTexture(stripes);
-  tex.magFilter = THREE.NearestFilter;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const grass = new THREE.Mesh(
-    new THREE.PlaneGeometry(80, 80),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }),
-  );
-  grass.rotation.x = -Math.PI / 2;
-  grass.receiveShadow = true;
-  scene.add(grass);
+  // grass, net, stands, sky... (looks only - see scenery.js)
+  buildScenery(scene, renderer, { goalZ: GOAL_Z, goalHalfW: GOAL_HALF_W, goalH: GOAL_H, netDepth: 2 });
   fixedBox(40, 0.1, 40, 0, -0.1, 0);
 
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -87,8 +71,7 @@ function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
     m.position.set(x, 0.005, z);
     scene.add(m);
   };
-  // goal line, six-yard box, penalty box, penalty spot
-  line(40, 0.12, 0, GOAL_Z);
+  // six-yard box, penalty box, penalty spot (goal line and the rest: scenery.js)
   line(18.32, 0.12, 0, GOAL_Z + 5.5);
   line(0.12, 5.5, -9.16, GOAL_Z + 2.75); line(0.12, 5.5, 9.16, GOAL_Z + 2.75);
   line(40.32, 0.12, 0, GOAL_Z + 16.5);
@@ -114,12 +97,6 @@ function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
   scene.add(bar);
   fixedBox(GOAL_HALF_W, r, r, 0, GOAL_H, GOAL_Z);
 
-  const net = new THREE.Mesh(
-    new THREE.BoxGeometry(GOAL_HALF_W * 2, GOAL_H, 2),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, wireframe: true }),
-  );
-  net.position.set(0, GOAL_H / 2, GOAL_Z - 1);
-  scene.add(net);
 
   // the net catches the ball (soft: almost no bounce)
   const NET_D = 2, t = 0.02;
@@ -370,6 +347,8 @@ function frame() {
   if (fr) camBall.copy(fr.ball);
   lookAt.lerp(camBall, camFrame.look);
   camera.lookAt(lookAt);
+  // (tests / screenshots: game.camView = { pos: [x, y, z], look: [x, y, z] } holds the camera there)
+  if (window.game.camView) { const v = window.game.camView; camera.position.set(...v.pos); camera.lookAt(...v.look); }
   sun.target.position.copy(camTarget);
 
   drawHud(s, dt);
@@ -387,6 +366,7 @@ function blankInput() {
   return { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false, pressed: {} };
 }
 window.game = {
+  camera, scene, camView: null,
   player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS,
   get goals() { return goals; },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
