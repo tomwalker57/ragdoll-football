@@ -78,10 +78,10 @@ const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate co
 const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
 const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
 const AIR_UPRIGHT = 0;     // 1/s: without L1 a jump doesn't rotate you - but it doesn't right you either (your job)
-const AIR_TUCK_BOOST = 0.8;// tucking (right stick forward) spins you up to 80% faster, either way round
+const AIR_TUCK_BOOST = 1.2;// tucking (right stick forward) spins you up to 120% faster, either way round (0.8 with the old ~1 s jumps)
                            // (was 1.3: a tucked flip came round ~1.5 times - nearly a double)
 const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
-const AIR_FLIP_MAX = 7;     // rad/s cap (one flip at most - a footballer, not a gymnast)
+const AIR_FLIP_MAX = 8.5;   // rad/s cap (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
 const RUN_JUMP_ARMS = 1.7;  // rad: both arms thrown up and forward on a running take-off
@@ -232,6 +232,7 @@ const SHIMMY_DIVE_LIFT = 0.7;  // fraction of the upward speed kept in a full di
 const SHIMMY_GRACE = 0.35;     // s: a spring out of the shimmy still works this long after the feet lift
 const CROUCH_STEP_SPEED = 0.35; // m/s: holding X faster than this with the stick let go = braking steps in the squat
 const SQUAT_FOOT_Y = 0.18;    // m: crouched on X with both feet below this = on the ground
+const SHIMMY_MAX_STICK = 0.75;  // ...and the stick at walking (jog starts at 3/4)
 const SHIMMY_SPEED = 2.0; // m/s at 3/4 stick or more (was a fraction of the stick speed)   // the squat shimmy moves at this fraction of the stick's speed
 const SHIMMY_SQUAT = 2.0;       // how deep (x the running squat, movement.js SQUAT): hips down ~0.3 m
 const BODY_GLIDE_FROM = 2.0;    // m/s: L1 from slower than this is a lean, not a run-on
@@ -250,7 +251,8 @@ const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (norma
 // Every standing jump leaves the ground at least this fast (COM m/s = a + b x power):
 // legs caught in an odd position or a foot snagged under you used to give a tiny hop
 const JUMP_TOPUP = [0.3, 3.2];
-const JUMP_TOPUP_STAND = [0.3, 4.3]; // standing jumps: about what a straight jump's legs give (so a lean doesn't cost height)
+const JUMP_TOPUP_STAND = [0.3, 2.9]; // standing jumps: take-off speed (m/s) tap .. full - full ~3.2 m/s = feet ~0.6 m up (was 4.3: ~1.5 m)
+const JUMP_CEIL = 1.0;           // standing take-off speed is at most this x JUMP_TOPUP_STAND (the legs used to add ~1 m on top)
 const RUN_TOPUP = 1.05;          // running jumps: at least this x a standing jump's take-off speed
 // Jumping from a lean: the legs spring along the lean, so you head off that way
 const LEAN_TRAVEL = 0.8;      // horizontal take-off speed = upward speed x tan(weight lean) x this
@@ -263,7 +265,9 @@ const DIVE_JUMP_LIFT = 0.7;   // fraction of the upward speed kept in a full div
 const DIVE_JUMP_SPIN = 1.6;    // rad/s rotation into a dive (a small lean earns a flip's spin instead)
 // Crocodile dive: hold X while falling (feet on / by the grass), let go = spring on along the fall
 const FALL_SPRING_TILT = 0.45;  // rad of hip tilt that counts as falling (or a running dive)
-const FALL_SPRING_FOOT = 0.3;   // m: the lower foot must be this close to the grass
+const FALL_SPRING_LOW = 1.15;   // m: ...with the head already dropped below this (a full squat keeps it ~1.3)
+const FALL_SPRING_TILT_BIG = 0.9; // rad: or tipped this far, whatever the head height
+const FALL_SPRING_FOOT = 0.3;  // m: the lower foot must be this close to the grass
 const FALL_SPRING_HEAD = 0.3;   // m: ...and the head still this high (not already lying)
 const FALL_SPRING_GRACE = 0.15; // s: let go this soon after the feet left the grass still springs
 const FALL_SPRING_RATE = 3.5;   // charge per second (full in ~0.3 s - a fall doesn't wait)
@@ -691,7 +695,8 @@ export class BodyController {
     this.prevJump = jumpHeld;
     // X pressed while still or moving gently = a squat (shimmy if you move);
     // pressed while running = a running jump
-    if (jumpPressed) { this.shimmy = speedNow < SHIMMY_MAX_SPEED && !P.airborne; this.shimmied = false; }
+    // (walking only: a jog is a run - X there is a running jump)
+    if (jumpPressed) { this.shimmy = speedNow < SHIMMY_MAX_SPEED && moveStick <= SHIMMY_MAX_STICK && !P.airborne; this.shimmied = false; }
     else if (!jumpHeld && !jumpReleased) this.shimmy = false;
     // Crocodile dive (spring while falling): already going over - a running
     // dive, a lean fall, even nearly flat - but feet still on or by the grass?
@@ -706,7 +711,9 @@ export class BodyController {
       const hd = P.parts.head.body.translation();
       const tilt = Math.atan2(Math.hypot(hd.x - fmid.x, hd.z - fmid.z), Math.max(0.01, hd.y - fmid.y));
       this.fallSpringCool = Math.max(0, (this.fallSpringCool ?? 0) - dt);
-      const falling = (this.dive && !this.dive.sliding) || tilt > FALL_SPRING_TILT;
+      // (and really going down: a deep squat with a slight back lean puts the
+      // head behind the feet too - that's a backflip set-up, not a fall)
+      const falling = (this.dive && !this.dive.sliding) || (tilt > FALL_SPRING_TILT && P.headHeight < FALL_SPRING_LOW) || tilt > FALL_SPRING_TILT_BIG;
       const can = falling && fy < FALL_SPRING_FOOT && P.headHeight > FALL_SPRING_HEAD && !this.inJump && !this.slide
         && !this.down && !(this.getUp > 0) && !(this.fallSpringCool > 0);
       if (can) this.fallSpringNear = FALL_SPRING_GRACE; else this.fallSpringNear = Math.max(0, (this.fallSpringNear ?? 0) - dt);
@@ -941,6 +948,11 @@ export class BodyController {
         const want = (topup[0] + topup[1] * this.jumpPower) * (this.runningJump ? A.runningJumpPower * RUN_TOPUP : A.jumpPower) * (dj?.lift ?? 1);
         const vy = P.centreOfMass().vel.y;
         if (vy < want * f) P.addVelocity({ y: (want * f - vy) * (ending ? 1 : 0.5) });
+        // ...and never MORE than a real athlete: a full standing jump used to
+        // leave the legs' push on top and lift the feet ~1.5 m (a second in the
+        // air). Now the standing take-off speed is at most `want` (feet ~0.6 m
+        // at full power - a top footballer's standing leap).
+        else if (!this.runningJump && vy > want * JUMP_CEIL) P.addVelocity({ y: (want * JUMP_CEIL - vy) * (ending ? 1 : 0.5) });
         if (dj?.push) {
           dj.given ??= 0;
           const share = ending ? 1 - dj.given : Math.min(1 - dj.given, dt / (this.takeoffDur ?? JUMP_TIME));
