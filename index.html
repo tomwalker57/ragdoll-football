@@ -57,16 +57,30 @@
       max-width: min(640px, 90vw); pointer-events: none; transition: opacity 0.25s;
     }
     #hint:empty { opacity: 0; padding: 0; }
+    /* ---------- menu + level panel ---------- */
+    .panel { position: fixed; left: 50%; transform: translateX(-50%); color: #fff; text-align: center;
+             background: rgba(10,14,20,0.82); border-radius: 14px; padding: 16px 26px; pointer-events: none; }
+    #menu { top: 30%; min-width: 300px; }
+    #menu h1 { margin: 0 0 12px; font-size: 26px; letter-spacing: 0.08em; }
+    #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
+    #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
+    #menu .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    #level { top: 56%; }
+    #level .t { font-size: 24px; font-weight: 800; letter-spacing: 0.06em; }
+    #level .s { font-size: 15px; font-weight: 600; opacity: 0.85; margin: 2px 0 8px; }
+    #level .k { font-size: 14px; font-weight: 700; }
+    #level.win .t { color: #7dff9a; }
+    .panel.off { display: none; }
   </style>
 </head>
 <body>
   <div id="hud">
     <div id="status" class="card">
       <div class="title">RAGDOLL FOOTBALL <span id="pad"></span></div>
-      <div class="setting"><span><b id="delivery">1. Header</b></span><span class="key">↑↓ pick · □ go</span></div>
+      <div class="setting"><span><b id="delivery">Level 1</b></span><span class="key" id="deliveryKey">□ go</span></div>
       <div class="setting"><span>Goals <b id="goals">0</b> · Speed <b id="speed">50%</b></span><span class="key">←→ speed</span></div>
       <div class="setting"><span>Easy <b id="easy">on</b> · Keeper <b id="keeper">easy</b></span><span class="key">L3 easy</span></div>
-      <div class="setting"><span>△ get up · ○ ball</span><span class="key">R3 camera</span></div>
+      <div class="setting"><span>△ get up · Options menu</span><span class="key">R3 camera</span></div>
     </div>
     <div id="controls" class="card">
       <div class="sec walk" data-layer="walk">
@@ -95,6 +109,13 @@
       <div class="small">Share hides this</div>
     </div>
   </div>
+  <div id="menu" class="panel">
+    <h1>RAGDOLL FOOTBALL</h1>
+    <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small></div>
+    <div class="opt" data-opt="1">FREE PLAY<small>ball at your feet · any delivery with □</small></div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
+  </div>
+  <div id="level" class="panel off"><div class="t"></div><div class="s"></div><div class="k"></div></div>
   <div id="mode">MOVE</div>
   <div id="toast"></div>
   <div id="hint"></div>

@@ -121,17 +121,18 @@ export function playerParts(k = PLAYER_KIT) {
 
   // torso (capsule centred, 0.28 tall + caps): chest, shirt hem, collar, neck, number
   P.torso = new THREE.Group();
-  P.torso.add(mesh(torsoGeo(0.29, 1.4, 0.76), shirt, 0, -0.01, 0));
+  // (user: the head looked small and the shoulders too big - slimmer chest, bigger head)
+  P.torso.add(mesh(torsoGeo(0.29, 1.22, 0.7), shirt, 0, -0.01, 0));
   const collar = mesh(new THREE.TorusGeometry(0.052, 0.012, 8, 20), trim, 0, 0.27, 0);
   collar.rotation.x = Math.PI / 2;
   P.torso.add(collar);
-  P.torso.add(mesh(new THREE.CylinderGeometry(0.048, 0.055, 0.12, 14), skin, 0, 0.31, 0));
+  P.torso.add(mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.14, 14), skin, 0, 0.32, 0));
   const num = numberDecal(k.number, '#ffffff', 0.16, 0.16);
   num.position.set(0, 0.06, 0.112); // on the back (he faces -Z)
   P.torso.add(num);
 
   // head (ball r 0.11)
-  P.head = headGroup(0.105, skin, k.hair);
+  P.head = headGroup(0.125, skin, k.hair);
 
   for (const s of ['L', 'R']) {
     // thigh (capsule, joints at +-0.22): shorts leg over the top, skin below

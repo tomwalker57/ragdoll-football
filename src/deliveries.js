@@ -43,6 +43,22 @@ export const SITUATIONS = [
     name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
     player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.3,
   },
+  {
+    name: 'Edge of the box', desc: 'cleared out to the edge of the box, dropping - volley it back first time',
+    player: { x: 1.5, z: 1.5 }, start: { x: -2, y: 0.3, z: -9 }, target: { x: 0, y: 0.7, z: -0.5 }, T: 1.7,
+  },
+  {
+    name: 'Jumping header', desc: 'high cross from the left - jump (X) and head it down',
+    player: { x: -1, z: -4.5 }, start: { x: -15, y: 0.3, z: -9 }, target: { x: 0.5, y: 2.05, z: -6.5 }, T: 1.6,
+  },
+  {
+    name: 'Scissor kick', desc: 'looping cross from the right, chest high - side-on, legs up, scissor it',
+    player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.25, z: -6 }, T: 1.9,
+  },
+  {
+    name: 'Flying volley', desc: 'driven hard across from the left at knee height - get anything on it',
+    player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 0.55, z: -6 }, T: 1.3,
+  },
 ];
 
 const FLIGHT_SLOW = 0.85;    // easy mode: game speed multiplier for the whole flight (time to plan and move)...

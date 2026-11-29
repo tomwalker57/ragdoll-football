@@ -53,7 +53,7 @@ export class Input {
       buttons.reset = b(BTN.OPTIONS) > 0.5;
       buttons.toggleHelp = b(BTN.SHARE) > 0.5;
       buttons.getUp = b(BTN.TRIANGLE) > 0.5;
-      buttons.ballFeet = b(BTN.CIRCLE) > 0.5;
+      buttons.ballFeet = b(BTN.CIRCLE) > 0.5;  // (levels: next level)
       buttons.cross = b(BTN.SQUARE) > 0.5;
       buttons.slower = b(BTN.LEFT) > 0.5;
       buttons.faster = b(BTN.RIGHT) > 0.5;
@@ -87,6 +87,8 @@ export class Input {
     buttons.keeper = !!k('KeyB');          // keeper level (keyboard only now - R3 is the camera)
     s.cam = s.cam || !!k('KeyX');
 
+    // (menus: X / Space / Enter picks)
+    buttons.confirm = s.jump || !!k('Enter');
     for (const name of Object.keys(buttons)) {
       s.pressed[name] = buttons[name] && !this.prevButtons[name];
     }

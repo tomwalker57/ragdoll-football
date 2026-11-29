@@ -122,30 +122,110 @@ function checkGoal(dt) {
     if (at?.scored) return;
     // (a delivery that drifts in without touching you doesn't count)
     if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - □ to try again"); return; }
-    if (at?.expired) { showToast('Too late', 'it has to go in first time - □ to try again'); return; }
+    if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - □ to try again'); return; }
     goals++;
     if (at) at.scored = true;
-    showToast('GOAL!', `${goals} scored`);
+    if (!at) freeGoalAt = 0;
+    if (!simulating) showToast('GOAL!', `${goals} scored`);
   }
 }
-// Triangle: ball at your feet
+// Free play: ball at your feet (it comes back on its own - see freePlayStep)
 function ballToFeet() {
   const pp = player.pelvisPos, h = controller.heading;
   deliveries.clear();
   deliveries.attempt = null; // free play: goals always count
+  launchIn = -1;
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
 }
-// Square: set up the selected situation - you're put at its starting spot,
-// facing the goal, and the ball is played in (always exactly the same; see deliveries.js)
-function crossIn() {
+// Set up the selected situation - you're put at its starting spot, facing the
+// goal, and the ball is played in (always exactly the same; see deliveries.js)
+// `delay` s (game time) later: levels give you a moment to get ready.
+let launchIn = -1;
+function crossIn(delay = 0) {
   const at = deliveries.situation.player;
   player.reset(at);
   controller.reset();
   keeper.reset();
   controller.heading = at.yaw ?? 0;
   movement.momentum = 0; movement.amp = 0;
+  deliveries.clear();
+  deliveries.attempt = null;
+  holdBall();
+  launchIn = delay;
+  if (delay <= 0) launchNow();
+}
+// (waiting to be played in: the ball sits where it'll come from)
+function holdBall() { const p = deliveries.situation.start; ball.place(p.x, p.y, p.z); }
+function launchNow() {
+  launchIn = -1;
   deliveries.launch();
   shots++;
+}
+
+// ---------- game modes: LEVELS (score each delivery to unlock the next) and FREE PLAY ----------
+const LEVELS_KEY = 'ragdollFootball.levels';
+const LEVEL_READY = 1.2;   // s (game time) between being put on your spot and the ball being played in
+const RESULT_DELAY = 0.9;  // s after the goal / the end of the attempt before the result shows
+const FREE_RETURN = { far: 14, still: 1.5, afterGoal: 1.5 }; // free play: when the ball comes back to your feet
+let progress = { unlocked: 1, level: 1 };
+try { progress = { ...progress, ...JSON.parse(localStorage.getItem(LEVELS_KEY) || '{}') }; } catch { /* fresh start */ }
+const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
+let gameMode = 'menu';     // 'menu' | 'levels' | 'free'
+let menuSel = 0;          // menu: 0 = levels, 1 = free play
+let levelResult = null;    // levels: { scored, title, sub } once an attempt is over
+let resultIn = -1;
+let freeGoalAt = -1, freeStill = 0;
+let lastMode = null;       // the mode the menu was opened from
+
+function startLevel(n) {
+  n = Math.max(1, Math.min(SITUATIONS.length, n));
+  progress.level = n; saveProgress();
+  deliveries.index = n - 1;
+  levelResult = null; resultIn = -1;
+  crossIn(LEVEL_READY);
+  if (!simulating) showToast(`Level ${n}: ${deliveries.situation.name}`, deliveries.situation.desc);
+}
+function startFree() {
+  gameMode = 'free';
+  levelResult = null;
+  player.reset(); controller.reset(); keeper.reset();
+  movement.momentum = 0; movement.amp = 0;
+  ballToFeet();
+}
+// Levels: decide when an attempt is over, and how it went
+function levelStep(dt) {
+  if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
+  const at = deliveries.attempt;
+  if (!at || levelResult || at.done) {
+    if (resultIn > 0 && (resultIn -= dt) <= 0) showResult();
+    return;
+  }
+  if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
+  if (at.expired) { at.done = true; resultIn = 0.3; } // (at.t stops counting once expired)
+}
+function showResult() {
+  const at = deliveries.attempt, n = progress.level;
+  if (at?.scored) {
+    progress.unlocked = Math.max(progress.unlocked, Math.min(SITUATIONS.length, n + 1));
+    if (n === SITUATIONS.length) progress.allDone = true;
+    saveProgress();
+    levelResult = { scored: true, title: n === SITUATIONS.length ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`, sub: 'GOAL!' };
+  } else {
+    const why = at?.late ? 'Too late - first time only' : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
+    levelResult = { scored: false, title: `LEVEL ${n}`, sub: why };
+  }
+}
+const canNext = () => progress.level < SITUATIONS.length && progress.unlocked > progress.level;
+// Free play: the ball comes back to your feet after a goal, once it's far
+// away, or when it has stopped somewhere away from you
+function freePlayStep(dt) {
+  if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
+  if (deliveries.live || launchIn > 0) { freeStill = 0; return; }
+  const b = ball.pos, pp = player.pelvisPos;
+  const away = Math.hypot(b.x - pp.x, b.z - pp.z);
+  if (freeGoalAt >= 0) { freeGoalAt += dt; if (freeGoalAt > FREE_RETURN.afterGoal) { freeGoalAt = -1; ballToFeet(); } return; }
+  freeStill = ball.speed < 0.4 && away > 2.5 ? freeStill + dt : 0;
+  if (away > FREE_RETURN.far || freeStill > FREE_RETURN.still || b.y < -1) { freeStill = 0; ballToFeet(); }
 }
 
 // ---------- player ----------
@@ -190,8 +270,11 @@ function physicsStep(s) {
   if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
   if (pendingSave > 0 && (pendingSave -= STEP) <= 0) {
     keeper.saves++;
+    if (deliveries.attempt) deliveries.attempt.saved = true;
     if (!simulating) showToast('SAVED!', `the keeper got to it (${keeper.saves})`);
   }
+  if (gameMode === 'levels') levelStep(STEP);
+  else if (gameMode === 'free') freePlayStep(STEP);
 }
 
 // ---------- HUD ----------
@@ -207,6 +290,11 @@ const goalsEl = document.getElementById('goals');
 const deliveryEl = document.getElementById('delivery');
 const easyEl = document.getElementById('easy');
 const keeperEl = document.getElementById('keeper');
+const deliveryKeyEl = document.getElementById('deliveryKey');
+const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
+const menuOpts = [...menuEl.querySelectorAll('.opt')];
+const levelEl = document.getElementById('level');
+const [levelT, levelS, levelK] = levelEl.children;
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Big pop-up when a setting changes
@@ -226,7 +314,25 @@ function drawHud(s, dt) {
   setText(padEl, input.padName ? '' : '· press a controller button');
   setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
   setText(goalsEl, `${goals}`);
-  setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
+  if (gameMode === 'free') {
+    setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
+    setText(deliveryKeyEl, 'free · ↑↓ □');
+  } else {
+    setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
+    setText(deliveryKeyEl, canNext() ? 'level · □ ○ next' : 'level · □ go');
+  }
+  // menu
+  menuEl.classList.toggle('off', gameMode !== 'menu');
+  for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
+  setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
+  // levels: how the attempt went, and what next
+  const lr = gameMode === 'levels' ? levelResult : null;
+  levelEl.classList.toggle('off', !lr);
+  if (lr) {
+    levelEl.classList.toggle('win', lr.scored);
+    setText(levelT, lr.title); setText(levelS, lr.sub);
+    setText(levelK, canNext() ? '□ play again · ○ next level' : lr.scored ? '□ play again · ↑↓ pick a level' : '□ try again');
+  }
   setText(easyEl, deliveries.easy ? 'on' : 'off');
   setText(keeperEl, keeper.settings.name);
   hud.classList.toggle('hidden', !showControls);
@@ -284,12 +390,33 @@ function frame() {
       s[x] = vx * c + vy * sn; s[y] = -vx * sn + vy * c;
     }
   }
-  if (s.pressed.reset) { player.reset(); controller.reset(); keeper.reset(); ballToFeet(); }
-  if (s.pressed.ballFeet) ballToFeet();
-  if (s.pressed.cross) crossIn();
-  if (s.pressed.prevSit || s.pressed.nextSit) {
-    const sit = deliveries.select(s.pressed.nextSit ? 1 : -1);
-    showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · □ to play it in`);
+  // Options: the menu (levels / free play)
+  if (s.pressed.reset) {
+    if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = lastMode === 'free' ? 1 : 0; }
+    else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
+  }
+  if (gameMode === 'menu') {
+    // (the menu has the controls: the player just stands)
+    if (s.pressed.prevSit || s.pressed.nextSit) menuSel = 1 - menuSel;
+    if (s.pressed.confirm || s.pressed.cross) {
+      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else startFree();
+    }
+    Object.assign(s, blankInput());
+  } else if (gameMode === 'levels') {
+    if (s.pressed.cross) startLevel(progress.level);                              // □ (re)play this level
+    if (s.pressed.ballFeet && canNext()) startLevel(progress.level + 1);          // ○ next level
+    if (s.pressed.prevSit || s.pressed.nextSit) {                                 // ↑↓ any level you've reached
+      const n = progress.level + (s.pressed.nextSit ? 1 : -1);
+      if (n < 1 || n > SITUATIONS.length) { /* end of the list */ }
+      else if (n > progress.unlocked) showToast(`Level ${n} locked`, `score level ${n - 1} to unlock it`);
+      else startLevel(n);
+    }
+  } else {
+    if (s.pressed.cross) crossIn();
+    if (s.pressed.prevSit || s.pressed.nextSit) {
+      const sit = deliveries.select(s.pressed.nextSit ? 1 : -1);
+      showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · □ to play it in`);
+    }
   }
   if (s.pressed.keeper) {
     keeper.setLevel(keeper.level + 1);
@@ -369,6 +496,8 @@ window.game = {
   camera, scene, camView: null,
   player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS,
   get goals() { return goals; },
+  get mode() { return gameMode; }, set mode(m) { gameMode = m; },
+  progress, startLevel, startFree, get levelResult() { return levelResult; },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {

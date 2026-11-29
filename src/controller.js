@@ -115,7 +115,10 @@ const SCISSOR_BACK = 0.7;     // rad the other leg swings back during a kick in 
 const CHAMBER_KNEE = -2.1;   // rad: the knee counts as chambered once folded this far
 const CHAMBER_WINDUP = 0.2;// s: a quick press let go before the knee folded chambers this long, then strikes
 const VOLLEY_SWING_RATE = 2.5; // stick units / real s: letting go of the trigger while the stick moves this fast = whole-leg volley
-const LEGS_FAST_RATE = 6;      // stick units / real s for the full speed-up of a fast R1 push...
+// R1 legs move a bit quicker (user: to adjust volleys): hip + knee this much
+// stronger, and the leg targets follow the stick this much faster
+export const LEGS_QUICK = { strength: 1.35, lerp: 1.6 }; // (leg reaches a new spot ~25-35% sooner; falls unchanged)
+const LEGS_FAST_RATE = 6;     // stick units / real s for the full speed-up of a fast R1 push...
 const LEGS_FAST_BOOST = 1.2;   // ...= this much extra hip + knee strength (x stick amount)
 const VOLLEY_DRIVE = 0;      // rad the raised thigh drives down during a volley snap (tried 0.5: the foot slammed into the grass)
 const VOLLEY_TOE = 0.5;      // rad of extra toe point when the kicking leg is up high (laces face the ball, keeps volleys down)
@@ -162,6 +165,10 @@ const DIVE_DECEL = 2.5;       // m/s lost per second
 const DIVE_SLIDE_AFTER = 0.35;// s until you're down and skidding on your front
 const DIVE_MAX_TIME = 2.0;    // s, then you get up (or let go of L1 sooner)
 const DIVE_ARMS = 2.4;        // rad: arms reach forward
+const PLANK_HIP = 0.0, PLANK_KNEE = -0.05, PLANK_ANKLE = 0.0; // running fall: straight as a plank from the ankles
+const PLANK_CHEST = -0.05;    // ...chest in line (no fold at the waist)
+const PLANK_SPIN_MAX = 2.6;   // rad/s: ...tipping no faster than this (unless X: the crocodile spring)
+const PLANK_DOWN_HEAD = 0.55; // m: the plank fall is over (skid + push on) once the head is this low
 // Running with L1 held: you keep your full speed (nothing fades) and the left
 // stick leans you. A gentle lean = running leaning; past FALL_STICK you go over
 // that way (forward = dive, back = slide, sideways = fall to that side). The
@@ -856,13 +863,29 @@ export class BodyController {
       const dv = this.dive; dv.t += dt;
       const sp0 = Math.hypot(dv.vx, dv.vz);
       const target = Math.max(0, sp0 - DIVE_DECEL * dv.t);
-      if (dv.t > DIVE_SLIDE_AFTER && !dv.sliding) { dv.sliding = true; P.setSliding(true); }
+      // (a plank fall skids once it's down - and until then the crocodile spring (X) is still on)
+      if (dv.t > DIVE_SLIDE_AFTER && !dv.sliding && !dv.plank) { dv.sliding = true; P.setSliding(true); }
       if (!s.body || dv.t > DIVE_MAX_TIME) {
         // (lying after the dive: stay down until △)
         this.dive = null; P.setSliding(false);
         if (P.headHeight < DOWN_HEAD) this.down = true; else this.getUp = GET_UP_TIME;
       } else {
-        if (sp0 > 0.1) this.movement.pushTowards((dv.vx / sp0) * target, (dv.vz / sp0) * target, dt);
+        // (a running fall carries only its own momentum until it's down: pushing
+        // the hips + chest on at running speed while the feet grip spun him
+        // round his middle and flipped the feet up)
+        // (until he's actually down - not the belly-skid timer)
+        if (dv.plank !== false) dv.plank = !dv.side && !dv.sprung && !dv.landed && P.headHeight > PLANK_DOWN_HEAD;
+        const plank = dv.plank;
+        // (...and the feet slide on with him instead of snagging: tripped at
+        // running speed, a plank pivoting on stuck feet flings them up)
+        if (plank && !dv.slick) { dv.slick = true; P.setSliding(true); }
+        // (and it tips over no faster than a plank does: spun faster than ~3 rad/s
+        // the body lifts off its own feet and they fly up)
+        if (plank && !s.jump) {
+          const sp = P.getSpin(this.heading);
+          P.steerSpin({ pitch: clamp(sp.pitch, -PLANK_SPIN_MAX, PLANK_SPIN_MAX), roll: clamp(sp.roll, -PLANK_SPIN_MAX, PLANK_SPIN_MAX) }, this.heading, 0.8);
+        }
+        if (sp0 > 0.1 && !plank) this.movement.pushTowards((dv.vx / sp0) * target, (dv.vz / sp0) * target, dt);
         const tt = Math.min(1, dt * 12);
         for (const leg of ['L', 'R']) {
           if (dv.side) {
@@ -874,10 +897,19 @@ export class BodyController {
             p['knee' + leg] = lerp(p['knee' + leg], -0.1, tt);
             p['hip' + leg].z = lerp(p['hip' + leg].z, sign * STANCE.hipZ + SIDE_FALL_LEAN * dv.side, tt);
             p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ - SIDE_FALL_LEAN * dv.side, tt);
-          } else {
+          } else if (dv.sprung || dv.landed) {
             p['hip' + leg].x = lerp(p['hip' + leg].x, -0.25, tt);
             p['knee' + leg] = lerp(p['knee' + leg], -0.15, tt);
             p['ankle' + leg].x = lerp(p['ankle' + leg].x, -0.5, tt);
+          } else {
+            // (user: falling forward off a run is a plank going over from the
+            // ankles - the feet are the last thing to leave the grass, ready to
+            // spring with X at the last moment. Legs thrown back behind made
+            // him hop and flung both feet ~0.7 m up before he landed.)
+            p['hip' + leg].x = lerp(p['hip' + leg].x, PLANK_HIP, tt);
+            p['hip' + leg].z = lerp(p['hip' + leg].z, (leg === 'R' ? 1 : -1) * STANCE.hipZ * 0.5, tt);
+            p['knee' + leg] = lerp(p['knee' + leg], PLANK_KNEE, tt);
+            p['ankle' + leg].x = lerp(p['ankle' + leg].x, PLANK_ANKLE, tt);
           }
         }
       }
@@ -1512,7 +1544,7 @@ export class BodyController {
     }
     if (this.slide) { leanX = SLIDE_LEAN_BACK; runLean = 0; }
     // (diving: the header stick is still yours - flick the head at the ball as you go)
-    if (this.dive && !this.dive.side) { leanX = -0.3 + leanX * 0.9; runLean = 0; armL = armR = DIVE_ARMS; spread = 0.45; elbow = 0.3; }
+    if (this.dive && !this.dive.side) { leanX = (this.dive.sprung || this.dive.landed ? -0.3 : PLANK_CHEST) + leanX * 0.9; runLean = 0; armL = armR = DIVE_ARMS; spread = 0.45; elbow = 0.3; }
     if (this.dive?.side) { leanX = 0; leanZ = -SIDE_FALL_LEAN * this.dive.side; runLean = 0; armL = armR = 0.6; spread = 1.2; elbow = 0.3; }
     p.spine.x = lerp(p.spine.x, STANCE.spineX - 0.2 * (swingL + swingR) - 0.35 * (backL + backR) + leanX + runLean, t);
     p.spine.z = lerp(p.spine.z, 0.3 * (abdR - abdL) + leanZ, t);
@@ -1967,7 +1999,7 @@ export class BodyController {
       return true;
     }
     // (R1: a big, fast stick push moves the leg faster - stronger hip + knee)
-    const fast = this.legSwing?.[leg]?.fresh ? this.legSwing[leg].boost : 1;
+    const fast = (this.legSwing?.[leg]?.fresh ? this.legSwing[leg].boost : 1) * (this.layer === 'legs' && swingTo == null ? LEGS_QUICK.strength : 1);
     P.jointBoost['knee' + leg] = fast;
     P.jointBoost['hip' + leg] = fast;
     return false;
@@ -1998,6 +2030,8 @@ export class BodyController {
   // swingTo: MOVE (easy) kicks swing the whole leg through instead of the snap
   manualLeg(leg, out, stickY, trigger, t, swingTo = null) {
     const p = this.player.pose;
+    // (R1 legs follow the stick quicker, to adjust a volley at the last moment)
+    if (swingTo == null && this.layer === 'legs') t = Math.min(1, t * LEGS_QUICK.lerp);
     const sign = leg === 'R' ? 1 : -1;
     // While the trigger is squeezed the leg stays where you last pushed it:
     // let go of the stick and it doesn't drop back - the kick goes from there.
