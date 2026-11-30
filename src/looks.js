@@ -5,6 +5,40 @@ import * as THREE from 'three';
 
 const mat = (color, roughness = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
 
+// (looks pass 2, user: "more realistic") a fine knit for the kit fabric and a
+// soft sheen on skin, both drawn on canvases - no image files
+let knitTex = null;
+function knit() {
+  if (knitTex) return knitTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), img = g.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const v = 232 + ((x + (y >> 1)) % 4 < 2 ? 14 : 0) + Math.random() * 12;
+    const i = (y * 128 + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.min(255, v); img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  knitTex = new THREE.CanvasTexture(c); knitTex.wrapS = knitTex.wrapT = THREE.RepeatWrapping; knitTex.repeat.set(6, 6);
+  knitTex.colorSpace = THREE.SRGBColorSpace;
+  return knitTex;
+}
+const fabric = (color, roughness = 0.8) => new THREE.MeshStandardMaterial({ color, roughness, map: knit() });
+const skinMat = (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, sheen: 0.4, sheenColor: new THREE.Color(0xffd8c0), sheenRoughness: 0.6, clearcoat: 0.05 });
+
+// A hand: palm, curled fingers and a thumb (+Y = towards the wrist end given by `up`)
+function handGroup(m, scale = 1) {
+  const g = new THREE.Group();
+  const palm = mesh(new THREE.SphereGeometry(0.036, 12, 10), m);
+  palm.scale.set(0.62, 1.1, 1.0); g.add(palm);
+  for (let i = 0; i < 4; i++) {
+    const f = mesh(new THREE.CapsuleGeometry(0.0095, 0.034, 4, 6), m, 0, -0.045, -0.024 + i * 0.016);
+    f.rotation.x = 0.1 * (i - 1.5); f.rotation.z = 0.25; g.add(f);
+  }
+  const th = mesh(new THREE.CapsuleGeometry(0.011, 0.03, 4, 6), m, 0.018, -0.012, -0.03);
+  th.rotation.x = 0.7; g.add(th);
+  g.scale.setScalar(scale);
+  return g;
+}
+
 // A rounded, tapered limb along Y from y0 (radius r0) to y1 (radius r1),
 // optionally with a bulge (e.g. a calf) at fraction `at` of the length.
 export function limb(r0, r1, y0, y1, bulge = 0, at = 0.5, seg = 14) {
@@ -61,29 +95,44 @@ function torsoGeo(h, sx, sz) {
 // Head with hair, ears, nose and eyes. Faces -Z.
 function headGroup(r, skin, hairColor, face = -1) {
   const g = new THREE.Group();
-  const head = mesh(new THREE.SphereGeometry(r, 24, 18), skin);
-  head.scale.set(0.9, 1.08, 0.98);
+  // skull a little narrower and taller, with a jaw and chin under the face
+  // (kept well inside / outside the skull: near-touching spheres flickered)
+  const head = mesh(new THREE.SphereGeometry(r, 28, 20), skin);
+  head.scale.set(0.86, 1.06, 0.96);
   g.add(head);
-  // hair: a cap over the top and back
-  const hair = mesh(new THREE.SphereGeometry(r * 1.05, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), mat(hairColor, 0.9));
-  hair.scale.set(0.92, 1.08, 1.0);
-  hair.rotation.x = -face * 0.35; // swept back from the forehead
-  hair.position.set(0, r * 0.06, -face * r * 0.06);
+  const jaw = mesh(new THREE.SphereGeometry(r * 0.7, 20, 14), skin, 0, -r * 0.36, face * r * 0.14);
+  jaw.scale.set(0.95, 0.85, 1.0); g.add(jaw);
+  const chin = mesh(new THREE.SphereGeometry(r * 0.24, 12, 10), skin, 0, -r * 0.8, face * r * 0.6);
+  chin.scale.set(1.15, 0.75, 0.85); g.add(chin);
+  // hair: a cap with the hairline well up the forehead, lower at the back
+  const hm = mat(hairColor, 0.95);
+  const hair = mesh(new THREE.SphereGeometry(r * 1.05, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.43), hm);
+  hair.scale.set(0.92, 1.1, 1.02);
+  hair.rotation.x = -face * 0.42; // front edge up, back edge down
+  hair.position.set(0, r * 0.06, -face * r * 0.04);
   g.add(hair);
+  const top = mesh(new THREE.SphereGeometry(r * 0.72, 16, 10), hm, 0, r * 0.66, -face * r * 0.08);
+  top.scale.set(1.1, 0.5, 1.15); g.add(top);
+  const white = mat(0xf4f1ea, 0.35), iris = mat(0x3b2a1c, 0.25), pupil = mat(0x0a0a0a, 0.2);
   for (const s of [-1, 1]) {
-    const ear = mesh(new THREE.SphereGeometry(r * 0.22, 10, 8), skin, s * r * 0.88, 0, 0);
-    ear.scale.set(0.5, 1, 0.8);
+    const ear = mesh(new THREE.SphereGeometry(r * 0.22, 10, 8), skin, s * r * 0.84, -r * 0.02, 0);
+    ear.scale.set(0.45, 1, 0.75);
     g.add(ear);
-    const eye = mesh(new THREE.SphereGeometry(r * 0.1, 8, 6), mat(0x222222, 0.3), s * r * 0.34, r * 0.12, face * r * 0.88);
-    g.add(eye);
-    const brow = mesh(new THREE.BoxGeometry(r * 0.32, r * 0.07, r * 0.08), mat(hairColor, 0.9), s * r * 0.34, r * 0.3, face * r * 0.9);
-    g.add(brow);
-  }
-  const nose = mesh(new THREE.ConeGeometry(r * 0.13, r * 0.32, 8), skin, 0, -r * 0.05, face * r * 1.02);
-  nose.rotation.x = face * Math.PI / 2 * 0.85;
-  g.add(nose);
-  const mouth = mesh(new THREE.BoxGeometry(r * 0.38, r * 0.05, r * 0.05), mat(0x8a3b32, 0.6), 0, -r * 0.42, face * r * 0.86);
-  g.add(mouth);
+    // eyes: an almond of white on the face surface, iris and pupil on it
+    const ex = s * r * 0.31, ey = r * 0.12;
+    const eye = mesh(new THREE.SphereGeometry(r * 0.12, 14, 10), white, ex, ey, face * r * 0.83);
+    eye.scale.set(1.25, 0.72, 0.5); g.add(eye);
+    g.add(mesh(new THREE.SphereGeometry(r * 0.065, 12, 8), iris, ex, ey, face * r * 0.875));
+    g.add(mesh(new THREE.SphereGeometry(r * 0.032, 8, 6), pupil, ex, ey, face * r * 0.915));
+    const brow = mesh(new THREE.CapsuleGeometry(r * 0.04, r * 0.2, 4, 6), hm, s * r * 0.32, r * 0.3, face * r * 0.86);
+    brow.rotation.z = Math.PI / 2 + s * 0.15; g.add(brow);
+  }  // nose: a bridge and a tip
+  const bridge = mesh(new THREE.CapsuleGeometry(r * 0.07, r * 0.2, 4, 8), skin, 0, -r * 0.02, face * r * 0.92);
+  bridge.rotation.x = face * 0.35; g.add(bridge);
+  const tip = mesh(new THREE.SphereGeometry(r * 0.1, 10, 8), skin, 0, -r * 0.15, face * r * 0.98);
+  tip.scale.set(1.2, 0.85, 0.9); g.add(tip);
+  const mouth = mesh(new THREE.CapsuleGeometry(r * 0.03, r * 0.24, 4, 6), mat(0x9a4a3e, 0.5), 0, -r * 0.43, face * r * 0.86);
+  mouth.rotation.z = Math.PI / 2; g.add(mouth);
   return g;
 }
 
@@ -107,26 +156,38 @@ export const PLAYER_KIT = { shirt: 0x2f6fd6, trim: 0xffffff, shorts: 0xf2f2f2, s
 
 // Builds a group per body part, in that part's own (physics body) frame.
 export function playerParts(k = PLAYER_KIT) {
-  const skin = mat(k.skin, 0.65), shirt = mat(k.shirt, 0.75), trim = mat(k.trim, 0.7), shorts = mat(k.shorts, 0.8), socks = mat(k.socks, 0.85);
+  // (looks pass 2, user: "more realistic": no gaps at the joints, muscle shape,
+  // real hands and face, slimmer shorts, a knit on the kit)
+  const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.75), trim = fabric(k.trim, 0.7), shorts = fabric(k.shorts, 0.8), socks = fabric(k.socks, 0.85);
   const P = {};
 
-  // pelvis (box 0.28 x 0.18 x 0.2): shorts waist + seat
+  // pelvis (box 0.28 x 0.18 x 0.2; hips at y +0.0, thighs hang from x +-0.1): shorts
   P.pelvis = new THREE.Group();
-  const hips = mesh(new THREE.SphereGeometry(0.15, 20, 14), shorts);
-  hips.scale.set(1.08, 0.78, 0.8);
+  const hips = mesh(new THREE.SphereGeometry(0.14, 22, 14), shorts);
+  hips.scale.set(1.12, 0.72, 0.78);
   P.pelvis.add(hips);
-  const waist = mesh(new THREE.CylinderGeometry(0.135, 0.15, 0.06, 20), shorts, 0, 0.07, 0);
-  waist.scale.set(1.05, 1, 0.78);
+  const waist = mesh(new THREE.CylinderGeometry(0.13, 0.142, 0.07, 22), shorts, 0, 0.07, 0);
+  waist.scale.set(1.05, 1, 0.76);
   P.pelvis.add(waist);
+  const band = mesh(new THREE.CylinderGeometry(0.131, 0.133, 0.018, 22, 1, true), trim, 0, 0.1, 0);
+  band.scale.set(1.05, 1, 0.76); P.pelvis.add(band);
+  // shorts side stripes
+  for (const s of [-1, 1]) { const st = mesh(new THREE.BoxGeometry(0.008, 0.12, 0.04), trim, s * 0.148, 0.02, 0); P.pelvis.add(st); }
 
-  // torso (capsule centred, 0.28 tall + caps): chest, shirt hem, collar, neck, number
+  // torso (capsule centred, shoulders at x +-0.24, y +0.17): chest, collar, neck, number
   P.torso = new THREE.Group();
   // (user: the head looked small and the shoulders too big - slimmer chest, bigger head)
   P.torso.add(mesh(torsoGeo(0.29, 1.22, 0.7), shirt, 0, -0.01, 0));
-  const collar = mesh(new THREE.TorusGeometry(0.052, 0.012, 8, 20), trim, 0, 0.27, 0);
-  collar.rotation.x = Math.PI / 2;
-  P.torso.add(collar);
-  P.torso.add(mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.14, 14), skin, 0, 0.32, 0));
+  // trapezius: the slope from the neck down to each shoulder, and the shoulder
+  // itself, so the arm joins the body instead of floating beside it
+  for (const s of [-1, 1]) {
+    const trap = mesh(new THREE.CapsuleGeometry(0.05, 0.13, 6, 12), shirt, s * 0.11, 0.215, 0.005);
+    trap.rotation.z = s * (Math.PI / 2 - 0.32); trap.scale.set(1, 1, 0.85); P.torso.add(trap);
+    const sh = mesh(new THREE.SphereGeometry(0.068, 16, 12), shirt, s * 0.215, 0.16, 0);
+    sh.scale.set(0.9, 0.95, 0.9); P.torso.add(sh);
+  }
+  const collar = mesh(new THREE.TorusGeometry(0.058, 0.012, 8, 22), trim, 0, 0.27, 0);
+  collar.rotation.x = Math.PI / 2; P.torso.add(collar);  P.torso.add(mesh(limb(0.056, 0.05, 0.22, 0.4), skin));   // neck, thicker at the base
   const num = numberDecal(k.number, '#ffffff', 0.16, 0.16);
   num.position.set(0, 0.06, 0.112); // on the back (he faces -Z)
   P.torso.add(num);
@@ -135,30 +196,39 @@ export function playerParts(k = PLAYER_KIT) {
   P.head = headGroup(0.115, skin, k.hair); // (0.105 looked small, 0.125 too big next to the keeper)
 
   for (const s of ['L', 'R']) {
-    // thigh (capsule, joints at +-0.22): shorts leg over the top, skin below
+    // thigh (capsule, hip +0.22, knee -0.22): quad + hamstring shape, kneecap
     const th = new THREE.Group();
-    th.add(mesh(limb(0.055, 0.082, -0.24, 0.2, 0.006, 0.6), skin));
-    th.add(mesh(limb(0.094, 0.1, -0.02, 0.24), shorts));
+    th.add(mesh(limb(0.052, 0.08, -0.25, 0.2, 0.012, 0.62), skin));
+    const quad = mesh(new THREE.SphereGeometry(0.06, 14, 10), skin, 0, -0.08, -0.022);
+    quad.scale.set(0.95, 1.9, 0.75); th.add(quad);
+    th.add(mesh(new THREE.SphereGeometry(0.046, 12, 10), skin, 0, -0.225, -0.012));   // knee
+    th.add(mesh(limb(0.09, 0.096, -0.04, 0.24), shorts));
     P['thigh' + s] = th;
-    // shin: sock with a calf, a bit of knee showing above
+    // shin (knee +0.2, ankle -0.2): sock with a calf, a bit of knee showing above
     const sh = new THREE.Group();
-    sh.add(mesh(limb(0.054, 0.056, 0.12, 0.23), skin));
-    sh.add(mesh(limb(0.038, 0.056, -0.2, 0.17, 0.014, 0.65), socks));
-    sh.add(mesh(new THREE.TorusGeometry(0.056, 0.008, 6, 16), trim, 0, 0.16, 0)).children.at(-1).rotation.x = Math.PI / 2;
+    sh.add(mesh(limb(0.048, 0.052, 0.1, 0.24), skin));
+    sh.add(mesh(limb(0.036, 0.054, -0.21, 0.15, 0.016, 0.66), socks));
+    const calf = mesh(new THREE.SphereGeometry(0.045, 12, 10), socks, 0, 0.02, 0.018);
+    calf.scale.set(0.95, 1.7, 0.85); sh.add(calf);
+    sh.add(mesh(new THREE.TorusGeometry(0.054, 0.008, 6, 16), trim, 0, 0.14, 0)).children.at(-1).rotation.x = Math.PI / 2;
     P['shin' + s] = sh;
     P['foot' + s] = boot(k.boots, k.bootAccent);
-    // upper arm: short sleeve over the top
+    // upper arm (shoulder +0.12, elbow -0.14): deltoid in the sleeve, biceps, elbow
     const ua = new THREE.Group();
-    ua.add(mesh(limb(0.038, 0.047, -0.14, 0.12), skin));
-    ua.add(mesh(limb(0.056, 0.06, 0.0, 0.15), shirt));
-    const cuff = mesh(new THREE.TorusGeometry(0.056, 0.007, 6, 16), trim, 0, 0.02, 0); cuff.rotation.x = Math.PI / 2;
+    ua.add(mesh(limb(0.034, 0.046, -0.15, 0.1, 0.006, 0.55), skin));
+    ua.add(mesh(limb(0.055, 0.062, -0.01, 0.15), shirt));
+    const delt = mesh(new THREE.SphereGeometry(0.062, 14, 12), shirt, 0, 0.1, 0);
+    delt.scale.set(1, 1.1, 1); ua.add(delt);
+    ua.add(mesh(new THREE.SphereGeometry(0.034, 12, 10), skin, 0, -0.14, 0));   // elbow
+    const cuff = mesh(new THREE.TorusGeometry(0.056, 0.007, 6, 16), trim, 0, 0.0, 0); cuff.rotation.x = Math.PI / 2;
     ua.add(cuff);
     P['upperArm' + s] = ua;
-    // forearm + hand
+    // forearm (elbow +0.135) + wrist + hand
     const la = new THREE.Group();
-    la.add(mesh(limb(0.03, 0.04, -0.11, 0.13), skin));
-    const hand = mesh(new THREE.SphereGeometry(0.042, 12, 10), skin, 0, -0.15, 0);
-    hand.scale.set(0.65, 1.15, 0.95);
+    la.add(mesh(limb(0.024, 0.038, -0.12, 0.14, 0.006, 0.7), skin));
+    la.add(mesh(new THREE.SphereGeometry(0.031, 12, 10), skin, 0, 0.135, 0));     // elbow
+    const hand = handGroup(skin); hand.position.y = -0.155;
+    if (s === 'L') hand.scale.x = -1; // (thumb on the inside)
     la.add(hand);
     P['lowerArm' + s] = la;
   }
@@ -170,14 +240,20 @@ export const KEEPER_KIT = { shirt: 0xc9e83a, trim: 0x1d1d1d, shorts: 0x1d1d1d, s
 
 // Body group: origin = the torso capsule's centre (hips ~ at 0, he faces +Z)
 export function keeperBody(k = KEEPER_KIT) {
-  const skin = mat(k.skin, 0.65), shirt = mat(k.shirt, 0.7), shorts = mat(k.shorts, 0.8), socks = mat(k.socks, 0.85), trim = mat(k.trim, 0.7);
+  const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.7), shorts = fabric(k.shorts, 0.8), socks = fabric(k.socks, 0.85), trim = fabric(k.trim, 0.7);
   const g = new THREE.Group();
-  // legs: a slight ready stance, feet apart
+  // legs: a slight ready stance, feet apart (thigh with quad + kneecap, sock with calf)
   for (const s of [-1, 1]) {
     const leg = new THREE.Group();
-    leg.add(mesh(limb(0.06, 0.085, -0.5, -0.05, 0.006, 0.6), skin));
-    leg.add(mesh(limb(0.096, 0.104, -0.3, -0.02), shorts));
-    leg.add(mesh(limb(0.04, 0.058, -0.93, -0.5, 0.015, 0.65), socks));
+    leg.add(mesh(limb(0.058, 0.09, -0.52, -0.05, 0.016, 0.62), skin));
+    const quad = mesh(new THREE.SphereGeometry(0.068, 14, 10), skin, 0, -0.33, 0.026);
+    quad.scale.set(0.95, 1.8, 0.75); leg.add(quad);
+    leg.add(mesh(new THREE.SphereGeometry(0.047, 12, 10), skin, 0, -0.5, 0.014));
+    leg.add(mesh(limb(0.05, 0.054, -0.62, -0.46), skin));
+    leg.add(mesh(limb(0.092, 0.1, -0.3, -0.02), shorts));
+    leg.add(mesh(limb(0.038, 0.056, -0.93, -0.55, 0.016, 0.66), socks));
+    const calf = mesh(new THREE.SphereGeometry(0.046, 12, 10), socks, 0, -0.68, -0.018);
+    calf.scale.set(0.95, 1.7, 0.85); leg.add(calf);
     const b = boot(k.boots, k.bootAccent);
     b.rotation.y = Math.PI; // toes towards +Z
     b.position.set(0, -0.93, 0.03);
@@ -186,14 +262,20 @@ export function keeperBody(k = KEEPER_KIT) {
     leg.rotation.z = s * 0.11; // feet apart, ready to move
     g.add(leg);
   }
-  const hips = mesh(new THREE.SphereGeometry(0.16, 20, 14), shorts, 0, -0.02, 0);
-  hips.scale.set(1.08, 0.8, 0.8);
+  const hips = mesh(new THREE.SphereGeometry(0.15, 22, 14), shorts, 0, -0.02, 0);
+  hips.scale.set(1.12, 0.74, 0.8);
   g.add(hips);
   g.add(mesh(torsoGeo(0.32, 1.5, 0.8), shirt, 0, 0.33, 0));
-  const collar = mesh(new THREE.TorusGeometry(0.056, 0.013, 8, 20), trim, 0, 0.62, 0);
+  // trapezius + shoulders, where the arms hang from (keeper.js: shoulder x +-0.24, y 0.5)
+  for (const s of [-1, 1]) {
+    const trap = mesh(new THREE.CapsuleGeometry(0.055, 0.14, 6, 12), shirt, s * 0.12, 0.565, 0);
+    trap.rotation.z = s * (Math.PI / 2 - 0.32); trap.scale.set(1, 1, 0.85); g.add(trap);
+    g.add(mesh(new THREE.SphereGeometry(0.072, 16, 12), shirt, s * 0.225, 0.5, 0));
+  }
+  const collar = mesh(new THREE.TorusGeometry(0.06, 0.014, 8, 20), trim, 0, 0.62, 0);
   collar.rotation.x = Math.PI / 2;
   g.add(collar);
-  g.add(mesh(new THREE.CylinderGeometry(0.05, 0.058, 0.14, 14), skin, 0, 0.67, 0));
+  g.add(mesh(limb(0.058, 0.05, 0.56, 0.74), skin));
   const num = numberDecal(k.number, '#1d1d1d', 0.12, 0.12);
   num.position.set(0.09, 0.47, 0.125); // small number on the chest (he faces the player)
   g.add(num);
@@ -207,23 +289,34 @@ export function keeperBody(k = KEEPER_KIT) {
 }
 
 // Arm group: origin = the arm capsule's centre, +Y towards the hand; the
-// shoulder is at -0.33, the glove at +0.31. Long sleeves.
+// shoulder is at -0.33, the glove at +0.31. Long sleeves, big gloves.
 export function keeperArm(k = KEEPER_KIT) {
-  const shirt = mat(k.shirt, 0.7), glove = mat(k.glove, 0.5), accent = mat(k.gloveAccent, 0.5);
+  const shirt = fabric(k.shirt, 0.7), glove = mat(k.glove, 0.45), accent = mat(k.gloveAccent, 0.5), latex = mat(0x2b2b2b, 0.9);
   const g = new THREE.Group();
-  g.add(mesh(limb(0.06, 0.045, -0.36, 0.0), shirt));   // upper arm (shoulder end thicker)
-  g.add(mesh(limb(0.047, 0.04, -0.02, 0.24), shirt));  // forearm
-  const cuff = mesh(limb(0.05, 0.052, 0.2, 0.27), accent);
-  g.add(cuff);
-  const palm = mesh(new THREE.SphereGeometry(0.07, 14, 10), glove, 0, 0.33, 0);
-  palm.scale.set(1.05, 1.35, 0.55);
+  const sh = mesh(new THREE.SphereGeometry(0.068, 16, 12), shirt, 0, -0.33, 0);  // shoulder cap: no gap to the body
+  g.add(sh);
+  g.add(mesh(limb(0.058, 0.044, -0.34, 0.0, 0.006, 0.4), shirt));   // upper arm (deltoid end thicker)
+  g.add(mesh(new THREE.SphereGeometry(0.046, 12, 10), shirt, 0, -0.01, 0));  // elbow
+  g.add(mesh(limb(0.04, 0.048, -0.02, 0.22, 0.006, 0.3), shirt));  // forearm
+  // glove: cuff + strap, palm, latex palm face, long padded fingers, thumb
+  g.add(mesh(limb(0.054, 0.058, 0.19, 0.27), glove));
+  const strap = mesh(new THREE.CylinderGeometry(0.061, 0.061, 0.03, 16), accent, 0, 0.225, 0);
+  g.add(strap);
+  const palm = mesh(new THREE.SphereGeometry(0.078, 16, 12), glove, 0, 0.335, 0);
+  palm.scale.set(1.1, 1.3, 0.55);
   g.add(palm);
+  const face = mesh(new THREE.SphereGeometry(0.07, 14, 10), latex, 0, 0.34, 0.012);
+  face.scale.set(1.08, 1.25, 0.45);
+  g.add(face);
   for (let i = 0; i < 4; i++) {
-    const f = mesh(new THREE.CapsuleGeometry(0.017, 0.06, 4, 8), glove, -0.045 + i * 0.03, 0.43, 0);
-    g.add(f);
+    const len = [0.06, 0.075, 0.072, 0.055][i];
+    const f = mesh(new THREE.CapsuleGeometry(0.019, len, 4, 8), glove, -0.052 + i * 0.033, 0.43 + len * 0.3, 0);
+    f.rotation.z = (i - 1.5) * -0.06; g.add(f);
   }
-  const thumb = mesh(new THREE.CapsuleGeometry(0.018, 0.05, 4, 8), glove, 0.07, 0.33, 0.02);
-  thumb.rotation.z = -0.7;
+  const thumb = mesh(new THREE.CapsuleGeometry(0.02, 0.055, 4, 8), glove, 0.082, 0.325, 0.02);
+  thumb.rotation.z = -0.75;
   g.add(thumb);
+  const stripe = mesh(new THREE.BoxGeometry(0.15, 0.022, 0.045), accent, 0, 0.38, -0.022);
+  g.add(stripe);
   return g;
 }
