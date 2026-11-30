@@ -231,6 +231,9 @@ const LEGS_TILT_HELP_MIN = 0.6; // R1 on the ground: the help never fades below 
 const FALL_YAW_FROM = 0.55; // hips' up-vector height (cos tilt): the facing hold fades out from ~33 deg tilt to nothing at ~57 deg  // ...down to this fraction (beyond ~55 deg you're going over)
 const LAND_LOOSE_TILT = 0.2;  // landing tilted more than this...
 const LAND_RUN_LEAN = 0.4;    // rad of forward lean that's normal when landing at running speed
+const LAND_RUN_SIDE = 0.25;   // rad of side lean (measured 0.2-0.3 after a repeat running jump)
+const LAND_RUN_BACK = 0.45;   // rad of back lean too, for a plain MOVE running jump (legs reaching for the grass lean you back a bit:
+                              // 0.25-0.4 rad went loose, he tipped forward over the run and fell - repeat running jumps 2/18)
 const LAND_SOFT_TIME = 0.6;  // s after landing...
 const LAND_MAX_RISE = 1.0;   // ...the body rises at most this fast (m/s) - no bouncing back up
 const LAND_LOOSE_TIME = 0.8; // ...lets the help go loose for this long...
@@ -732,8 +735,11 @@ export class BodyController {
       // (a running landing leans forward with the run - that's not off balance)
       const pv = P.parts.pelvis.body.linvel(), runLand = Math.hypot(pv.x, pv.z) > 1.5;
       const fwdOk = runLand ? LAND_RUN_LEAN : 0;
-      const landBack = lean.back < 0 ? Math.min(0, lean.back + fwdOk) : lean.back;
-      if (Math.hypot(landBack, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
+      const backOk = runLand && layer === 'walk' && !this.airMoved ? LAND_RUN_BACK : 0;
+      const landBack = lean.back < 0 ? Math.min(0, lean.back + fwdOk) : Math.max(0, lean.back - backOk);
+      // (and the one-footed take-off tips a running jump sideways a bit)
+      const landSide = Math.sign(lean.right) * Math.max(0, Math.abs(lean.right) - (backOk ? LAND_RUN_SIDE : 0));
+      if (Math.hypot(landBack, landSide) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
       this.landLooseMoved = this.airMoved;
       // (after moving in the air the hips count too - legs up, chest still
       // fairly upright is a scissor kick landing on your back - and it stays
@@ -1555,6 +1561,13 @@ export class BodyController {
         // easing any lean from the run-up out so you land on your feet.
         const lean = P.torsoLean(this.heading);
         P.steerSpin({ pitch: -AIR_UPRIGHT * lean.back, roll: -AIR_UPRIGHT * lean.right }, this.heading, Math.min(1, AIR_HOLD * dt));
+      } else if (layer === 'legs' && this.inJump && !this.airMoved) {
+        // R1 in the air: the take-off's small forward spin used to keep going
+        // and an R1 jumping volley (even R1 held with no stick) tipped onto
+        // his face (8/9 fell). Forward spin is stopped; tipping back (scissor
+        // shapes) is left alone - that's yours to land.
+        const sp = P.getSpin(this.heading);
+        if (sp.pitch < 0) P.steerSpin({ ...sp, pitch: 0 }, this.heading, Math.min(1, AIR_HOLD * dt));
       }
     } else {
       this.airSpin = null;

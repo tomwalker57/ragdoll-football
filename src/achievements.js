@@ -1,0 +1,50 @@
+// Achievements (user: "stuff like score first time three in a row on levels"),
+// shown on SETTINGS → ACHIEVEMENTS. main.js decides when each one is earned
+// and calls unlock(key); they're kept in localStorage.
+const KEY = 'ragdollFootball.achievements';
+
+export const ACHIEVEMENTS = [
+  // levels
+  { key: 'firstGoal', name: 'Off the mark', desc: 'Score your first goal' },
+  { key: 'hatTrick', name: 'Hat-trick', desc: 'Score three levels in a row first time (one run)' },
+  { key: 'fiveFirst', name: 'On fire', desc: 'Score five levels in a row first time (one run)' },
+  { key: 'perfectRun', name: 'Ten out of ten', desc: 'A 10-star run: every level first time' },
+  { key: 'allLevels', name: 'Full set', desc: 'Score all 10 levels' },
+  { key: 'overhead', name: 'Upside down', desc: 'Score level 4, the overhead kick' },
+  { key: 'jumpingHeader', name: 'Leap of faith', desc: 'Score level 8, the jumping header' },
+  { key: 'scissor', name: 'Scissors', desc: 'Score level 9, the scissor kick' },
+  { key: 'flyingVolley', name: 'Take off', desc: 'Score level 10, the flying volley' },
+  { key: 'hardLevel', name: 'No stabilisers', desc: 'Score a level on Hard' },
+  { key: 'hardHatTrick', name: 'Proper footballer', desc: 'Score three levels in a row first time on Hard' },
+  // how you scored
+  { key: 'header', name: 'Head first', desc: 'Score a header' },
+  { key: 'volley', name: 'Sweet volley', desc: 'Score a volley (foot, ball in the air, no bounce)' },
+  { key: 'rocket', name: 'Rocket', desc: 'Score a shot at 100 km/h or more' },
+  { key: 'longRange', name: 'From distance', desc: 'Score from 20 m or further out' },
+  { key: 'highFlyer', name: 'High flyer', desc: 'Score with both feet 0.5 m off the grass' },
+  { key: 'sliding', name: 'Get in there', desc: 'Score with a sliding or diving touch' },
+  { key: 'upsideDown', name: 'Showboat', desc: 'Score with your last touch made upside down' },
+  { key: 'streak5', name: 'In the zone', desc: 'Score five balls played in, in a row' },
+  // the rest
+  { key: 'warmup', name: 'Warmed up', desc: 'Finish the warm-up' },
+  { key: 'director', name: 'Director', desc: 'Save a replay' },
+  { key: 'record', name: 'Record breaker', desc: 'Set a record (RECORDS & STATS)' },
+];
+
+export class Achievements {
+  constructor() {
+    this.got = {};
+    try { this.got = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* fresh */ }
+  }
+  has(key) { return !!this.got[key]; }
+  get count() { return ACHIEVEMENTS.filter((a) => this.got[a.key]).length; }
+  // returns the achievement if it's new, else null
+  unlock(key) {
+    if (this.got[key]) return null;
+    const a = ACHIEVEMENTS.find((x) => x.key === key);
+    if (!a) return null;
+    this.got[key] = new Date().toISOString();
+    try { localStorage.setItem(KEY, JSON.stringify(this.got)); } catch { /* private mode */ }
+    return a;
+  }
+}

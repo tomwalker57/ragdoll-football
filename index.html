@@ -67,7 +67,7 @@
     #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
     #menu .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
-    #settings { top: 26%; min-width: 360px; }
+    #settings { top: 50%; transform: translate(-50%, -50%); min-width: 360px; max-width: 94vw; max-height: 96vh; box-sizing: border-box; }
     #settings .opt { font-size: 18px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #settings .opt b { color: #7dff9a; margin-left: 6px; }
     #settings .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
@@ -78,9 +78,11 @@
       #menu h1 { font-size: 21px; margin-bottom: 6px; }
       #menu .opt { font-size: 16px; padding: 4px 12px; margin: 3px 0; }
       #menu .opt small { font-size: 11px; }
-      #settings { top: 50%; transform: translate(-50%, -50%); }
+      #settings { padding: 10px 20px; }
+      #settings .opt { font-size: 16px; padding: 4px 12px; margin: 3px 0; }
+      #settings .opt small { font-size: 11px; }
     }
-    @media (max-height: 360px) { #menu .opt small { display: none; } }
+    @media (max-height: 360px) { #menu .opt small, #settings .opt small { display: none; } }
     #settings .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
     #records { top: 6%; width: min(860px, 94vw); max-height: 88vh; overflow-y: auto; box-sizing: border-box; }
     #records h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
@@ -119,6 +121,13 @@
     #howto p b { color: #ffd23a; }
     body.howto #hud, body.howto #mode, body.howto #hint, body.howto #level { display: none; }
     #replays { top: 12%; min-width: 420px; max-width: 90vw; }
+    #achievements { top: 8%; width: min(520px, 94vw); max-height: 86vh; overflow-y: auto; box-sizing: border-box; }
+    #achievements h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
+    #achievements h1 small { font-size: 14px; color: #ffd23a; letter-spacing: 0; }
+    #achievements .opt { font-size: 15px; font-weight: 700; padding: 5px 12px; margin: 3px 0; border-radius: 9px; opacity: 0.45; text-align: left; }
+    #achievements .opt small { display: block; font-size: 12px; font-weight: 600; opacity: 0.85; }
+    #achievements .opt.got { opacity: 0.9; color: #ffe27a; }
+    #achievements .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
     #settings h1, #replays h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
     #replays h1 small { font-size: 13px; opacity: 0.7; letter-spacing: 0; }
     #replays .opt { font-size: 16px; font-weight: 700; padding: 6px 12px; margin: 4px 0; border-radius: 10px; opacity: 0.55; text-align: left; }
@@ -195,7 +204,10 @@
   <div id="settings" class="panel off">
     <h1>SETTINGS</h1>
     <div class="opt" data-set="0">DIFFICULTY <b id="setDiff">Easy</b><small id="setDiffDesc"></small></div>
-    <div class="opt" data-set="1">HOW TO PLAY<small>every control and move · X to open</small></div>
+    <div class="opt" data-set="1">SOUND <b id="setVol">80%</b><small id="setVolDesc"></small></div>
+    <div class="opt" data-set="2">INSTANT REPLAYS <b id="setInst">On</b><small>after a goal, once you've finished celebrating · X skips it</small></div>
+    <div class="opt" data-set="3">ACHIEVEMENTS <b id="setAch">0</b><small>X to see them all</small></div>
+    <div class="opt" data-set="4">HOW TO PLAY<small>every control and move · X to open</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · ←→ change · ○ back</div>
   </div>
   <div id="records" class="panel off">
@@ -205,6 +217,11 @@
       <div id="statsBox"></div>
     </div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · △ copy to My Replays · ○ back</div>
+  </div>
+  <div id="achievements" class="panel off">
+    <h1>ACHIEVEMENTS <small id="achCount"></small></h1>
+    <div id="achList"></div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ scroll · ○ back</div>
   </div>
   <div id="warmup" class="panel off">
     <div class="wpart"></div><div class="wtitle"></div><div class="wcoach"></div><div class="whow"></div>
@@ -241,6 +258,7 @@
         <p><b>Warm-up</b> → skip · ← start again · ↑ back one</p>
         <h3>REPLAYS</h3>
         <p>X play / pause · ←→ skip (hold = scrub, paused = small steps) · ↑↓ speed · △ camera (incl. a free camera on the sticks) · □ make a video · R1 rename</p>
+        <p>After a goal an <b>instant replay</b> plays once you've finished celebrating - X skips it (Settings to turn it off)</p>
         <h3>TIPS</h3>
         <p>A straight planted leg can't swing - bend the knee (trigger) first, then swing.</p>
         <p>Volleys: get beside the ball, not under it. Headers: time the L1 flick to the ball arriving.</p>
