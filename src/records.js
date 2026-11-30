@@ -1,0 +1,114 @@
+// All-time stats and records (user: "a records page for our fastest ever,
+// highest ever... autosave replays so you can watch your very best of each
+// thing" + "start recording lots of stats: shot accuracy, conversion rates,
+// number of shots").
+// - Stats live in localStorage (small numbers).
+// - Each record keeps ONE replay, in its own IndexedDB database, separate
+//   from My Replays: beating the record overwrites it. The records page can
+//   copy it into My Replays to keep it for good.
+
+const STATS_KEY = 'ragdollFootball.stats';
+
+// Records that come with a replay. value(g) = the number from a counted goal
+// (g: { speed m/s, from m, touch: { part, ballY, feetY, air } }), or null if
+// that goal doesn't count for it.
+export const RECORDS = [
+  { key: 'fastest', name: 'Fastest goal', unit: 'km/h', fmt: (v) => `${Math.round(v)} km/h`, value: (g) => g.speed * 3.6 },
+  { key: 'longest', name: 'Longest-range goal', unit: 'm', fmt: (v) => `${v.toFixed(1)} m`, value: (g) => g.from },
+  { key: 'header', name: 'Fastest header', unit: 'km/h', fmt: (v) => `${Math.round(v)} km/h`, value: (g) => (g.touch.part === 'head' ? g.speed * 3.6 : null) },
+  { key: 'volley', name: 'Fastest volley', unit: 'km/h', fmt: (v) => `${Math.round(v)} km/h`,
+    value: (g) => (/^(foot|shin)/.test(g.touch.part) && g.touch.air ? g.speed * 3.6 : null) },
+  { key: 'highest', name: 'Highest strike', unit: 'm', fmt: (v) => `${v.toFixed(2)} m up`, value: (g) => (g.touch.ballY > 0.5 ? g.touch.ballY : null) },
+  { key: 'leap', name: 'Highest leap', unit: 'm', fmt: (v) => `feet ${v.toFixed(2)} m up`, value: (g) => (g.touch.feetY > 0.15 ? g.touch.feetY : null) },
+];
+
+const blank = () => ({
+  since: new Date().toISOString(),
+  played: 0,        // balls played in (deliveries)
+  touched: 0,       // ...that you got a touch on
+  touches: 0,       // all touches (free play too)
+  shots: 0,         // touches sending the ball towards goal
+  onTarget: 0,      // ...that would have gone in (goal or keeper save)
+  goals: 0,
+  headers: 0, volleys: 0, others: 0,   // goals by how
+  saved: 0,         // keeper saves against you
+  streak: 0, bestStreak: 0,            // deliveries scored in a row
+  seconds: 0,       // time played (levels + free play), real s
+  byDelivery: {},   // name -> { played, goals }
+  records: {},      // key -> { value, date, title, sub }
+});
+
+export class Stats {
+  constructor() {
+    this.s = blank();
+    try { this.s = { ...this.s, ...JSON.parse(localStorage.getItem(STATS_KEY) || '{}') }; } catch { /* fresh */ }
+    this.dirty = false; this.saveIn = 0;
+  }
+  save() { try { localStorage.setItem(STATS_KEY, JSON.stringify(this.s)); } catch { /* private mode */ } this.dirty = false; }
+  // (writes are batched - called every frame)
+  tick(dt, playing) {
+    if (playing) { this.s.seconds += dt; this.dirty = true; }
+    if (this.dirty && (this.saveIn -= dt) <= 0) { this.saveIn = 2; this.save(); }
+  }
+  bump(field, n = 1) { this.s[field] += n; this.dirty = true; }
+  delivery(name) { return (this.s.byDelivery[name] ??= { played: 0, goals: 0 }); }
+  played(name, prevScored) {
+    // (a delivery that ended without a goal breaks the streak)
+    if (prevScored === false) this.s.streak = 0;
+    this.s.played++; this.delivery(name).played++; this.dirty = true;
+  }
+  goal(name, touch, delivered) {
+    const s = this.s;
+    s.goals++;
+    if (touch?.part === 'head') s.headers++; else if (touch && /^(foot|shin)/.test(touch.part) && touch.air) s.volleys++; else s.others++;
+    if (delivered) { this.delivery(name).goals++; s.streak++; s.bestStreak = Math.max(s.bestStreak, s.streak); }
+    this.dirty = true;
+  }
+  // which records this goal beats (and sets them)
+  checkRecords(g, title, sub) {
+    const broken = [];
+    for (const r of RECORDS) {
+      const v = g.touch ? r.value(g) : null;
+      if (v == null || !(v > 0)) continue;
+      const old = this.s.records[r.key];
+      if (old && old.value >= v) continue;
+      this.s.records[r.key] = { value: v, date: new Date().toISOString(), title, sub };
+      broken.push({ rec: r, value: v, old: old?.value ?? null });
+    }
+    if (broken.length) this.save();
+    return broken;
+  }
+  reset() { this.s = blank(); this.save(); }
+}
+
+// ---------- record replays (own database, one per record) ----------
+let dbP = null;
+function db() {
+  dbP ??= new Promise((resolve, reject) => {
+    const r = indexedDB.open('ragdollFootballRecords', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('records', { keyPath: 'key' });
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  return dbP;
+}
+const done = (tx) => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+export async function saveRecordReplay(key, meta, data) {
+  const d = await db();
+  const tx = d.transaction('records', 'readwrite');
+  tx.objectStore('records').put({ key, meta, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) });
+  await done(tx);
+}
+// key -> meta (no frames), for the list
+export async function listRecordReplays() {
+  const d = await db();
+  const all = await req(d.transaction('records').objectStore('records').getAll());
+  return Object.fromEntries(all.map((r) => [r.key, r.meta]));
+}
+export async function loadRecordReplay(key) {
+  const d = await db();
+  const r = await req(d.transaction('records').objectStore('records').get(key));
+  return r ? { meta: r.meta, data: new Float32Array(r.data) } : null;
+}
