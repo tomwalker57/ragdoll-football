@@ -12,6 +12,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
+import { WarmUp, STEPS, makeCone } from './warmup.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -61,9 +62,10 @@ function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
 }
 
 // ---------- pitch ----------
+let venue;   // { stadium, training } groups (scenery.js)
 {
   // grass, net, stands, sky... (looks only - see scenery.js)
-  buildScenery(scene, renderer, { goalZ: GOAL_Z, goalHalfW: GOAL_HALF_W, goalH: GOAL_H, netDepth: 2 });
+  venue = buildScenery(scene, renderer, { goalZ: GOAL_Z, goalHalfW: GOAL_HALF_W, goalH: GOAL_H, netDepth: 2 });
   fixedBox(40, 0.1, 40, 0, -0.1, 0);
 
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -184,7 +186,9 @@ let progress = { unlocked: 1, level: 1, bestRun: 0 };
 try { progress = { ...progress, ...JSON.parse(localStorage.getItem(LEVELS_KEY) || '{}') }; } catch { /* fresh start */ }
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 let gameMode = 'menu';     // 'menu' | 'levels' | 'free'
-let menuSel = 0;          // menu: 0 = levels, 1 = free play
+const MENU = ['warmup', 'levels', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const WARMUP_KEY = 'ragdollFootball.warmupDone';
+let menuSel = localStorage.getItem(WARMUP_KEY) ? 1 : 0;   // new players start on the WARM-UP
 let levelResult = null;    // levels: { scored, title, sub } once an attempt is over
 let resultIn = -1;
 let freeGoalAt = -1, freeStill = 0;
@@ -203,12 +207,14 @@ function startLevel(n) {
   progress.level = n; saveProgress();
   deliveries.index = n - 1;
   levelResult = null; resultIn = -1;
+  applyDifficulty(); ball.mesh.visible = true;   // (after the warm-up: no keeper / help there)
   crossIn(LEVEL_READY);
   if (!simulating) showToast(`Level ${n}: ${deliveries.situation.name}`, deliveries.situation.desc);
 }
 function startFree() {
   gameMode = 'free';
   levelResult = null;
+  applyDifficulty(); ball.mesh.visible = true;
   player.reset(); controller.reset(); keeper.reset();
   movement.momentum = 0; movement.amp = 0;
   ballToFeet();
@@ -356,6 +362,52 @@ function makeClip(start, end) {
   return { data, meta: { date: new Date().toISOString(), frames: clip.frames - back, stride: recorder.stride, objects: replayObjects.length,
     ballIndex: BALL_INDEX, keeperOn: keeper.on, goalZ: GOAL_Z } };
 }
+// ---------- WARM-UP (warmup.js): guided training on the training ground ----------
+const warmCone = makeCone(scene);
+const warm = new WarmUp({
+  player, controller, ball, deliveries, raw: null,
+  goals: () => goals,
+  touchPart: () => ballTouchesPlayer(),
+  showCone: (at) => { warmCone.position.set(at.x, 0, at.z); warmCone.visible = true; },
+  hideCone: () => { warmCone.visible = false; },
+  parkBall: () => { deliveries.clear(); deliveries.attempt = null; launchIn = -1; ball.place(-30, BALL_R, 12); ball.mesh.visible = false; },
+  ballToFeet: () => { ball.mesh.visible = true; ballToFeet(); },
+  playIn: (name) => { ball.mesh.visible = true; deliveries.index = Math.max(0, SITUATIONS.findIndex((x) => x.name === name)); crossIn(0.8); },
+});
+function startWarmup(i = 0) {
+  gameMode = 'warmup';
+  levelResult = null;
+  player.reset(); controller.reset(); keeper.reset();
+  controller.heading = 0; movement.momentum = 0; movement.amp = 0;
+  keeper.setLevel(0);           // (no keeper, and all the help, in training)
+  deliveries.easy = true;
+  warm.start(i);
+}
+const warmEl = document.getElementById('warmup'), [warmPartEl, warmTitleEl, warmCoachEl, warmHowEl, warmTrackEl, warmKeysEl] = warmEl.children;
+const warmFillEl = warmTrackEl.firstElementChild;
+let warmShown = '';
+function drawWarmup() {
+  warmEl.classList.toggle('off', gameMode !== 'warmup');
+  if (gameMode !== 'warmup') return;
+  if (warm.finished) {
+    if (!localStorage.getItem(WARMUP_KEY)) localStorage.setItem(WARMUP_KEY, '1');
+    setText(warmPartEl, `WARM-UP · ${STEPS.length} / ${STEPS.length}`); setText(warmTitleEl, 'Warmed up!');
+    setText(warmCoachEl, "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
+    warmFillEl.style.width = '100%'; setText(warmKeysEl, '→ go to the LEVELS · ← warm up again · Options menu');
+    warmEl.classList.add('done');
+    return;
+  }
+  warmEl.classList.remove('done');
+  const st = warm.step, v = warm.v, ok = warm.doneT >= 0;
+  setText(warmPartEl, `WARM-UP ${warm.i + 1} / ${STEPS.length} · ${st.part}`);
+  setText(warmTitleEl, ok ? `✓ ${st.title}` : st.title + (v.count ? `  ${v.count}` : ''));
+  setText(warmCoachEl, ok ? ['Lovely.', 'Nice one.', 'Good.', 'Spot on.', 'Great stuff.'][warm.i % 5] : st.coach);
+  setText(warmHowEl, st.how);
+  warmFillEl.style.width = `${Math.round((ok ? 1 : v.prog ?? 0) * 100)}%`;
+  warmEl.classList.toggle('ok', ok);
+  setText(warmKeysEl, '→ skip · ← start again · ↑ back one · Share hides the controls');
+}
+
 // (user: nothing is stored unless you ask - "a save replay button after a
 // sequence, score or miss, that saves the most recent thing that happened")
 function goalForReplay() { lastResult = 'GOAL'; }
@@ -489,7 +541,7 @@ function openRecords() {
   listRecordReplays().then((m) => { recordMetas = m; }).catch((e) => console.warn('records unavailable', e));
 }
 async function recordsInput(P) {
-  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 3; return; }
+  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('records'); return; }
   if (P.dUp || P.dDown) recordSel = (recordSel + (P.dDown ? 1 : -1) + RECORDS.length) % RECORDS.length;
   const rec = RECORDS[recordSel];
   if (!(P.confirm || P.cross || P.getUp)) return;
@@ -512,7 +564,7 @@ function replaysInput(P) {
     return;
   }
   if (gameMode === 'replays') {
-    if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 2; return; }
+    if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('replays'); return; }
     if (P.rename && replayList[replaySel]) { openRename(replayList[replaySel]); return; }
     if (P.dUp || P.dDown) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.dDown ? 1 : -1))); replayDelArm = null; }
     const m = replayList[replaySel];
@@ -594,13 +646,17 @@ function physicsStep(s) {
   }
   if (gameMode === 'levels') levelStep(STEP);
   else if (gameMode === 'free') freePlayStep(STEP);
+  else if (gameMode === 'warmup') {
+    if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
+    warm.ctx.raw = s; warm.update(STEP);
+  }
 }
 
 // ---------- HUD ----------
 const hud = document.getElementById('hud');
 const hintEl = document.getElementById('hint');
 const modeEl = document.getElementById('mode');
-let showControls = true;
+const controlsShown = { warmup: true, play: false };   // Share toggles (per warm-up / play)
 // ---------- settings (menu → SETTINGS; user: no difficulty / speed buttons in
 // play - they got changed by accident). Difficulty sets the help (easy-mode
 // flight line, slow-mo, aim help), the keeper and the game speed; each
@@ -624,8 +680,9 @@ function applyDifficulty() {
 applyDifficulty();
 let settingsSel = 0;   // 0 = difficulty, 1 = game speed
 function settingsInput(P) {
-  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 4; return; }
-  if (P.dUp || P.dDown) settingsSel = 1 - settingsSel;
+  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('settings'); return; }
+  if (P.dUp || P.dDown) settingsSel = (settingsSel + (P.dDown ? 1 : -1) + 3) % 3;
+  if (settingsSel === 2) { if (P.confirm || P.dRight) { gameMode = 'howto'; howtoEl.scrollTop = 0; } return; }   // HOW TO PLAY
   const step = (P.dRight || P.confirm ? 1 : 0) - (P.dLeft ? 1 : 0);
   if (!step) return;
   if (settingsSel === 0) {
@@ -642,6 +699,7 @@ const speedEl = document.getElementById('speed');
 const goalsEl = document.getElementById('goals');
 const deliveryEl = document.getElementById('delivery');
 const easyEl = document.getElementById('easy');
+const howtoEl = document.getElementById('howto');
 const settingsEl = document.getElementById('settings'), settingsOpts = [...settingsEl.querySelectorAll('.opt')];
 const setDiffEl = document.getElementById('setDiff'), setDiffDescEl = document.getElementById('setDiffDesc'), setSpeedEl = document.getElementById('setSpeed');
 const menuSettingsEl = document.getElementById('menuSettings');
@@ -715,6 +773,8 @@ function drawHud(s, dt) {
   }
   // settings
   settingsEl.classList.toggle('off', gameMode !== 'settings');
+  howtoEl.classList.toggle('off', gameMode !== 'howto');
+  document.body.classList.toggle('howto', gameMode === 'howto');
   if (gameMode === 'settings') {
     const d = DIFFICULTIES[settings.difficulty];
     setText(setDiffEl, d.name); setText(setDiffDescEl, d.desc);
@@ -773,11 +833,15 @@ function drawHud(s, dt) {
     setText(levelK, (canNext() ? '← play again · → next level' : '← try again') + ' · ↓ save replay');
   }
   setText(easyEl, DIFFICULTIES[settings.difficulty].name);
-  hud.classList.toggle('hidden', !showControls);
-  for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
+  hud.classList.toggle('hidden', !controlsShown[gameMode === 'warmup' ? 'warmup' : 'play']);
+  document.body.classList.toggle('warmup', gameMode === 'warmup');
+  drawWarmup();
+  // (warm-up: the controls the current task needs are outlined)
+  const want = gameMode === 'warmup' && !warm.finished ? warm.step.layer : null;
+  for (const sec of sections) { sec.classList.toggle('active', sec.dataset.layer === controller.layer); sec.classList.toggle('want', sec.dataset.layer === want); }
   const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
   if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
-  const hint = hints.update(s, dt);
+  const hint = gameMode === 'warmup' ? '' : hints.update(s, dt);   // (the warm-up card does the teaching)
   if (hintEl.textContent !== hint) hintEl.textContent = hint;
 }
 
@@ -840,18 +904,34 @@ function frame() {
   // Options: the menu (levels / free play / replays)
   const inReplays = gameMode === 'replays' || gameMode === 'replay';
   stats.tick(dt, gameMode === 'levels' || gameMode === 'free');
-  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records') {
-    if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = lastMode === 'free' ? 1 : 0; }
+  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto') {
+    if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = Math.max(0, MENU.indexOf(lastMode)); }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
   if (gameMode === 'menu') {
     // (the menu has the controls: the player just stands)
-    if (s.pressed.dUp || s.pressed.dDown) menuSel = (menuSel + (s.pressed.dDown ? 1 : -1) + 5) % 5;
+    if (s.pressed.dUp || s.pressed.dDown) menuSel = (menuSel + (s.pressed.dDown ? 1 : -1) + MENU.length) % MENU.length;
     if (s.pressed.confirm || s.pressed.cross) {
-      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else if (menuSel === 1) startFree();
-      else if (menuSel === 2) openReplays(); else if (menuSel === 3) openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
+      const opt = MENU[menuSel];
+      if (opt === 'warmup') startWarmup();
+      else if (opt === 'levels') { gameMode = 'levels'; startLevel(progress.level); } else if (opt === 'free') startFree();
+      else if (opt === 'replays') openReplays(); else if (opt === 'records') openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
     }
     Object.assign(s, blankInput());
+  } else if (gameMode === 'howto') {
+    if (s.pressed.reset || s.pressed.ballFeet) gameMode = 'settings';
+    if (s.pressed.dUp || s.pressed.dDown) howtoEl.scrollTop += s.pressed.dDown ? 120 : -120;
+    Object.assign(s, blankInput());
+  } else if (gameMode === 'warmup') {
+    // D-pad: → skip this one · ← start it again · ↑ back one (done: → LEVELS, ← again)
+    if (warm.finished) {
+      if (s.pressed.dRight) { gameMode = 'levels'; startLevel(progress.level); }
+      if (s.pressed.dLeft) startWarmup();
+    } else {
+      if (s.pressed.dRight) warm.next();
+      if (s.pressed.dLeft) warm.begin();
+      if (s.pressed.dUp) warm.start(warm.i - 1);
+    }
   } else if (inReplays) {
     replaysInput(s.pressed);
     Object.assign(s, blankInput());
@@ -880,7 +960,12 @@ function frame() {
       showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · ← to play it in`);
     }
   }
-  if (s.pressed.toggleHelp) showControls = !showControls;
+  // Share: the controls panel (shown in the warm-up, hidden in levels / free
+  // play unless you ask - user)
+  if (s.pressed.toggleHelp) { const k = gameMode === 'warmup' ? 'warmup' : 'play'; controlsShown[k] = !controlsShown[k]; }
+  // the warm-up is on the training ground, everything else in the stadium
+  const training = gameMode === 'warmup' || (gameMode === 'menu' && lastMode === 'warmup');
+  if (venue.training.visible !== training) { venue.training.visible = training; venue.stadium.visible = !training; }
 
   if (simulating || window.game?.paused || gameMode === 'replay') acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {
@@ -961,7 +1046,7 @@ window.game = {
   player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS,
   get goals() { return goals; },
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
-  progress, startLevel, startFree, get levelResult() { return levelResult; },
+  progress, startLevel, startFree, get levelResult() { return levelResult; }, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },

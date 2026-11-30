@@ -112,6 +112,10 @@ function skyTexture() {
 }
 
 export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDepth }) {
+  // stadium-only things (boards, stands, floodlights) go in their own group, so
+  // the warm-up can be on a plain training ground instead (see trainingGround)
+  const stadium = new THREE.Group();
+  scene.add(stadium);
   // ---- sky ----
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(450, 32, 16),
@@ -202,7 +206,7 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
       0, 0, 0, 0, 0, 0].map((_, i) => (i === 4 ? new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }) : new THREE.MeshStandardMaterial({ color: 0x222222 }))));
     m.position.set(x, 0.45, z); m.rotation.y = ry;
     m.castShadow = true;
-    scene.add(m);
+    stadium.add(m);
   };
   const behind = goalZ - 4.5;
   board(PITCH_HALF_W * 2 + 6, 0, behind, 0);
@@ -229,7 +233,7 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
     const roof = new THREE.Mesh(new THREE.BoxGeometry(len, 0.4, DEPTH * 0.75), roofMat);
     roof.position.set(0, FRONT + RISE + 6, -DEPTH + DEPTH * 0.375); roof.rotation.x = -0.06; grp.add(roof);
     grp.position.set(x, 0, z); grp.rotation.y = ry;
-    scene.add(grp);
+    stadium.add(grp);
   };
   stand(PITCH_HALF_W * 2 + 20, 0, goalZ - 9, 0);                                  // behind the goal
   for (const s of [-1, 1]) stand(HALF_LEN * 2 + 30, s * (PITCH_HALF_W + 8), goalZ + HALF_LEN, -s * Math.PI / 2); // sides
@@ -241,10 +245,62 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
   for (const [x, z] of [[-1, goalZ - 14], [1, goalZ - 14], [-1, goalZ + HALF_LEN * 2 + 14], [1, goalZ + HALF_LEN * 2 + 14]]) {
     const px = x * (PITCH_HALF_W + 20);
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 42, 10), towerMat);
-    tower.position.set(px, 21, z); scene.add(tower);
+    tower.position.set(px, 21, z); stadium.add(tower);
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(7, 4, 0.6), lampMat);
     lamp.position.set(px, 43, z);
     lamp.lookAt(0, 0, goalZ + 20);
-    scene.add(lamp);
+    stadium.add(lamp);
   }
+  const training = trainingGround(goalZ);
+  training.visible = false;
+  scene.add(training);
+  return { stadium, training };
+}
+
+// A plain training ground (the warm-up): a low fence round the pitch, a tree
+// line, a little clubhouse, a bench and some poles / cones lying about.
+function trainingGround(goalZ) {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.9 });
+  const rail = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.6 });
+  // low rail fence
+  const fence = (len, x, z, ry) => {
+    const f = new THREE.Group();
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.06), rail); bar.position.y = 1.0; f.add(bar);
+    const bar2 = bar.clone(); bar2.position.y = 0.55; f.add(bar2);
+    for (let a = -len / 2; a <= len / 2 + 0.01; a += 3) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.1, 0.1), rail); post.position.set(a, 0.55, 0); f.add(post);
+    }
+    f.position.set(x, 0, z); f.rotation.y = ry; f.traverse((m) => { m.castShadow = true; });
+    g.add(f);
+  };
+  fence(PITCH_HALF_W * 2 + 8, 0, goalZ - 6, 0);
+  for (const s of [-1, 1]) fence(HALF_LEN + 12, s * (PITCH_HALF_W + 4), goalZ + HALF_LEN / 2 + 1, Math.PI / 2);
+  // tree line (simple trunks + round crowns), deterministic spacing
+  const trunk = new THREE.MeshStandardMaterial({ color: 0x5b4330, roughness: 1 });
+  const leaf = [0x2f6b2f, 0x3a7a35, 0x2a5e2c].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  const tree = (x, z, h) => {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, h * 0.45, 8), trunk); t.position.set(x, h * 0.22, z); g.add(t);
+    const c = new THREE.Mesh(new THREE.SphereGeometry(h * 0.32, 12, 10), leaf[Math.abs(Math.round(x * 7 + z * 3)) % 3]);
+    c.position.set(x, h * 0.62, z); c.scale.y = 1.25; g.add(c);
+  };
+  for (let x = -70; x <= 70; x += 6.5) tree(x + ((x * 13) % 3), goalZ - 22 - ((x * 7) % 5), 9 + ((x * 3) % 4));
+  for (const s of [-1, 1]) for (let z = goalZ - 15; z <= goalZ + 90; z += 7) tree(s * (PITCH_HALF_W + 22 + ((z * 5) % 6)), z, 8 + ((z * 11) % 5));
+  // clubhouse + bench by the touchline
+  const house = new THREE.Mesh(new THREE.BoxGeometry(12, 4, 7), new THREE.MeshStandardMaterial({ color: 0xd9cfbf, roughness: 0.9 }));
+  house.position.set(-(PITCH_HALF_W + 13), 2, goalZ + 12); house.castShadow = true; g.add(house);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(13, 0.4, 8), new THREE.MeshStandardMaterial({ color: 0x8b3a32, roughness: 0.8 }));
+  roof.position.set(-(PITCH_HALF_W + 13), 4.2, goalZ + 12); g.add(roof);
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(4, 0.12, 0.5), wood); bench.position.set(-(PITCH_HALF_W + 2), 0.5, goalZ + 14); g.add(bench);
+  for (const a of [-1.8, 1.8]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.45), wood); l.position.set(-(PITCH_HALF_W + 2) + a, 0.25, goalZ + 14); g.add(l); }
+  // a few training poles and cones lying about
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.5 });
+  for (const [x, z] of [[-14, goalZ + 22], [-12, goalZ + 24], [-10, goalZ + 22], [-8, goalZ + 24]]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 8), poleMat); p.position.set(x, 0.8, z); p.castShadow = true; g.add(p);
+  }
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.6 });
+  for (const [x, z] of [[14, goalZ + 20], [15, goalZ + 21], [16, goalZ + 20], [15, goalZ + 23]]) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.3, 12), coneMat); c.position.set(x, 0.15, z); c.castShadow = true; g.add(c);
+  }
+  return g;
 }

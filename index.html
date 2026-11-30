@@ -40,6 +40,7 @@
     .sec.body  { border-color: #a86fe0; }
     .sec.walk  { border-color: #4cbf63; }
     .sec.active { opacity: 1; background: rgba(255,255,255,0.08); }
+    .sec.want { opacity: 1; outline: 2px dashed #ffd23a; outline-offset: 2px; }
     #hud .small { font-size: 11.5px; opacity: 0.75; }
     #hud.hidden #controls { display: none; }
     #mode {
@@ -82,6 +83,27 @@
     #statsBox .r { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08); }
     #statsBox .r b { color: #7dff9a; }
     #statsBox h3 { margin: 8px 0 2px; font-size: 12px; letter-spacing: 0.08em; opacity: 0.75; }
+    #warmup { bottom: 18px; top: auto; width: min(620px, 92vw); box-sizing: border-box; padding: 12px 22px; border: 2px solid rgba(255,210,58,0.6); }
+    #warmup .wpart { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; color: #ffd23a; }
+    #warmup .wtitle { font-size: 24px; font-weight: 800; margin: 2px 0; }
+    #warmup .wcoach { font-size: 16px; font-weight: 600; font-style: italic; opacity: 0.95; }
+    #warmup .whow { font-size: 14.5px; font-weight: 700; margin-top: 6px; color: #9fe6ff; }
+    #warmup .track { height: 6px; background: rgba(255,255,255,0.2); border-radius: 3px; margin: 8px 0 6px; overflow: hidden; }
+    #warmup .wfill { height: 100%; width: 0; background: #ffd23a; transition: width 0.15s; }
+    #warmup .wkeys { font-size: 12px; opacity: 0.7; }
+    #warmup.ok, #warmup.done { border-color: #4cbf63; }
+    #warmup.ok .wtitle, #warmup.done .wtitle { color: #7dff9a; }
+    #warmup.ok .wfill, #warmup.done .wfill { background: #4cbf63; }
+    body.warmup #status, body.warmup #hint { display: none; }
+    #howto { top: 4%; width: min(900px, 95vw); max-height: 90vh; overflow-y: auto; box-sizing: border-box; text-align: left; }
+    #howto h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: 0.08em; text-align: center; }
+    #howto .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    #howto h3 { margin: 10px 0 4px; font-size: 13px; letter-spacing: 0.08em; padding-left: 8px; border-left: 4px solid rgba(255,255,255,0.4); }
+    #howto h3 span { font-weight: 600; opacity: 0.7; letter-spacing: 0; }
+    #howto h3.walk { border-color: #4cbf63; } #howto h3.legs { border-color: #9aa4b2; } #howto h3.body { border-color: #a86fe0; }
+    #howto p { margin: 3px 0; font-size: 13px; line-height: 1.4; opacity: 0.92; }
+    #howto p b { color: #ffd23a; }
+    body.howto #hud, body.howto #mode, body.howto #hint, body.howto #level { display: none; }
     #replays { top: 12%; min-width: 420px; max-width: 90vw; }
     #settings h1, #replays h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
     #replays h1 small { font-size: 13px; opacity: 0.7; letter-spacing: 0; }
@@ -148,17 +170,19 @@
   </div>
   <div id="menu" class="panel">
     <h1>RAGDOLL FOOTBALL</h1>
-    <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
-    <div class="opt" data-opt="1">FREE PLAY<small>ball at your feet · any delivery with □</small></div>
-    <div class="opt" data-opt="2">MY REPLAYS<small id="menuReplays">D-pad ↓ saves the last go as a replay</small></div>
-    <div class="opt" data-opt="3">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
-    <div class="opt" data-opt="4">SETTINGS<small id="menuSettings">difficulty · game speed</small></div>
+    <div class="opt sel" data-opt="0">WARM-UP<small>training: learn the moves, step by step</small></div>
+    <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
+    <div class="opt" data-opt="2">FREE PLAY<small>ball at your feet · any delivery with D-pad ←</small></div>
+    <div class="opt" data-opt="3">MY REPLAYS<small id="menuReplays">D-pad ↓ saves the last go as a replay</small></div>
+    <div class="opt" data-opt="4">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
+    <div class="opt" data-opt="5">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
   </div>
   <div id="settings" class="panel off">
     <h1>SETTINGS</h1>
     <div class="opt" data-set="0">DIFFICULTY <b id="setDiff">Easy</b><small id="setDiffDesc"></small></div>
     <div class="opt" data-set="1">GAME SPEED <b id="setSpeed">50%</b><small>for this difficulty</small></div>
+    <div class="opt" data-set="2">HOW TO PLAY<small>every control and move · X to open</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · ←→ change · ○ back</div>
   </div>
   <div id="records" class="panel off">
@@ -168,6 +192,50 @@
       <div id="statsBox"></div>
     </div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · △ copy to My Replays · ○ back</div>
+  </div>
+  <div id="warmup" class="panel off">
+    <div class="wpart"></div><div class="wtitle"></div><div class="wcoach"></div><div class="whow"></div>
+    <div class="track"><div class="wfill"></div></div><div class="wkeys"></div>
+  </div>
+  <div id="howto" class="panel off">
+    <h1>HOW TO PLAY</h1>
+    <div class="cols">
+      <div>
+        <h3 class="walk">MOVE <span>(no button held)</span></h3>
+        <p><b>L stick</b> run - push further to jog, keep it pushed straight to build up to a sprint</p>
+        <p><b>R stick</b> the way you face (up = goal, down = camera) - run one way facing another</p>
+        <p><b>R2 / L2</b> kick with the right / left foot - hold longer or squeeze hard for power, let go to kick. Right stick while kicking on the run = aim</p>
+        <p><b>X</b> jump - hold longer to jump higher. Hold it to squat; moving slowly with it held = a low shuffle, then lean (L1) to spring that way</p>
+        <h3 class="legs">LEGS <span>hold R1</span></h3>
+        <p><b>L / R stick</b> move your left / right leg: up = swing it forward, out = open the hip (side volleys), down = behind you</p>
+        <p><b>L2 / R2</b> bend that knee - let go to snap it straight (a kick). Let go while swinging the stick = a full volley</p>
+        <p>Set a leg, then add L1 to lean - raise a leg and lean back = overhead kick</p>
+        <h3 class="body">BODY <span>hold L1</span></h3>
+        <p><b>L stick</b> lean your whole body - too far and you go over. Lean + X = a diving jump that way</p>
+        <p><b>R stick</b> header: chest and neck. A quick flick is a harder header</p>
+        <p><b>Running + L1</b> stick forward = dive, back = slide, to the side = go down sideways, centre = run on</p>
+        <p><b>In the air</b> L stick turns you (front / back flips, rolls), R stick up = tuck to spin faster</p>
+      </div>
+      <div>
+        <h3>EVERYWHERE</h3>
+        <p><b>△</b> get up when you're down</p>
+        <p><b>R3 + R stick</b> swing the camera round · click R3 = camera back</p>
+        <p><b>Share</b> show / hide the controls panel</p>
+        <p><b>Options</b> the menu</p>
+        <h3>D-PAD (game controls)</h3>
+        <p><b>Levels</b> ← play again · → next level · ↑ previous level · ↓ save replay</p>
+        <p><b>Free play</b> ← play the delivery in · ↑ pick the delivery · → ball at your feet · ↓ save replay</p>
+        <p><b>Warm-up</b> → skip · ← start again · ↑ back one</p>
+        <h3>REPLAYS</h3>
+        <p>X play / pause · ←→ skip (hold = scrub, paused = small steps) · ↑↓ speed · △ camera (incl. a free camera on the sticks) · □ make a video · R1 rename</p>
+        <h3>TIPS</h3>
+        <p>A straight planted leg can't swing - bend the knee (trigger) first, then swing.</p>
+        <p>Volleys: get beside the ball, not under it. Headers: time the L1 flick to the ball arriving.</p>
+        <p>Levels 8-10 need the right part of you, feet off the grass, before the ball bounces.</p>
+        <p>Easy / Medium difficulty draw the ball's flight and slow time as it arrives.</p>
+      </div>
+    </div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ scroll · ○ back</div>
   </div>
   <div id="replays" class="panel off">
     <h1>MY REPLAYS <small id="replaysCount"></small></h1>
