@@ -83,11 +83,14 @@
     #statsBox .r { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08); }
     #statsBox .r b { color: #7dff9a; }
     #statsBox h3 { margin: 8px 0 2px; font-size: 12px; letter-spacing: 0.08em; opacity: 0.75; }
-    #warmup { bottom: 18px; top: auto; width: min(620px, 92vw); box-sizing: border-box; padding: 12px 22px; border: 2px solid rgba(255,210,58,0.6); }
+    /* (on the right, out of the way of his feet and the ball - user) */
+    #warmup { top: 12px; right: 12px; left: auto; transform: none; width: min(330px, 40vw); box-sizing: border-box; padding: 12px 16px;
+              text-align: left; border: 2px solid rgba(255,210,58,0.6); }
+    #warmup .wcoach.note { color: #ffd23a; font-style: normal; }
     #warmup .wpart { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; color: #ffd23a; }
-    #warmup .wtitle { font-size: 24px; font-weight: 800; margin: 2px 0; }
-    #warmup .wcoach { font-size: 16px; font-weight: 600; font-style: italic; opacity: 0.95; }
-    #warmup .whow { font-size: 14.5px; font-weight: 700; margin-top: 6px; color: #9fe6ff; }
+    #warmup .wtitle { font-size: 21px; font-weight: 800; margin: 2px 0; }
+    #warmup .wcoach { font-size: 14.5px; font-weight: 600; font-style: italic; opacity: 0.95; }
+    #warmup .whow { font-size: 13.5px; font-weight: 700; margin-top: 6px; color: #9fe6ff; }
     #warmup .track { height: 6px; background: rgba(255,255,255,0.2); border-radius: 3px; margin: 8px 0 6px; overflow: hidden; }
     #warmup .wfill { height: 100%; width: 0; background: #ffd23a; transition: width 0.15s; }
     #warmup .wkeys { font-size: 12px; opacity: 0.7; }

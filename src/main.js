@@ -12,7 +12,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
-import { WarmUp, STEPS, makeCone } from './warmup.js';
+import { WarmUp, STEPS, makeCone, makeHurdle } from './warmup.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -363,13 +363,15 @@ function makeClip(start, end) {
     ballIndex: BALL_INDEX, keeperOn: keeper.on, goalZ: GOAL_Z } };
 }
 // ---------- WARM-UP (warmup.js): guided training on the training ground ----------
-const warmCone = makeCone(scene);
+const warmCone = makeCone(scene), warmHurdle = makeHurdle(scene);
 const warm = new WarmUp({
   player, controller, ball, deliveries, raw: null,
   goals: () => goals,
   touchPart: () => ballTouchesPlayer(),
   showCone: (at) => { warmCone.position.set(at.x, 0, at.z); warmCone.visible = true; },
   hideCone: () => { warmCone.visible = false; },
+  showHurdle: (at, h) => warmHurdle.show(at, h),
+  hideHurdle: () => { warmHurdle.visible = false; },
   parkBall: () => { deliveries.clear(); deliveries.attempt = null; launchIn = -1; ball.place(-30, BALL_R, 12); ball.mesh.visible = false; },
   ballToFeet: () => { ball.mesh.visible = true; ballToFeet(); },
   playIn: (name) => { ball.mesh.visible = true; deliveries.index = Math.max(0, SITUATIONS.findIndex((x) => x.name === name)); crossIn(0.8); },
@@ -401,7 +403,8 @@ function drawWarmup() {
   const st = warm.step, v = warm.v, ok = warm.doneT >= 0;
   setText(warmPartEl, `WARM-UP ${warm.i + 1} / ${STEPS.length} · ${st.part}`);
   setText(warmTitleEl, ok ? `✓ ${st.title}` : st.title + (v.count ? `  ${v.count}` : ''));
-  setText(warmCoachEl, ok ? ['Lovely.', 'Nice one.', 'Good.', 'Spot on.', 'Great stuff.'][warm.i % 5] : st.coach);
+  setText(warmCoachEl, ok ? ['Lovely.', 'Nice one.', 'Good.', 'Spot on.', 'Great stuff.'][warm.i % 5] : v.msg ?? st.coach);
+  warmCoachEl.classList.toggle('note', !ok && !!v.msg);
   setText(warmHowEl, st.how);
   warmFillEl.style.width = `${Math.round((ok ? 1 : v.prog ?? 0) * 100)}%`;
   warmEl.classList.toggle('ok', ok);
@@ -597,11 +600,17 @@ function replaysInput(P) {
 // Is the ball in contact with any part of the player right now?
 // (returns the part touching it - 'head', 'footL'... - or null)
 const playerColliders = new Map(Object.entries(player.parts).map(([name, p]) => [p.collider.handle, name]));
+// (hands and arms don't count - user: "I don't want handballs to count since
+// you have no control over them": a header that brushes the hand first is
+// still a header, and a ball touched only by an arm wasn't touched)
+const isArm = (part) => /Arm/.test(part);
 function ballTouchesPlayer() {
   let hit = null;
   world.contactPairsWith(ball.collider, (other) => {
     if (hit || !playerColliders.has(other.handle)) return;
-    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = playerColliders.get(other.handle); });
+    const part = playerColliders.get(other.handle);
+    if (isArm(part)) return;
+    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = part; });
   });
   return hit;
 }
