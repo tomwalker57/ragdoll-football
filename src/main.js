@@ -10,6 +10,7 @@ import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS } from './deliveries.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { buildScenery } from './scenery.js';
+import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, startVideo, videoType } from './replay.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -123,10 +124,12 @@ function checkGoal(dt) {
     // (a delivery that drifts in without touching you doesn't count)
     if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - □ to try again"); return; }
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - □ to try again'); return; }
+    if (at?.ruleFail) { at.disallowed = true; if (!simulating) showToast(`No goal: ${at.ruleFail.toLowerCase()}`, `${at.rule.text} - □ to try again`); return; }
     goals++;
     if (at) at.scored = true;
     if (!at) freeGoalAt = 0;
     if (!simulating) showToast('GOAL!', `${goals} scored`);
+    goalForReplay();
   }
 }
 // Free play: ball at your feet (it comes back on its own - see freePlayStep)
@@ -136,6 +139,7 @@ function ballToFeet() {
   deliveries.attempt = null; // free play: goals always count
   launchIn = -1;
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
+  clipStart = recorder.count; // (a replay of a goal starts from here at the earliest)
 }
 // Set up the selected situation - you're put at its starting spot, facing the
 // goal, and the ball is played in (always exactly the same; see deliveries.js)
@@ -159,6 +163,7 @@ function holdBall() { const p = deliveries.situation.start; ball.place(p.x, p.y,
 function launchNow() {
   launchIn = -1;
   deliveries.launch();
+  clipStart = recorder.count;
   shots++;
   if (gameMode === 'levels') { run().tries[progress.level - 1]++; saveProgress(); }
 }
@@ -209,7 +214,7 @@ function levelStep(dt) {
     if (resultIn > 0 && (resultIn -= dt) <= 0) showResult();
     return;
   }
-  if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
+  if (at.scored || at.disallowed) { at.done = true; resultIn = RESULT_DELAY; return; }
   if (at.expired) { at.done = true; resultIn = 0.3; } // (at.t stops counting once expired)
 }
 function showResult() {
@@ -228,7 +233,9 @@ function showResult() {
       title: perfect ? `-STAR RUN!` : n === SITUATIONS.length ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`,
       sub: first ? `GOAL! ★ first time · ${st} ★ this run` : `GOAL! · no star (try ${run().tries[n - 1]}) · ${st} ★ this run` };
   } else {
-    const why = at?.late ? 'Too late - first time only' : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
+    const why = at?.late ? 'Too late - first time only'
+      : at?.ruleFail ? `${at.ruleFail} - ${at.rule.text}`
+      : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
     levelResult = { scored: false, title: `LEVEL ${n}`, sub: why };
   }
 }
@@ -262,15 +269,137 @@ const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: G
 controller.isEasy = () => deliveries.easy; // (easy mode: R1 / L1 kick timing help)
 hints.deliveries = deliveries;
 
+// ---------- replays (replay.js): every goal is saved ----------
+// (object 0 must be the pelvis - the TV camera follows it)
+const replayObjects = [...Object.values(player.parts).map((p) => p.mesh), ball.mesh, ...keeper.meshes];
+const BALL_INDEX = Object.keys(player.parts).length;
+const recorder = new Recorder(replayObjects, camera);
+const REPLAY_AFTER = 1.5;   // s of game time kept after the goal
+const REPLAY_LEAD = 0.8;    // s before the ball is played in
+const REPLAY_MAX = 12;      // s at most
+let recStep = 0, clipStart = 0, replaySaveIn = -1, pendingReplay = null;
+let shotMax = 0, shotFrom = 0, sinceTouch = 9; // ball speed off your last touch, and how far out it was
+function trackShot() {
+  // (a new touch resets it - the speed that counts is the one off your last
+  // touch; the steps the boot stays on the ball are the same touch)
+  const b = ball.pos, pp = player.pelvisPos;
+  sinceTouch += STEP;
+  if (Math.hypot(b.x - pp.x, b.y - 1, b.z - pp.z) < 1.8 && ballTouchesPlayer()) {
+    if (sinceTouch > 0.3) shotMax = 0;
+    sinceTouch = 0; shotFrom = Math.hypot(b.x, b.z - GOAL_Z);
+  }
+  shotMax = Math.max(shotMax, ball.speed);
+}
+function goalForReplay() {
+  if (simulating) return;
+  const at = deliveries.attempt;
+  const title = gameMode === 'levels' ? `Level ${progress.level}: ${deliveries.situation.name}`
+    : at ? `Free play: ${deliveries.situation.name}` : 'Free play';
+  pendingReplay = { title, speed: shotMax, from: shotFrom, start: clipStart };
+  replaySaveIn = REPLAY_AFTER;
+}
+function saveGoalReplay() {
+  const p = pendingReplay; pendingReplay = null;
+  const frames = Math.min(REPLAY_MAX * REPLAY_FPS, recorder.count - p.start + REPLAY_LEAD * REPLAY_FPS);
+  const clip = recorder.clip(frames);
+  const meta = {
+    id: Date.now(), date: new Date().toISOString(), title: p.title,
+    sub: `${Math.round(p.speed * 3.6)} km/h · ${p.from.toFixed(1)} m out`,
+    frames: clip.frames, stride: recorder.stride, objects: replayObjects.length, ballIndex: BALL_INDEX,
+    keeperOn: keeper.on, goalZ: GOAL_Z,
+  };
+  saveReplay(meta, clip.data)
+    .then(() => { replayCount++; showToast('Replay saved', 'Options → REPLAYS to watch it or make a video'); })
+    .catch((e) => console.warn('replay not saved', e));
+}
+let replayCount = 0;
+listReplays().then((l) => { replayCount = l.length; }).catch(() => {});
+
+// REPLAYS menu: ↑↓ pick · X watch · □ make a video · △ delete (twice) · ○ / Options back.
+// Watching: X pause / play · ←→ speed · △ camera · □ make a video · ○ / Options back.
+let replayList = [], replaySel = 0, replayDelArm = null, replayPlayer = null;
+let videoRec = null, videoName = '', videoTail = 0, markersVis = null;
+const REPLAY_SPEEDS = [1, 0.5, 0.25];
+function refreshReplays() {
+  return listReplays().then((l) => { replayList = l; replayCount = l.length; replaySel = Math.max(0, Math.min(replaySel, l.length - 1)); })
+    .catch((e) => console.warn('replays unavailable', e));
+}
+function openReplays() { gameMode = 'replays'; replayDelArm = null; refreshReplays(); }
+async function watchReplay(meta, makeVideo) {
+  const data = await loadReplay(meta.id);
+  if (!data || meta.objects !== replayObjects.length) { showToast("Can't play that one", 'it was saved by an older version'); return; }
+  replayPlayer = new ReplayPlayer({ meta, data }, replayObjects, camera);
+  gameMode = 'replay';
+  markersVis = deliveries.markers.map((m) => m.visible);
+  deliveries.showMarkers(false);
+  for (const m of keeper.meshes) m.visible = meta.keeperOn;
+  if (makeVideo) makeReplayVideo();
+}
+function stopWatching() {
+  gameMode = 'replays';
+  replayPlayer = null;
+  if (markersVis) deliveries.markers.forEach((m, i) => { m.visible = markersVis[i]; });
+  for (const m of keeper.meshes) m.visible = keeper.on;
+}
+function makeReplayVideo() {
+  if (!videoType()) { showToast("Can't make videos here", 'this browser has no video recorder'); return; }
+  const rp = replayPlayer, m = rp.meta;
+  rp.restart();
+  videoTail = 0;
+  const d = new Date(m.date), pad = (x) => String(x).padStart(2, '0');
+  videoName = `ragdoll-goal-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  videoRec = startVideo(renderer.domElement);
+}
+function replaysInput(P) {
+  if (gameMode === 'replays') {
+    if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 2; return; }
+    if (P.prevSit || P.nextSit) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.nextSit ? 1 : -1))); replayDelArm = null; }
+    const m = replayList[replaySel];
+    if (!m) return;
+    if (P.getUp) {
+      if (replayDelArm === m.id) { replayDelArm = null; deleteReplay(m.id).then(refreshReplays); showToast('Replay deleted', m.title); }
+      else { replayDelArm = m.id; showToast('Delete this replay?', '△ again to delete it'); }
+    }
+    if (P.confirm) watchReplay(m, false);
+    else if (P.cross) watchReplay(m, true);
+    return;
+  }
+  const rp = replayPlayer;
+  if (!rp || videoRec) return; // (making a video: hands off until it's done)
+  if (P.reset || P.ballFeet) { stopWatching(); return; }
+  if (P.confirm) { if (rp.ended) rp.restart(); else rp.paused = !rp.paused; }
+  if (P.slower || P.faster) {
+    const i = Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, REPLAY_SPEEDS.indexOf(rp.speed) + (P.slower ? 1 : -1)));
+    rp.speed = REPLAY_SPEEDS[i];
+    showToast(`Replay speed ${Math.round(rp.speed * 100)}%`, 'D-pad ← slower · → faster');
+  }
+  if (P.getUp) { rp.view = (rp.view + 1) % VIEW_NAMES.length; showToast(VIEW_NAMES[rp.view], '△ to change camera'); }
+  if (P.cross) makeReplayVideo();
+}
+
 // Is the ball in contact with any part of the player right now?
-const playerColliders = new Set(Object.values(player.parts).map((p) => p.collider.handle));
+// (returns the part touching it - 'head', 'footL'... - or null)
+const playerColliders = new Map(Object.entries(player.parts).map(([name, p]) => [p.collider.handle, name]));
 function ballTouchesPlayer() {
-  let hit = false;
+  let hit = null;
   world.contactPairsWith(ball.collider, (other) => {
     if (hit || !playerColliders.has(other.handle)) return;
-    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = true; });
+    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = playerColliders.get(other.handle); });
   });
   return hit;
+}
+// Levels with a rule (jumping header, scissor kick, flying volley): the first
+// touch has to be the right one - that part of you, both feet off the grass,
+// before the ball has bounced - or a goal from it doesn't count
+const AIR_FOOT_Y = 0.15; // m: both feet at least this high = in the air
+function judgeTouch(at, part) {
+  const r = at.rule;
+  if (!r) return;
+  const feet = Math.min(player.parts.footL.body.translation().y, player.parts.footR.body.translation().y);
+  if (r.noBounce && deliveries.live?.bounced) at.ruleFail = 'It bounced first';
+  else if (r.part === 'head' && part !== 'head') at.ruleFail = 'Not a header';
+  else if (r.part === 'foot' && !/^(foot|shin)/.test(part)) at.ruleFail = 'Not with your foot';
+  else if (r.air && feet < AIR_FOOT_Y) at.ruleFail = 'Feet on the grass';
 }
 
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
@@ -281,9 +410,16 @@ function physicsStep(s) {
   keeper.step(STEP);
   world.step();
   controller.postStep(); // (air kicks: keep the trunk steady)
-  if (deliveries.attempt && !deliveries.attempt.touched && ballTouchesPlayer()) deliveries.attempt.touched = true;
+  if (deliveries.attempt && !deliveries.attempt.touched) {
+    const part = ballTouchesPlayer();
+    if (part) { deliveries.attempt.touched = true; judgeTouch(deliveries.attempt, part); }
+  }
+  trackShot();
   checkGoal(STEP);
   deliveries.step(STEP);
+  // replays: 60 frames a second of game time, and save a goal a moment after it
+  if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }
+  if (replaySaveIn > 0 && (replaySaveIn -= STEP) <= 0) saveGoalReplay();
   // the keeper got a hand to a shot: a save, unless it still goes in shortly
   if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
   if (pendingSave > 0 && (pendingSave -= STEP) <= 0) {
@@ -315,6 +451,10 @@ const levelEl = document.getElementById('level');
 const [levelStar, levelT, levelS, levelK] = levelEl.children;
 const starsEl = document.getElementById('stars'), starRowEl = document.getElementById('starRow'), bestRunEl = document.getElementById('bestRun'), menuStarsEl = document.getElementById('menuStars');
 let starsShown = '';
+const replaysEl = document.getElementById('replays'), replaysListEl = document.getElementById('replaysList'), replaysCountEl = document.getElementById('replaysCount');
+const replayBarEl = document.getElementById('replayBar'), replayTitleEl = document.getElementById('replayTitle'), replayFillEl = document.getElementById('replayFill'), replayKeysEl = document.getElementById('replayKeys');
+const menuReplaysEl = document.getElementById('menuReplays');
+let replaysShown = '';
 const sections = [...document.querySelectorAll('.sec[data-layer]')];
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Big pop-up when a setting changes
@@ -347,6 +487,38 @@ function drawHud(s, dt) {
   if (sk !== starsShown) { starsShown = sk; starsEl.innerHTML = run().stars.map((x) => (x ? '★' : '<i>☆</i>')).join(''); }
   setText(bestRunEl, `best ★ ${progress.bestRun ?? 0}`);
   setText(menuStarsEl, `this run ${runStars()} ★ · best ${progress.bestRun ?? 0}/${SITUATIONS.length}`);
+  // replays: the list, and the bar while watching
+  document.body.classList.toggle('replaying', gameMode === 'replay');
+  replaysEl.classList.toggle('off', gameMode !== 'replays');
+  if (gameMode === 'replays') {
+    const key = `${replaySel}|${replayDelArm}|${replayList.map((r) => r.id).join(',')}`;
+    if (key !== replaysShown) {
+      replaysShown = key;
+      const from = Math.max(0, Math.min(replaySel - 3, replayList.length - 7));
+      replaysListEl.innerHTML = '';
+      if (!replayList.length) replaysListEl.textContent = 'No goals saved yet - every goal you score is kept here.';
+      replayList.slice(from, from + 7).forEach((r, i) => {
+        const row = document.createElement('div');
+        row.className = 'opt' + (from + i === replaySel ? ' sel' : '') + (r.id === replayDelArm ? ' del' : '');
+        const d = new Date(r.date);
+        row.append(r.title);
+        const sm = document.createElement('small');
+        sm.textContent = `${r.sub} · ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        row.append(sm);
+        replaysListEl.append(row);
+      });
+      setText(replaysCountEl, replayList.length ? `${replaySel + 1} of ${replayList.length}` : '');
+    }
+  } else replaysShown = '';
+  replayBarEl.classList.toggle('off', gameMode !== 'replay');
+  if (gameMode === 'replay' && replayPlayer) {
+    const rp = replayPlayer;
+    setText(replayTitleEl, `${rp.meta.title} · ${rp.meta.sub}`);
+    replayFillEl.style.width = `${(rp.progress * 100).toFixed(1)}%`;
+    setText(replayKeysEl, videoRec ? '● REC - making the video, hands off…'
+      : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]} · □ make a video · ○ back`);
+  }
+  setText(menuReplaysEl, replayCount ? `${replayCount} goal${replayCount === 1 ? '' : 's'} saved · watch them · make a video` : 'every goal you score is saved here');
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
@@ -416,17 +588,21 @@ function frame() {
       s[x] = vx * c + vy * sn; s[y] = -vx * sn + vy * c;
     }
   }
-  // Options: the menu (levels / free play)
-  if (s.pressed.reset) {
+  // Options: the menu (levels / free play / replays)
+  const inReplays = gameMode === 'replays' || gameMode === 'replay';
+  if (s.pressed.reset && !inReplays) {
     if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = lastMode === 'free' ? 1 : 0; }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
   if (gameMode === 'menu') {
     // (the menu has the controls: the player just stands)
-    if (s.pressed.prevSit || s.pressed.nextSit) menuSel = 1 - menuSel;
+    if (s.pressed.prevSit || s.pressed.nextSit) menuSel = (menuSel + (s.pressed.nextSit ? 1 : -1) + 3) % 3;
     if (s.pressed.confirm || s.pressed.cross) {
-      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else startFree();
+      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else if (menuSel === 1) startFree(); else openReplays();
     }
+    Object.assign(s, blankInput());
+  } else if (inReplays) {
+    replaysInput(s.pressed);
     Object.assign(s, blankInput());
   } else if (gameMode === 'levels') {
     if (s.pressed.cross) startLevel(progress.level);                              // □ (re)play this level
@@ -458,10 +634,23 @@ function frame() {
     showToast(`Game speed ${Math.round(SPEEDS[speedIndex] * 100)}%`, 'D-pad ← slower · → faster');
   }
 
-  if (simulating || window.game?.paused) acc = 0; // paused: physics frozen, camera still follows
+  if (simulating || window.game?.paused || gameMode === 'replay') acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {
     physicsStep(s);
     acc -= STEP;
+  }
+  // watching a replay: the recorded poses and camera instead of the game's
+  if (gameMode === 'replay' && replayPlayer) {
+    replayPlayer.update(dt);
+    drawHud(s, dt);
+    renderer.render(scene, camera);
+    // (making a video: hold the last frame a moment, then save the file)
+    if (videoRec && replayPlayer.ended && (videoTail += dt) > 0.6) {
+      const v = videoRec, name = videoName; videoRec = null; replayPlayer.paused = true;
+      v.stop(name).then(() => showToast('Video saved', `${name} - in your downloads`));
+    }
+    requestAnimationFrame(frame);
+    return;
   }
   player.syncMeshes();
   ball.sync();
@@ -524,6 +713,10 @@ window.game = {
   get goals() { return goals; },
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
   progress, startLevel, startFree, get levelResult() { return levelResult; },
+  replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
+    // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
+    saveNow(sec, title = 'Test') { pendingReplay = { title, speed: shotMax, from: shotFrom, start: recorder.count - sec * REPLAY_FPS }; saveGoalReplay(); },
+    get count() { return replayCount; } },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {

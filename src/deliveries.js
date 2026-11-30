@@ -47,17 +47,24 @@ export const SITUATIONS = [
     name: 'Edge of the box', desc: 'cleared out to the edge of the box, dropping - volley it back first time',
     player: { x: 1.5, z: 1.5 }, start: { x: -2, y: 0.3, z: -9 }, target: { x: 0, y: 0.7, z: -0.5 }, T: 1.7,
   },
+  // (the last three are high, flat crosses with a rule (user: "too easy to
+  // cheat by waiting for the bounce"): your FIRST touch must be with that part
+  // of you, with both feet off the grass, before the ball has bounced - else
+  // the goal doesn't count. Checked in main.js, judgeTouch.)
   {
-    name: 'Jumping header', desc: 'high cross from the left - jump (X) and head it down',
-    player: { x: -1, z: -4.5 }, start: { x: -15, y: 0.3, z: -9 }, target: { x: 0.5, y: 2.05, z: -6.5 }, T: 1.6,
+    name: 'Jumping header', desc: 'high, flat cross from the left - jump (X) and head it in the air, before it bounces',
+    player: { x: -1, z: -4.5 }, start: { x: -15, y: 0.3, z: -9 }, target: { x: 0.5, y: 2.15, z: -6.5 }, T: 1.35,
+    rule: { part: 'head', air: true, noBounce: true, text: 'head it with your feet off the grass, before it bounces' },
   },
   {
-    name: 'Scissor kick', desc: 'looping cross from the right, chest high - side-on, legs up, scissor it',
-    player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.25, z: -6 }, T: 1.9,
+    name: 'Scissor kick', desc: 'flat cross from the right, chest high - feet off the grass, scissor it before it bounces',
+    player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.35, z: -6 }, T: 1.5,
+    rule: { part: 'foot', air: true, noBounce: true, text: 'kick it with both feet off the grass, before it bounces' },
   },
   {
-    name: 'Flying volley', desc: 'driven hard across from the left at knee height - get anything on it',
-    player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 0.55, z: -6 }, T: 1.3,
+    name: 'Flying volley', desc: 'driven across from the left at hip height - jump and volley it before it bounces',
+    player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 1.0, z: -6 }, T: 1.25,
+    rule: { part: 'foot', air: true, noBounce: true, text: 'volley it with both feet off the grass, before it bounces' },
   },
 ];
 
@@ -151,7 +158,7 @@ export class Deliveries {
     this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false };
     // the goal only counts if it's in within SCORE_WINDOW s of the ball's arrival
     // (first time finishes - no controlling it and walking it in)
-    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false };
+    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false, rule: sit.rule ?? null };
 
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)

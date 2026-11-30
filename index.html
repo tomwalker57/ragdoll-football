@@ -65,6 +65,18 @@
     #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
     #menu .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    #replays { top: 12%; min-width: 420px; max-width: 90vw; }
+    #replays h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
+    #replays h1 small { font-size: 13px; opacity: 0.7; letter-spacing: 0; }
+    #replays .opt { font-size: 16px; font-weight: 700; padding: 6px 12px; margin: 4px 0; border-radius: 10px; opacity: 0.55; text-align: left; }
+    #replays .opt small { display: block; font-size: 12px; font-weight: 600; opacity: 0.8; }
+    #replays .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    #replays .opt.del { background: rgba(220,60,60,0.45); outline-color: #e05050; }
+    #replayBar { bottom: 18px; top: auto; min-width: 460px; padding: 10px 20px; font-size: 14px; font-weight: 600; }
+    #replayBar .track { height: 5px; background: rgba(255,255,255,0.2); border-radius: 3px; margin: 7px 0; overflow: hidden; }
+    #replayFill { height: 100%; width: 0; background: #4cbf63; }
+    #replayKeys { font-size: 13px; opacity: 0.85; }
+    body.replaying #hud, body.replaying #mode, body.replaying #hint, body.replaying #level { display: none; }
     #level { top: 56%; }
     #level .t { font-size: 24px; font-weight: 800; letter-spacing: 0.06em; }
     #level .s { font-size: 15px; font-weight: 600; opacity: 0.85; margin: 2px 0 8px; }
@@ -117,7 +129,18 @@
     <h1>RAGDOLL FOOTBALL</h1>
     <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
     <div class="opt" data-opt="1">FREE PLAY<small>ball at your feet · any delivery with □</small></div>
+    <div class="opt" data-opt="2">REPLAYS<small id="menuReplays">every goal you score is saved here</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
+  </div>
+  <div id="replays" class="panel off">
+    <h1>REPLAYS <small id="replaysCount"></small></h1>
+    <div id="replaysList"></div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · △ delete · ○ back</div>
+  </div>
+  <div id="replayBar" class="panel off">
+    <div id="replayTitle"></div>
+    <div class="track"><div id="replayFill"></div></div>
+    <div id="replayKeys"></div>
   </div>
   <div id="level" class="panel off"><div class="star"></div><div class="t"></div><div class="s"></div><div class="k"></div></div>
   <div id="mode">MOVE</div>

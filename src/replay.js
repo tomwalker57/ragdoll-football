@@ -1,0 +1,180 @@
+// Replays (user: "I'm scoring some screamers and then never getting to see
+// them again"). Every goal is saved: the recorder keeps the last few seconds
+// of every moving thing (player parts, ball, keeper) plus the camera, 60 times
+// a second of game time; a goal cuts out the run-up to it and stores it in
+// IndexedDB. The REPLAYS menu plays them back (just moving the meshes - the
+// physics isn't touched) and can export one as a video file to send to people.
+import * as THREE from 'three';
+
+export const REPLAY_FPS = 60;        // frames per second of game time
+const KEEP = 14;                     // s kept in the rolling buffer
+const MAX_SAVED = 100;               // oldest go once there are more
+const CAM = 8;                       // camera floats per frame: position, quaternion, fov
+
+// ---------- recording ----------
+export class Recorder {
+  constructor(objects, camera) {
+    this.objects = objects;            // THREE.Object3D[] (their world = local transform)
+    this.camera = camera;
+    this.stride = objects.length * 7 + CAM;
+    this.max = KEEP * REPLAY_FPS;
+    this.buf = new Float32Array(this.max * this.stride);
+    this.head = 0; this.n = 0;
+    this.count = 0;                    // frames captured ever (to measure clip lengths)
+  }
+  capture() {
+    const o = this.head * this.stride, b = this.buf;
+    let i = o;
+    for (const m of this.objects) {
+      const p = m.position, q = m.quaternion;
+      b[i++] = p.x; b[i++] = p.y; b[i++] = p.z; b[i++] = q.x; b[i++] = q.y; b[i++] = q.z; b[i++] = q.w;
+    }
+    const c = this.camera;
+    b[i++] = c.position.x; b[i++] = c.position.y; b[i++] = c.position.z;
+    b[i++] = c.quaternion.x; b[i++] = c.quaternion.y; b[i++] = c.quaternion.z; b[i++] = c.quaternion.w; b[i++] = c.fov;
+    this.head = (this.head + 1) % this.max;
+    this.n = Math.min(this.n + 1, this.max);
+    this.count++;
+  }
+  // the last `frames` frames, oldest first
+  clip(frames) {
+    const k = Math.min(this.n, Math.max(1, Math.round(frames)));
+    const out = new Float32Array(k * this.stride);
+    for (let i = 0; i < k; i++) {
+      const idx = (this.head - k + i + this.max) % this.max;
+      out.set(this.buf.subarray(idx * this.stride, (idx + 1) * this.stride), i * this.stride);
+    }
+    return { frames: k, data: out };
+  }
+}
+
+// ---------- storage (IndexedDB: 'meta' for the list, 'data' for the frames) ----------
+let dbP = null;
+function db() {
+  dbP ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('ragdollFootball', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('meta', { keyPath: 'id' });
+      req.result.createObjectStore('data', { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbP;
+}
+const done = (tx) => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+export async function listReplays() {
+  const d = await db();
+  const all = await req(d.transaction('meta').objectStore('meta').getAll());
+  return all.sort((a, b) => b.id - a.id);   // newest first
+}
+export async function saveReplay(meta, data) {
+  const d = await db();
+  const tx = d.transaction(['meta', 'data'], 'readwrite');
+  tx.objectStore('meta').put(meta);
+  tx.objectStore('data').put({ id: meta.id, data: data.buffer });
+  await done(tx);
+  const list = await listReplays();
+  for (const old of list.slice(MAX_SAVED)) await deleteReplay(old.id);
+}
+export async function loadReplay(id) {
+  const d = await db();
+  const r = await req(d.transaction('data').objectStore('data').get(id));
+  return r ? new Float32Array(r.data) : null;
+}
+export async function deleteReplay(id) {
+  const d = await db();
+  const tx = d.transaction(['meta', 'data'], 'readwrite');
+  tx.objectStore('meta').delete(id);
+  tx.objectStore('data').delete(id);
+  await done(tx);
+}
+
+// ---------- playback ----------
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+export class Player {
+  // rec: { meta, data }; objects: the same list the recorder used
+  constructor(rec, objects, camera) {
+    this.meta = rec.meta; this.data = rec.data; this.objects = objects; this.camera = camera;
+    this.stride = this.meta.stride; this.frames = this.meta.frames;
+    this.f = 0;              // current frame (fractional)
+    this.speed = 1;
+    this.paused = false;
+    this.view = 0;           // 0 = your camera, 1 = TV camera from the side, 2 = behind the goal
+    this.tvLook = new THREE.Vector3();
+  }
+  get progress() { return this.f / Math.max(1, this.frames - 1); }
+  get ended() { return this.f >= this.frames - 1; }
+  restart() { this.f = 0; this.paused = false; }
+  // advance by dt real seconds and pose everything
+  update(dt) {
+    if (!this.paused) this.f = Math.min(this.frames - 1, this.f + dt * this.speed * REPLAY_FPS);
+    this.apply();
+  }
+  apply() {
+    const i0 = Math.floor(this.f), i1 = Math.min(this.frames - 1, i0 + 1), k = this.f - i0;
+    const d = this.data, s = this.stride, a = i0 * s, b = i1 * s;
+    this.objects.forEach((m, j) => {
+      const o = j * 7;
+      m.position.set(lerp(d[a + o], d[b + o], k), lerp(d[a + o + 1], d[b + o + 1], k), lerp(d[a + o + 2], d[b + o + 2], k));
+      qa.set(d[a + o + 3], d[a + o + 4], d[a + o + 5], d[a + o + 6]);
+      qb.set(d[b + o + 3], d[b + o + 4], d[b + o + 5], d[b + o + 6]);
+      m.quaternion.copy(qa.slerp(qb, k));
+    });
+    const c = this.objects.length * 7, cam = this.camera;
+    const fovNow = this.view === 0 ? lerp(d[a + c + 7], d[b + c + 7], k) : this.view === 1 ? 38 : 45;
+    if (Math.abs(cam.fov - fovNow) > 0.01) { cam.fov = fovNow; cam.updateProjectionMatrix(); }
+    if (this.view === 0) {
+      cam.position.set(lerp(d[a + c], d[b + c], k), lerp(d[a + c + 1], d[b + c + 1], k), lerp(d[a + c + 2], d[b + c + 2], k));
+      qa.set(d[a + c + 3], d[a + c + 4], d[a + c + 5], d[a + c + 6]);
+      qb.set(d[b + c + 3], d[b + c + 4], d[b + c + 5], d[b + c + 6]);
+      cam.quaternion.copy(qa.slerp(qb, k));
+      return;
+    }
+    // TV cameras look at a point between the player (pelvis = object 0) and the ball
+    const ball = this.objects[this.meta.ballIndex].position, pel = this.objects[0].position;
+    // (mostly the ball - it's what you want to follow - but keeping him in shot)
+    const want = new THREE.Vector3(lerp(pel.x, ball.x, 0.6), Math.max(0.8, lerp(pel.y, ball.y, 0.5)), lerp(pel.z, ball.z, 0.6));
+    if (this.f < 1) this.tvLook.copy(want); else this.tvLook.lerp(want, 0.15);
+    if (this.view === 1) cam.position.set(18, 7, this.tvLook.z + 2);              // high on the right touchline
+    else cam.position.set(this.tvLook.x * 0.3, 3.2, this.meta.goalZ - 9);          // behind the goal, looking out
+    cam.lookAt(this.tvLook);
+  }
+}
+const lerp = (a, b, k) => a + (b - a) * k;
+export const VIEW_NAMES = ['your camera', 'TV camera', 'behind the goal'];
+
+// ---------- video export ----------
+// Records the canvas while a replay plays through, then downloads the file.
+export function videoType() {
+  for (const t of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'])
+    if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
+  return null;
+}
+export function startVideo(canvas) {
+  const type = videoType();
+  if (!type) return null;
+  const stream = canvas.captureStream(60);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10_000_000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.start(250);
+  return {
+    type,
+    stop: (name) => new Promise((resolve) => {
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: type.split(';')[0] });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${name}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+        resolve(blob);
+      };
+      rec.stop();
+    }),
+  };
+}
