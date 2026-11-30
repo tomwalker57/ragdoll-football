@@ -806,9 +806,11 @@ export class BodyController {
     if (this.getUp > 0) this.down = false;
     // (getting up: strength comes back over the first part of the get-up -
     // switching straight from limp to full yanked him into a squat at once)
+    P.unlimp = {};
     P.limp = this.down ? DOWN_LIMP : this.getUp > 0 ? lerp(DOWN_LIMP, 1, clamp((1 - this.getUp / GET_UP_TIME) / GET_UP_STRENGTH_IN, 0, 1)) : 1;
     this.downTime = this.down ? (this.downTime ?? 0) + dt : 0;
-    if (this.down && this.downTime > DOWN_SETTLE) {
+    const kickingDown = ['L', 'R'].some((l) => (l === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[l]?.time > 0);
+    if (this.down && this.downTime > DOWN_SETTLE && !kickingDown) {
       // lying on the grass: once the fall has played out, the body comes to rest
       // and stays there (no creeping round) until △
       const k = Math.max(0, 1 - DOWN_REST_DAMP * dt);
@@ -851,12 +853,13 @@ export class BodyController {
       const pel = P.parts.pelvis.body, v = pel.linvel(), y = pel.translation().y;
       pel.setLinvel({ x: v.x * 0.9, y: clamp((hipTarget - y) * 6, -1, 2), z: v.z * 0.9 }, true);
       if (this.getUp <= 0) this.getUpFace = null;
+      this.triggerKicks(s, t);
     } else if (this.down) {
       // lying on the grass: legs relaxed, no running, no help (△ to get up)
       this.crouch = 0;
       this.movement.idle(dt);
-      this.manualLeg('L', 0, 0, 0, t);
-      this.manualLeg('R', 0, 0, 0, t);
+      const kk = this.triggerKicks(s, t);
+      for (const leg of ['L', 'R']) if (!kk[leg]) this.manualLeg(leg, 0, 0, 0, t);
     } else if (this.dive) {
       // Diving forward: legs push off behind, arms reach forward, the balance
       // help lets go and the run-up carries you over (then a short belly slide)
@@ -912,6 +915,7 @@ export class BodyController {
             p['ankle' + leg].x = lerp(p['ankle' + leg].x, PLANK_ANKLE, tt);
           }
         }
+        this.triggerKicks(s, t); // (L2 / R2 still kick mid-dive / skidding)
       }
     } else if (this.slide) {
       // Slide tackle / sliding finish: lead leg out front, the other tucked,
@@ -950,13 +954,15 @@ export class BodyController {
         }
         if (useL) this.manualLeg('L', -s.lx, s.ly, s.l2, t);
         if (useR) this.manualLeg('R', s.rx, s.ry, s.r2, t);
+        // (L1 slide: the triggers still kick, from the slide's leg shape)
+        this.triggerKicks(s, t, ['L', 'R'].filter((l) => !(l === 'L' ? useL : useR)));
       }
     } else if (this.recover > 0) {
       // Getting back up after a slide: legs under you, hips helped up
       this.recover -= dt;
       this.crouch = 0;
-      this.manualLeg('L', 0, 0, 0, t);
-      this.manualLeg('R', 0, 0, 0, t);
+      const kk = this.triggerKicks(s, t);
+      for (const leg of ['L', 'R']) if (!kk[leg]) this.manualLeg(leg, 0, 0, 0, t);
       this.movement.supportHips(dt, 0.9);
     } else if (this.jumpTimer > 0) {
       // Take-off: legs extend with a push from the toes
@@ -1725,6 +1731,27 @@ export class BodyController {
 
   // BODY layer: the legs keep exactly the position they had (including the
   // thigh twist), plus the whole-body lean; triggers still bend the knees.
+  // L2 / R2 work in every situation (user: "even if his back has already
+  // touched the floor he should still be able to swing for a kick"): lying,
+  // diving, sliding with L1, getting up. The leg keeps the pose its state gave
+  // it, the trigger bends / charges the knee, letting go strikes (snapKick, the
+  // same follow-through as anywhere). A leg kicking while lying limp gets its
+  // muscles back for the kick (P.unlimp). Returns the legs that are kicking.
+  triggerKicks(s, t, legs = ['L', 'R']) {
+    const P = this.player, p = P.pose, out = {};
+    P.unlimp = {};
+    for (const leg of legs) {
+      const trig = leg === 'L' ? s.l2 : s.r2;
+      if (!(trig > 0.1 || this.snap?.[leg]?.time > 0 || (this.trigPeak?.[leg] ?? 0) > 0.15)) continue;
+      out[leg] = true;
+      for (const j of ['hip', 'knee', 'ankle']) P.unlimp[j + leg] = true;
+      const charge = this.kickCharge(leg, trig);
+      if (this.snapKick(leg, trig, p['hip' + leg])) continue;
+      p['knee' + leg] = lerp(p['knee' + leg], clamp(STANCE.knee - trig * 1.8 - COCK_KNEE * charge, -2.5, 0), Math.max(t, 0.15));
+    }
+    return out;
+  }
+
   holdLegs(s, t, legLean) {
     const p = this.player.pose, hold = this.legHold;
     // (knees come up only in a flip tuck in the air - see air control; the
@@ -1866,7 +1893,9 @@ export class BodyController {
     // nothing; the hips' rise is capped instead, KICK_MAX_RISE)
     const other = leg === 'L' ? 'R' : 'L';
     const grounded = P.groundedFeet();
-    const planted = swingTo == null && !P.airborne && grounded.includes(leg) && !grounded.includes(other);
+    // (lying / diving / sliding / getting up, your body is on the grass: the foot isn't holding you up)
+    const onBody = this.down || this.dive || this.slide || this.getUp > 0 || P.headHeight < DOWN_HEAD;
+    const planted = swingTo == null && !P.airborne && !onBody && grounded.includes(leg) && !grounded.includes(other);
     // Any press counts, not just a hard one: track how deep it went, and fire
     // when it's let go. A gentle press = a gentle, smaller kick.
     this.trigPeak ??= {};

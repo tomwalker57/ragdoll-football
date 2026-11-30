@@ -201,7 +201,8 @@ export class Ragdoll {
       const boost = (j.isLeg ? this.legBoost : 1) * (this.jointBoost[name] ?? 1);
       const [k0, d0] = this.gains[j.gainKey];
       // (limp < 1: lying fallen - weak muscles, full damping, so he lies still)
-      const k = k0 * boost * (this.limp ?? 1), d = d0 * Math.sqrt(boost);
+      // (a leg kicking while he lies there has its muscles back: unlimp)
+      const k = k0 * boost * (this.unlimp?.[name] ? 1 : (this.limp ?? 1)), d = d0 * Math.sqrt(boost);
       if (j.type === 'revolute') {
         j.joint.configureMotorPosition(t, k, d);
       } else {
