@@ -7,7 +7,7 @@ const DEADZONE = 0.12;
 export const BTN = {
   CROSS: 0, CIRCLE: 1, SQUARE: 2, TRIANGLE: 3,
   L1: 4, R1: 5, L2: 6, R2: 7, SHARE: 8, OPTIONS: 9,
-  L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15, PS: 16,
+  L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15, PS: 16, TOUCHPAD: 17,
 };
 
 function dz(v) {
@@ -61,6 +61,7 @@ export class Input {
       buttons.nextSit = b(BTN.DOWN) > 0.5;
       buttons.easy = b(BTN.L3) > 0.5;      // easy mode on / off (press the left stick)
       s.cam = b(BTN.R3) > 0.5;             // camera: hold R3 + move the right stick = orbit, click = reset
+      buttons.saveReplay = b(BTN.TOUCHPAD) > 0.5; // touchpad click: save the last sequence as a replay
     }
 
     // Keyboard fallback (adds on top of the pad)
@@ -84,7 +85,8 @@ export class Input {
     buttons.prevSit = buttons.prevSit || !!k('Digit2');
     buttons.nextSit = buttons.nextSit || !!k('Digit1');
     buttons.easy = buttons.easy || !!k('KeyV');
-    buttons.keeper = !!k('KeyB');          // keeper level (keyboard only now - R3 is the camera)
+    buttons.saveReplay = buttons.saveReplay || !!k('KeyP');
+    buttons.keeper = !!k('KeyB');         // keeper level (keyboard only now - R3 is the camera)
     s.cam = s.cam || !!k('KeyX');
 
     // (menus: X / Space / Enter picks)
