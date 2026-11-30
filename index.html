@@ -77,6 +77,10 @@
     #replays .opt small { display: block; font-size: 12px; font-weight: 600; opacity: 0.8; }
     #replays .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
     #replays .opt.del { background: rgba(220,60,60,0.45); outline-color: #e05050; }
+    #renameBox { top: 30%; min-width: 420px; z-index: 5; }
+    #renameBox h1 { margin: 0 0 12px; font-size: 22px; letter-spacing: 0.08em; }
+    #renameInput { pointer-events: auto; width: 100%; box-sizing: border-box; font: 700 20px system-ui, sans-serif; padding: 8px 12px;
+                   border-radius: 8px; border: 2px solid #4cbf63; background: rgba(255,255,255,0.95); color: #111; outline: none; }
     #replayBar { bottom: 18px; top: auto; min-width: 460px; padding: 10px 20px; font-size: 14px; font-weight: 600; }
     #replayBar .track { height: 5px; background: rgba(255,255,255,0.2); border-radius: 3px; margin: 7px 0; overflow: hidden; }
     #replayFill { height: 100%; width: 0; background: #4cbf63; }
@@ -146,7 +150,12 @@
   <div id="replays" class="panel off">
     <h1>REPLAYS <small id="replaysCount"></small></h1>
     <div id="replaysList"></div>
-    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · △ delete · ○ back</div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · R1 rename · △ delete · ○ back</div>
+  </div>
+  <div id="renameBox" class="panel off">
+    <h1>NAME THIS REPLAY</h1>
+    <input id="renameInput" maxlength="40" autocomplete="off" spellcheck="false" />
+    <div class="small" style="margin-top:10px;opacity:0.75">type a name · Enter / X save · Esc / ○ cancel · empty = automatic name</div>
   </div>
   <div id="replayBar" class="panel off">
     <div id="replayTitle"></div>

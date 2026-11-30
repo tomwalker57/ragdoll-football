@@ -10,7 +10,7 @@ import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS } from './deliveries.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { buildScenery } from './scenery.js';
-import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, startVideo, videoType } from './replay.js';
+import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 
 const STEP = 1 / 120;
 const GOAL_Z = -11; // goal line, penalty-spot distance in front of the player
@@ -344,10 +344,20 @@ let keptCount = 0;
 listReplays().then((l) => { keptCount = l.length; }).catch(() => {});
 
 // REPLAYS menu: ↑↓ pick · X watch · □ make a video · △ delete (twice) · ○ / Options back.
-// Watching: X pause / play · ←→ speed · △ camera · □ make a video · ○ / Options back.
+// Watching: X pause / play · ←→ skip (hold = scrub) · ↑↓ speed · △ camera · □ make a video · ○ / Options back.
 let replayList = [], replaySel = 0, replayDelArm = null, replayPlayer = null;
 let videoRec = null, videoName = '', videoTail = 0, markersVis = null;
-const REPLAY_SPEEDS = [1, 0.5, 0.25];
+const REPLAY_SPEEDS = [2, 1, 0.5, 0.25, 0.1];
+const SKIP_PLAYING = 1, SKIP_PAUSED = 0.1;  // s of game time per ←→ press
+const SCRUB_AFTER = 0.35, SCRUB_RATE = 2;    // holding ←→: after this long (real s), scrub at this many game s per real s
+let scrubHeld = 0;
+// holding ← / → scrubs through the replay
+function replayScrub(dt) {
+  const held = input.prevButtons, dir = (held.dRight ? 1 : 0) - (held.dLeft ? 1 : 0);
+  if (!dir || videoRec) { scrubHeld = 0; return; }
+  scrubHeld += dt;
+  if (scrubHeld > SCRUB_AFTER) replayPlayer.seek(dir * SCRUB_RATE * dt * REPLAY_FPS);
+}
 function refreshReplays() {
   return listReplays().then((l) => { replayList = l; keptCount = l.length; replaySel = Math.max(0, Math.min(replaySel, l.length - 1)); })
     .catch((e) => console.warn('replays unavailable', e));
@@ -375,17 +385,50 @@ function makeReplayVideo() {
   rp.restart();
   videoTail = 0;
   const d = new Date(m.date), pad = (x) => String(x).padStart(2, '0');
-  videoName = `ragdoll-goal-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const slug = (m.name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  videoName = slug ? `ragdoll-${slug}` : `ragdoll-goal-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   videoRec = startVideo(renderer.domElement);
 }
+// Naming a replay (user: "so we can remember which one's which"): R1 in the
+// list opens a box you type the name into (keyboard); Enter / X saves,
+// Esc / ○ cancels, an empty name goes back to the automatic title.
+const renameBoxEl = document.getElementById('renameBox'), renameInputEl = document.getElementById('renameInput');
+let renaming = null;
+function openRename(m) {
+  renaming = m;
+  renameInputEl.value = m.name ?? m.title;
+  renameBoxEl.classList.remove('off');
+  input.keys.clear();
+  renameInputEl.focus(); renameInputEl.select();
+}
+function closeRename(save) {
+  const m = renaming;
+  renaming = null;
+  renameBoxEl.classList.add('off');
+  renameInputEl.blur();
+  if (!save || !m) return;
+  const name = renameInputEl.value.trim();
+  renameReplay(m.id, name === m.title ? '' : name).then(refreshReplays).then(() => showToast('Renamed', name || m.title))
+    .catch((e) => console.warn('rename failed', e));
+}
+renameInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); closeRename(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeRename(false); }
+});
+const replayName = (m) => m.name || m.title;
 function replaysInput(P) {
+  if (renaming) {   // (keyboard keys go to the box; the controller can save / cancel)
+    if (P.confirm) closeRename(true); else if (P.ballFeet || P.reset) closeRename(false);
+    return;
+  }
   if (gameMode === 'replays') {
     if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 2; return; }
+    if (P.rename && replayList[replaySel]) { openRename(replayList[replaySel]); return; }
     if (P.dUp || P.dDown) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.dDown ? 1 : -1))); replayDelArm = null; }
     const m = replayList[replaySel];
     if (!m) return;
     if (P.getUp) {
-      if (replayDelArm === m.id) { replayDelArm = null; deleteReplay(m.id).then(refreshReplays); showToast('Replay deleted', m.title); }
+      if (replayDelArm === m.id) { replayDelArm = null; deleteReplay(m.id).then(refreshReplays); showToast('Replay deleted', replayName(m)); }
       else { replayDelArm = m.id; showToast('Delete this replay?', '△ again to delete it'); }
     }
     if (P.confirm) watchReplay(m, false);
@@ -396,11 +439,15 @@ function replaysInput(P) {
   if (!rp || videoRec) return; // (making a video: hands off until it's done)
   if (P.reset || P.ballFeet) { stopWatching(); return; }
   if (P.confirm) { if (rp.ended) rp.restart(); else rp.paused = !rp.paused; }
-  if (P.dLeft || P.dRight) {
-    const i = Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, REPLAY_SPEEDS.indexOf(rp.speed) + (P.dLeft ? 1 : -1)));
+  // (user: ←→ skip back / on, ↑↓ speed - to watch a bit again and again)
+  if (P.dUp || P.dDown) {
+    const i = Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, REPLAY_SPEEDS.indexOf(rp.speed) + (P.dDown ? 1 : -1)));
     rp.speed = REPLAY_SPEEDS[i];
-    showToast(`Replay speed ${Math.round(rp.speed * 100)}%`, 'D-pad ← slower · → faster');
+    showToast(`Replay speed ${Math.round(rp.speed * 100)}%`, 'D-pad ↑ faster · ↓ slower');
   }
+  // a press skips SKIP_PLAYING (paused: SKIP_PAUSED, to step through a moment);
+  // holding it scrubs (replayScrub)
+  if (P.dLeft || P.dRight) { rp.seek((P.dLeft ? -1 : 1) * (rp.paused ? SKIP_PAUSED : SKIP_PLAYING) * REPLAY_FPS); scrubHeld = 0; }
   if (P.getUp) { rp.setView((rp.view + 1) % VIEW_NAMES.length); showToast(VIEW_NAMES[rp.view], rp.view === 3 ? 'sticks move it - also while making a video' : '△ to change camera'); }
   if (P.cross) makeReplayVideo();
 }
@@ -562,7 +609,7 @@ function drawHud(s, dt) {
   document.body.classList.toggle('replaying', gameMode === 'replay');
   replaysEl.classList.toggle('off', gameMode !== 'replays');
   if (gameMode === 'replays') {
-    const key = `${replaySel}|${replayDelArm}|${replayList.map((r) => r.id).join(',')}`;
+    const key = `${replaySel}|${replayDelArm}|${replayList.map((r) => r.id + (r.name ?? '')).join(',')}`;
     if (key !== replaysShown) {
       replaysShown = key;
       const from = Math.max(0, Math.min(replaySel - 3, replayList.length - 7));
@@ -572,9 +619,9 @@ function drawHud(s, dt) {
         const row = document.createElement('div');
         row.className = 'opt' + (from + i === replaySel ? ' sel' : '') + (r.id === replayDelArm ? ' del' : '');
         const d = new Date(r.date);
-        row.append(r.title);
+        row.append(replayName(r));
         const sm = document.createElement('small');
-        sm.textContent = [r.sub, `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join(' · ');
+        sm.textContent = [r.name && r.title, r.sub, `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join(' · ');
         row.append(sm);
         replaysListEl.append(row);
       });
@@ -584,10 +631,10 @@ function drawHud(s, dt) {
   replayBarEl.classList.toggle('off', gameMode !== 'replay');
   if (gameMode === 'replay' && replayPlayer) {
     const rp = replayPlayer;
-    setText(replayTitleEl, `${rp.meta.title} · ${rp.meta.sub}`);
+    setText(replayTitleEl, [replayName(rp.meta), rp.meta.sub].filter(Boolean).join(' · '));
     replayFillEl.style.width = `${(rp.progress * 100).toFixed(1)}%`;
     setText(replayKeysEl, videoRec ? (rp.view === 3 ? '● REC - making the video · sticks move the camera' : '● REC - making the video, hands off…')
-      : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]}${rp.view === 3 ? ' (sticks)' : ''} · □ make a video · ○ back`);
+      : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ skip · ↑↓ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]}${rp.view === 3 ? ' (sticks)' : ''} · □ make a video · ○ back`);
   }
   setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'D-pad ↓ saves the last go as a replay');
   // menu
@@ -715,6 +762,7 @@ function frame() {
   }
   // watching a replay: the recorded poses and camera instead of the game's
   if (gameMode === 'replay' && replayPlayer) {
+    replayScrub(dt);
     replayPlayer.update(dt);
     drawHud(s, dt);
     renderer.render(scene, camera);
@@ -789,7 +837,7 @@ window.game = {
   progress, startLevel, startFree, get levelResult() { return levelResult; },
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
-    saveLast: saveLastReplay, newSequence, get kept() { return keptCount; },
+    saveLast: saveLastReplay, newSequence, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
     get listed() { return replayList; } },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },

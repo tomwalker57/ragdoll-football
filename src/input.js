@@ -20,7 +20,8 @@ export class Input {
     this.keys = new Set();
     this.prevButtons = {};
     this.padName = null;
-    window.addEventListener('keydown', (e) => this.keys.add(e.code));
+    // (typing into a text box - naming a replay - isn't playing)
+    window.addEventListener('keydown', (e) => { if (!e.target.closest?.('input, textarea')) this.keys.add(e.code); });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
   }
@@ -32,7 +33,7 @@ export class Input {
       // default = MOVE (run with the left stick); legs = hold R1 (LEGS layer),
       // body = hold L1 (BODY layer), jump = X
       lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false,
-      pressed: { reset: false, getUp: false, toggleHelp: false, ballFeet: false, cross: false, dLeft: false, dRight: false, dUp: false, dDown: false },
+      pressed: { reset: false, getUp: false, toggleHelp: false, ballFeet: false, cross: false, dLeft: false, dRight: false, dUp: false, dDown: false, rename: false },
     };
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -55,6 +56,7 @@ export class Input {
       buttons.getUp = b(BTN.TRIANGLE) > 0.5;
       buttons.ballFeet = b(BTN.CIRCLE) > 0.5;  // (levels: next level)
       buttons.cross = b(BTN.SQUARE) > 0.5;
+      buttons.rename = b(BTN.R1) > 0.5;    // (REPLAYS list: name a replay; in play R1 is the LEGS layer)
       // D-pad = the game / level controls (main.js), never the player
       buttons.dLeft = b(BTN.LEFT) > 0.5;
       buttons.dRight = b(BTN.RIGHT) > 0.5;
@@ -79,6 +81,7 @@ export class Input {
     buttons.ballFeet = buttons.ballFeet || !!k('KeyT');
     buttons.cross = buttons.cross || !!k('KeyF');
     buttons.getUp = buttons.getUp || !!k('KeyG');
+    buttons.rename = buttons.rename || !!k('KeyN');
     buttons.dLeft = buttons.dLeft || !!k('ArrowLeft');
     buttons.dRight = buttons.dRight || !!k('ArrowRight');
     buttons.dUp = buttons.dUp || !!k('ArrowUp');

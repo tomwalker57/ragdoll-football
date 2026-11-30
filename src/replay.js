@@ -77,6 +77,15 @@ export async function saveReplay(meta, data) {
   tx.objectStore('data').put({ id: meta.id, data: data.buffer });
   await done(tx);
 }
+// give a replay your own name ('' = back to the automatic title)
+export async function renameReplay(id, name) {
+  const d = await db();
+  const tx = d.transaction('meta', 'readwrite');
+  const st = tx.objectStore('meta');
+  const meta = await req(st.get(id));
+  if (meta) { if (name) meta.name = name; else delete meta.name; st.put(meta); }
+  await done(tx);
+}
 export async function loadReplay(id) {
   const d = await db();
   const r = await req(d.transaction('data').objectStore('data').get(id));
@@ -127,6 +136,8 @@ export class Player {
   get progress() { return this.f / Math.max(1, this.frames - 1); }
   get ended() { return this.f >= this.frames - 1; }
   restart() { this.f = 0; this.paused = false; }
+  // skip by df frames (back or on)
+  seek(df) { this.f = Math.max(0, Math.min(this.frames - 1, this.f + df)); }
   // advance by dt real seconds and pose everything
   update(dt) {
     if (!this.paused) this.f = Math.min(this.frames - 1, this.f + dt * this.speed * REPLAY_FPS);
