@@ -308,25 +308,42 @@ function saveGoalReplay() {
     frames: clip.frames, stride: recorder.stride, objects: replayObjects.length, ballIndex: BALL_INDEX,
     keeperOn: keeper.on, goalZ: GOAL_Z,
   };
-  saveReplay(meta, clip.data)
-    .then(() => { replayCount++; showToast('Replay saved', 'Options → REPLAYS to watch it or make a video'); })
-    .catch((e) => console.warn('replay not saved', e));
+  // (user: only store the ones you want - a goal is a "recent" replay in
+  // memory for this session; △ in REPLAYS keeps it for good)
+  recentReplays.unshift({ meta: { ...meta, recent: true }, data: clip.data });
+  recentReplays.length = Math.min(recentReplays.length, RECENT_MAX);
+  if (gameMode === 'replays') refreshReplays();
+  showToast('Replay ready', 'Options → REPLAYS · △ there keeps it');
 }
-let replayCount = 0;
-listReplays().then((l) => { replayCount = l.length; }).catch(() => {});
+const RECENT_MAX = 10;      // this session's goals, newest first (not stored)
+const recentReplays = [];
+let keptCount = 0;
+listReplays().then((l) => { keptCount = l.length; }).catch(() => {});
 
-// REPLAYS menu: ↑↓ pick · X watch · □ make a video · △ delete (twice) · ○ / Options back.
+// REPLAYS menu: ↑↓ pick · X watch · □ make a video · △ keep (recent) / delete (kept, twice) · ○ / Options back.
 // Watching: X pause / play · ←→ speed · △ camera · □ make a video · ○ / Options back.
 let replayList = [], replaySel = 0, replayDelArm = null, replayPlayer = null;
 let videoRec = null, videoName = '', videoTail = 0, markersVis = null;
 const REPLAY_SPEEDS = [1, 0.5, 0.25];
 function refreshReplays() {
-  return listReplays().then((l) => { replayList = l; replayCount = l.length; replaySel = Math.max(0, Math.min(replaySel, l.length - 1)); })
-    .catch((e) => console.warn('replays unavailable', e));
+  return listReplays().catch((e) => { console.warn('replays unavailable', e); return []; })
+    .then((kept) => {
+      keptCount = kept.length;
+      replayList = [...recentReplays.map((r) => r.meta), ...kept];
+      replaySel = Math.max(0, Math.min(replaySel, replayList.length - 1));
+    });
+}
+function keepReplay(m) {
+  const i = recentReplays.findIndex((r) => r.meta.id === m.id);
+  if (i < 0) return;
+  const { recent, ...meta } = recentReplays[i].meta;
+  saveReplay(meta, recentReplays[i].data)
+    .then(() => { recentReplays.splice(i, 1); showToast('Kept', 'this replay is saved for good'); return refreshReplays(); })
+    .catch((e) => { console.warn('replay not saved', e); showToast("Couldn't keep it", 'the browser refused to store it'); });
 }
 function openReplays() { gameMode = 'replays'; replayDelArm = null; refreshReplays(); }
 async function watchReplay(meta, makeVideo) {
-  const data = await loadReplay(meta.id);
+  const data = meta.recent ? recentReplays.find((r) => r.meta.id === meta.id)?.data : await loadReplay(meta.id);
   if (!data || meta.objects !== replayObjects.length) { showToast("Can't play that one", 'it was saved by an older version'); return; }
   replayPlayer = new ReplayPlayer({ meta, data }, replayObjects, camera);
   gameMode = 'replay';
@@ -356,7 +373,8 @@ function replaysInput(P) {
     if (P.prevSit || P.nextSit) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.nextSit ? 1 : -1))); replayDelArm = null; }
     const m = replayList[replaySel];
     if (!m) return;
-    if (P.getUp) {
+    if (P.getUp && m.recent) keepReplay(m);
+    else if (P.getUp) {
       if (replayDelArm === m.id) { replayDelArm = null; deleteReplay(m.id).then(refreshReplays); showToast('Replay deleted', m.title); }
       else { replayDelArm = m.id; showToast('Delete this replay?', '△ again to delete it'); }
     }
@@ -496,14 +514,14 @@ function drawHud(s, dt) {
       replaysShown = key;
       const from = Math.max(0, Math.min(replaySel - 3, replayList.length - 7));
       replaysListEl.innerHTML = '';
-      if (!replayList.length) replaysListEl.textContent = 'No goals saved yet - every goal you score is kept here.';
+      if (!replayList.length) replaysListEl.textContent = 'No replays yet - score a goal and it shows up here.';
       replayList.slice(from, from + 7).forEach((r, i) => {
         const row = document.createElement('div');
         row.className = 'opt' + (from + i === replaySel ? ' sel' : '') + (r.id === replayDelArm ? ' del' : '');
         const d = new Date(r.date);
         row.append(r.title);
         const sm = document.createElement('small');
-        sm.textContent = `${r.sub} · ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        sm.textContent = `${r.sub} · ${r.recent ? 'just now - △ keep it' : `kept · ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}`;
         row.append(sm);
         replaysListEl.append(row);
       });
@@ -518,7 +536,9 @@ function drawHud(s, dt) {
     setText(replayKeysEl, videoRec ? '● REC - making the video, hands off…'
       : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]} · □ make a video · ○ back`);
   }
-  setText(menuReplaysEl, replayCount ? `${replayCount} goal${replayCount === 1 ? '' : 's'} saved · watch them · make a video` : 'every goal you score is saved here');
+  setText(menuReplaysEl, recentReplays.length || keptCount
+    ? `${recentReplays.length} from this session · ${keptCount} kept · make a video`
+    : 'your goals - keep the best ones');
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
@@ -716,7 +736,8 @@ window.game = {
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveNow(sec, title = 'Test') { pendingReplay = { title, speed: shotMax, from: shotFrom, start: recorder.count - sec * REPLAY_FPS }; saveGoalReplay(); },
-    get count() { return replayCount; } },
+    recent: recentReplays, keep: keepReplay, get kept() { return keptCount; },
+    get listed() { return replayList; } },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {

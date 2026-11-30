@@ -1,14 +1,14 @@
 // Replays (user: "I'm scoring some screamers and then never getting to see
-// them again"). Every goal is saved: the recorder keeps the last few seconds
-// of every moving thing (player parts, ball, keeper) plus the camera, 60 times
-// a second of game time; a goal cuts out the run-up to it and stores it in
-// IndexedDB. The REPLAYS menu plays them back (just moving the meshes - the
+// them again"). The recorder keeps the last few seconds of every moving thing
+// (player parts, ball, keeper) plus the camera, 60 times a second of game
+// time; a goal cuts out the run-up to it as a "recent" replay (in memory,
+// this session only - main.js). Only the ones the player keeps are stored in
+// IndexedDB (user: don't store every goal). The REPLAYS menu plays them back (just moving the meshes - the
 // physics isn't touched) and can export one as a video file to send to people.
 import * as THREE from 'three';
 
 export const REPLAY_FPS = 60;        // frames per second of game time
 const KEEP = 14;                     // s kept in the rolling buffer
-const MAX_SAVED = 100;               // oldest go once there are more
 const CAM = 8;                       // camera floats per frame: position, quaternion, fov
 
 // ---------- recording ----------
@@ -76,8 +76,6 @@ export async function saveReplay(meta, data) {
   tx.objectStore('meta').put(meta);
   tx.objectStore('data').put({ id: meta.id, data: data.buffer });
   await done(tx);
-  const list = await listReplays();
-  for (const old of list.slice(MAX_SAVED)) await deleteReplay(old.id);
 }
 export async function loadReplay(id) {
   const d = await db();
