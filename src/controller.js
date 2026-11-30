@@ -161,6 +161,14 @@ const VOLLEY_STRIKE_AT = 0.45; // m (ball ahead of the hip): an early-released R
 const VOLLEY_LEAD = 0.03;      // ...plus this many s of closing speed
 const VOLLEY_WAIT_MAX = 0.3;   // s: the most it will wait (a longer early release just kicks)
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
+const LEAN_KICK_CLEAR_TIME = 0.25; // s of the strike that keeps it
+const LEAN_KICK_CLEAR = 0.3;  // BODY lean forward past this: strikes keep their boot clear like running kicks
+const SCRAPE_AHEAD = 0.05, SCRAPE_Y = 0.1;   // s, m: ...or is about to (heading down below this within that time)
+const SCRAPE_LIFT_RATE = 15, SCRAPE_LIFT_MAX = 0.6; // rad/s, rad: a strike whose boot touches the grass lifts its thigh this fast, this far
+const RUN_CLEAR_HOLD = 0.08;   // s: a running kick's knee is held back for the boot to clear the grass at most this long
+const RUN_CLEAR_LIFT = 3;     // rad/s: ...and its thigh target rises meanwhile (the kick comes through higher)
+const RUN_CLEAR_HIP = 3;      // x hip strength while a running kick's knee waits for clearance
+const RUN_FOOT_CLEAR = 0.12; // m: running kicks keep the ankle this high (the boot skims the grass; volleys use FOOT_CLEAR)
 // Slide (L1 + left stick back while running fast)
 const SLIDE_MIN_SPEED = 1.7;  // m/s needed to slide
 const SLIDE_STICK = 0.4;      // how far back the left stick must be pulled to start a slide
@@ -290,6 +298,13 @@ const LEAN_TRAVEL_MAX = 4.0;   // m/s
 const DIVE_FROM = 0.35;        // rad of weight lean where a jump starts becoming a dive...
 const DIVE_FULL = 0.45;        // ...fully a dive this much further
 const DIVE_STICK_DIR = 0.8;    // how much the lean stick's direction (vs the measured lean) sets where a leaning jump goes
+const RUN_LEAP_FROM = 0.15, RUN_LEAP_FULL = 0.5; // running + L1: forward lean stick where a jump becomes a leaning leap (full at FROM + FULL)
+const RUN_LEAP_MIN_POWER = 0.5; // a leap gets at least this jump power however quick the press
+const RUN_LEAP_LIFT = 0.55;    // fraction of the running jump's lift kept in a full leap (flatter)
+const RUN_LEAP_PUSH = 2.0;    // m/s added along the run in a full leap...
+const RUN_LEAP_MAX = 7.0;     // ...up to this speed
+const RUN_LEAP_SPIN = 3.0;    // rad/s tipping forward in a full leap (~horizontal as you reach the ball)
+const RUN_LEAP_STEER = 0.4;   // the stick's sideways part steers the leap this much
 const DIVE_MIN_POWER = 0.55;  // jump power a dive gets however briefly X was pressed
 const DIVE_JUMP_LIFT = 0.85;   // fraction of the upward speed kept in a full dive (flatter)
 const DIVE_JUMP_SPIN = 1.6;    // rad/s rotation into a dive (a small lean earns a flip's spin instead)
@@ -1271,6 +1286,28 @@ export class BodyController {
         this.takeoffSpin.pitch = lerp(this.takeoffSpin.pitch, ds * ub, k);
         this.takeoffSpin.roll = lerp(this.takeoffSpin.roll, ds * ur, k);
       }
+      // Leaning leap (user: "run, then run and lean, then jump to project yourself
+      // forwards at the ball" - how real diving headers go): running with L1 and
+      // the stick leaning forward, X springs you off the stride foot along the run,
+      // flatter and further than a running jump, tipping forward into the header.
+      // Even a quick dab of X does it (no time to crouch). The stick you keep
+      // holding is the neutral point in the air (hold = keep this rotation).
+      let leap = 0;
+      if (running && layer === 'body') {
+        const f = -s.ry; // (forward lean; the thumb left forward from running is already zeroed until re-armed)
+        leap = clamp((f - RUN_LEAP_FROM) / RUN_LEAP_FULL, 0, 1);
+      }
+      if (leap > 0) {
+        this.jumpPower = Math.max(jp, lerp(jp, RUN_LEAP_MIN_POWER, leap));
+        const h = this.heading, fx = -Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
+        const cv = P.centreOfMass().vel, sp0 = Math.hypot(cv.x, cv.z);
+        const add = Math.max(0, Math.min(RUN_LEAP_PUSH * leap, RUN_LEAP_MAX - sp0));
+        const side = clamp(s.rx, -1, 1) * RUN_LEAP_STEER;
+        this.diveJump = { k: leap, lift: 1 - (1 - RUN_LEAP_LIFT) * leap, reach: leap, fwd: 1,
+          push: { x: (fx + rx * side) * add, z: (fz + rz * side) * add } };
+        this.takeoffSpin.pitch = -RUN_LEAP_SPIN * leap; // (- = tipping forward)
+        this.airStickRef = { x: 0, y: curveStick(0, s.ry).y };
+      }
       // In the air the lean you jumped with is the neutral point: holding it
       // keeps the angle you took off with, easing the stick back towards the
       // middle turns you back upright, pushing further (+ tuck) flips you.
@@ -1298,7 +1335,7 @@ export class BodyController {
       if (this.runningJump) {
         // the faster you're running, the bigger the jump (height and length)
         const v = P.parts.pelvis.body.linvel();
-        lift = Math.min(RUN_LIFT_MAX, lerp(JUMP_SPEED_RUN[0], JUMP_SPEED_RUN[1], jp) + RUN_SPEED_TO_LIFT * Math.hypot(v.x, v.z)) * A.runningJumpPower;
+        lift = Math.min(RUN_LIFT_MAX, lerp(JUMP_SPEED_RUN[0], JUMP_SPEED_RUN[1], this.jumpPower) + RUN_SPEED_TO_LIFT * Math.hypot(v.x, v.z)) * A.runningJumpPower;
       } else {
         lift = lerp(JUMP_SPEED[0], JUMP_SPEED[1], this.jumpPower) * A.jumpPower;
       }
@@ -2138,6 +2175,18 @@ export class BodyController {
         } else { xx = lerp(th.x0, th.x1, e); oo = lerp(th.o0, th.o1, e); }
         hip.x = xx; hip.z = th.sgn * oo; hip.y = snap.y;
       } else hip.x = snap.x, hip.y = snap.y, hip.z = snap.z;   // swing: thigh drives through
+      // The boot scraping the grass mid-strike (leaning forward over a volley the
+      // body tips and the foot came down into the turf - user: "leaning forward
+      // volleys still kick the ground and ruin their speed"): the kick adjusts,
+      // the thigh lifts and the strike carries on just above the grass.
+      if (!onBody && !snap.trunk) {
+        // (looking ahead: by the time the boot touches, the strike's speed is gone)
+        const fb = P.parts['foot' + leg].body, fy = fb.translation().y, fvy = fb.linvel().y;
+        const scraping = snap.elapsed - snap.windup > 0.02 && P.kneeAngle(leg) < -0.25
+          && (P.groundedFeet().includes(leg) || fy + Math.min(0, fvy) * SCRAPE_AHEAD < SCRAPE_Y);
+        if (scraping) snap.lift = Math.min(SCRAPE_LIFT_MAX, (snap.lift ?? 0) + SCRAPE_LIFT_RATE * this.lastDt);
+        if (snap.lift) hip.x = Math.min(HIP_SWING_MAX, hip.x + snap.lift);
+      }
       // A swing kick drives the thigh through first with the knee still bent,
       // then the knee whips straight just before contact (like a real kick).
       // (a harder swing reaches the ball sooner, so the knee has to fire sooner too)
@@ -2149,11 +2198,18 @@ export class BodyController {
       // still hanging down, and the toe dug in under / behind him)
       // (in the air it may only hold the knee back for a moment - on his side
       // in a scissor the foot never "cleared" and the kick never came, user)
-      if (!onBody && !(snap.trunk && (snap.clearHeld ?? 0) > KNEE_CLEAR_AIR_HOLD)) {
+      // (a running kick waits at most RUN_CLEAR_HOLD too: some strides the thigh
+      // never got far enough through and the kick stalled at ~5-10 m/s)
+      // (leaning forward in BODY over a volley counts like a running kick: the
+      // standing foot tips off the grass, and with no foot down the knee was
+      // let straighten to catch him - straight into the turf, user)
+      // (only through the strike itself: afterwards the leg may straighten to catch him again)
+      const lowClear = swingTo != null || (this.layer === 'body' && (this.bodyLean?.f ?? 0) > LEAN_KICK_CLEAR && snap.elapsed - snap.windup < LEAN_KICK_CLEAR_TIME);
+      if (!onBody && !(snap.trunk && (snap.clearHeld ?? 0) > KNEE_CLEAR_AIR_HOLD) && !(lowClear && (snap.clearHeld ?? 0) > RUN_CLEAR_HOLD)) {
         const want = p['knee' + leg];
-        p['knee' + leg] = this.kneeClear(leg, want);
-        if (kneeFires && p['knee' + leg] < want - 0.3) snap.clearHeld = (snap.clearHeld ?? 0) + this.lastDt;
-      }
+        p['knee' + leg] = this.kneeClear(leg, want, lowClear);
+        if (kneeFires && p['knee' + leg] < want - 0.3) { snap.clearHeld = (snap.clearHeld ?? 0) + this.lastDt; snap.heldNow = true; } else snap.heldNow = false;
+      } else snap.heldNow = false;
       // toe pointed (laces) - more so the higher the leg comes up, so the
       // laces meet a volley facing forward and keep it down instead of lifting it
       p['ankle' + leg].x = -0.45 - VOLLEY_TOE * snap.high;
@@ -2164,6 +2220,15 @@ export class BodyController {
       // (the pelvis also tips back ~0.3 rad from it - a trunk hold after the step,
       // as in the air, didn't help on the ground: the motor pushes it round within the step)
       if (kneeFires && p['knee' + leg] > -0.6 && !snap.trunk && snap.elapsed - (snap.fired ??= snap.elapsed) < KICK_WHIP_HIP_TIME) P.jointBoost['hip' + leg] *= KICK_WHIP_HIP;
+      // (running kick waiting for the boot to clear the grass: drive the thigh
+      // through harder - it hung straight down and the kick stalled or dug in)
+      // ...and the kick adjusts: the thigh comes through higher until the boot
+      // can whip clear of the grass (user: "his kick motion should adjust if a
+      // natural kick would kick the ground")
+      if ((swingTo != null || (this.layer === 'body' && (this.bodyLean?.f ?? 0) > LEAN_KICK_CLEAR)) && snap.heldNow) {
+        P.jointBoost['hip' + leg] *= RUN_CLEAR_HIP;
+        snap.lift = Math.min(SCRAPE_LIFT_MAX, (snap.lift ?? 0) + RUN_CLEAR_LIFT * this.lastDt); // (works for follow-through kicks too)
+      }
       // (the body may turn a little with a sweeping side volley - see the facing hold)
       this.kickSweep = th && prog < 1 ? th.side : 0;
       // Side volley swivel: the hips turn with the leg as it comes round (the
@@ -2200,7 +2265,7 @@ export class BodyController {
   // swings through its lowest point as it passes under the knee, so the thigh
   // has to be up in front first (from the thigh's real angle, so it holds when
   // leaning / mid-air too). A foot already lower than that may stay level.
-  kneeClear(leg, target) {
+  kneeClear(leg, target, running = false) {
     const P = this.player, th = P.parts['thigh' + leg].body;
     const q = th.rotation(), c = th.translation(), w = th.angvel();
     const Q = new THREE.Quaternion(q.x, q.y, q.z, q.w);
@@ -2223,11 +2288,16 @@ export class BodyController {
     // (nor with no foot down at all on the ground - he's sinking and the leg
     // straightening is what catches him: holding it folded he went down in 12/32)
     const gr = P.groundedFeet();
-    if (gr.includes(leg) || (!P.airborne && !gr.includes(leg === 'L' ? 'R' : 'L'))) return target;
+    // (running kicks (MOVE) are the exception: between strides both feet are off
+    // the grass all the time and the run holds him up - with the check off there
+    // the knee whipped straight under him and the toe dug in, ~half of all
+    // running kicks - user: "he's still kicking the ground when you kick and run")
+    if (gr.includes(leg) || (!running && !P.airborne && !gr.includes(leg === 'L' ? 'R' : 'L'))) return target;
     // (the thigh is still swinging forward: the bent leg sweeps the foot down
     // through the bottom as it comes - look ahead along its swing)
     const ahead = clamp((w.x * X.x + w.y * X.y + w.z * X.z) * KNEE_CLEAR_AHEAD, 0, 0.6);
-    const floor = Math.min(FOOT_CLEAR, ankleY(0, kc) - 0.01);
+    // (a running kick is at a ball on the grass: the boot only has to skim it, not clear volley height)
+    const floor = Math.min(running ? RUN_FOOT_CLEAR : FOOT_CLEAR, ankleY(0, kc) - 0.01);
     const clear = (k) => { for (let d = 0; d <= ahead + 1e-6; d += 0.1) if (ankleY(d, k) < floor) return false; return true; };
     let ok = kc;
     for (let k = kc; ; k = Math.min(target, k + 0.05)) {

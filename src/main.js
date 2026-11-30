@@ -149,7 +149,7 @@ function ballToFeet() {
 // Set up the selected situation - you're put at its starting spot, facing the
 // goal, and the ball is played in (always exactly the same; see deliveries.js)
 // `delay` s (game time) later: levels give you a moment to get ready.
-let launchIn = -1, lastAttempt = null;
+let launchIn = -1, lastAttempt = null, camSnap = false;
 function crossIn(delay = 0) {
   const at = deliveries.situation.player;
   newSequence(); // (before the attempt is cleared - it names the one that ended)
@@ -162,6 +162,7 @@ function crossIn(delay = 0) {
   deliveries.attempt = null;
   holdBall();
   launchIn = delay;
+  camSnap = true; // (the camera starts already framing the cross - no swing in from the last go - user)
   if (delay <= 0) launchNow();
 }
 // (waiting to be played in: the ball sits where it'll come from)
@@ -179,7 +180,7 @@ function launchNow() {
 
 // ---------- game modes: LEVELS (score each delivery to unlock the next) and FREE PLAY ----------
 const LEVELS_KEY = 'ragdollFootball.levels';
-const LEVEL_READY = 1.2;   // s (game time) between being put on your spot and the ball being played in
+const LEVEL_READY = 0.45;  // s (game time) between being put on your spot and the ball being played in (was 1.2 + a camera swing: user plays a level ~10 times, cut the wait)
 const RESULT_DELAY = 0.9;  // s after the goal / the end of the attempt before the result shows
 const FREE_RETURN = { far: 14, still: 1.5, afterGoal: 1.5 }; // free play: when the ball comes back to your feet
 let progress = { unlocked: 1, level: 1, bestRun: 0 };
@@ -604,6 +605,9 @@ const playerColliders = new Map(Object.entries(player.parts).map(([name, p]) => 
 // you have no control over them": a header that brushes the hand first is
 // still a header, and a ball touched only by an arm wasn't touched)
 const isArm = (part) => /Arm/.test(part);
+// (the top of the chest - neck, collar - counts as the head: a ball that came
+// off his neck said "Not a header" - user: make a header a bit wider)
+const HEADER_REACH = 0.4; // m from the head's centre to the ball's centre (touching the head = ~0.23)
 function ballTouchesPlayer() {
   let hit = null;
   world.contactPairsWith(ball.collider, (other) => {
@@ -612,6 +616,10 @@ function ballTouchesPlayer() {
     if (isArm(part)) return;
     world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = part; });
   });
+  if (hit === 'torso') {
+    const b = ball.body.translation(), h = player.parts.head.body.translation();
+    if (Math.hypot(b.x - h.x, b.y - h.y, b.z - h.z) < HEADER_REACH) hit = 'head';
+  }
   return hit;
 }
 // Levels with a rule (jumping header, scissor kick, flying volley): the first
@@ -672,35 +680,31 @@ const controlsShown = { warmup: true, play: false };   // Share toggles (per war
 // difficulty keeps its own speed.
 const SETTINGS_KEY = 'ragdollFootball.settings';
 const DIFFICULTIES = [
-  { name: 'Easy', help: true, keeper: 1, desc: 'flight line · slow motion · aim help · easy keeper' },
-  { name: 'Medium', help: true, keeper: 2, desc: 'flight line · slow motion · aim help · medium keeper' },
-  { name: 'Hard', help: false, keeper: 3, desc: 'pure physics · no help · hard keeper' },
+  // (the game speed comes with the difficulty - not a separate setting any more, user)
+  { name: 'Easy', help: true, keeper: 1, speed: 0.5, desc: 'game at 50% speed · flight line · slow motion · aim help · easy keeper' },
+  { name: 'Medium', help: true, keeper: 2, speed: 0.75, desc: 'game at 75% speed · flight line · slow motion · aim help · medium keeper' },
+  { name: 'Hard', help: false, keeper: 3, speed: 1, desc: 'full speed · pure physics · no help · hard keeper' },
 ];
-const SPEED_STEPS = [0.25, 0.5, 0.75, 1];
-let settings = { difficulty: 0, speeds: [0.5, 0.75, 1] };
+let settings = { difficulty: 0 };
 try { settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { /* defaults */ }
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* private mode */ } };
-const gameSpeed = () => settings.speeds[settings.difficulty];
+const gameSpeed = () => DIFFICULTIES[settings.difficulty].speed;
 function applyDifficulty() {
   const d = DIFFICULTIES[settings.difficulty];
   deliveries.easy = d.help;
   keeper.setLevel(d.keeper);
 }
 applyDifficulty();
-let settingsSel = 0;   // 0 = difficulty, 1 = game speed
+let settingsSel = 0;   // 0 = difficulty, 1 = how to play
 function settingsInput(P) {
   if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('settings'); return; }
-  if (P.dUp || P.dDown) settingsSel = (settingsSel + (P.dDown ? 1 : -1) + 3) % 3;
-  if (settingsSel === 2) { if (P.confirm || P.dRight) { gameMode = 'howto'; howtoEl.scrollTop = 0; } return; }   // HOW TO PLAY
+  if (P.dUp || P.dDown) settingsSel = (settingsSel + 1) % 2;
+  if (settingsSel === 1) { if (P.confirm || P.dRight) { gameMode = 'howto'; howtoEl.scrollTop = 0; } return; }   // HOW TO PLAY
   const step = (P.dRight || P.confirm ? 1 : 0) - (P.dLeft ? 1 : 0);
   if (!step) return;
-  if (settingsSel === 0) {
-    settings.difficulty = (settings.difficulty + step + DIFFICULTIES.length) % DIFFICULTIES.length;
-    applyDifficulty();
-  } else {
-    const i = SPEED_STEPS.indexOf(gameSpeed());
-    settings.speeds[settings.difficulty] = SPEED_STEPS[Math.max(0, Math.min(SPEED_STEPS.length - 1, (i < 0 ? 1 : i) + step))];
-  }
+  settings.difficulty = (settings.difficulty + step + DIFFICULTIES.length) % DIFFICULTIES.length;
+  applyDifficulty();
+  delete settings.speeds; // (old saved per-difficulty speeds)
   saveSettings();
 }
 const padEl = document.getElementById('pad');
@@ -710,7 +714,7 @@ const deliveryEl = document.getElementById('delivery');
 const easyEl = document.getElementById('easy');
 const howtoEl = document.getElementById('howto');
 const settingsEl = document.getElementById('settings'), settingsOpts = [...settingsEl.querySelectorAll('.opt')];
-const setDiffEl = document.getElementById('setDiff'), setDiffDescEl = document.getElementById('setDiffDesc'), setSpeedEl = document.getElementById('setSpeed');
+const setDiffEl = document.getElementById('setDiff'), setDiffDescEl = document.getElementById('setDiffDesc');
 const menuSettingsEl = document.getElementById('menuSettings');
 const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
@@ -768,7 +772,7 @@ function drawHud(s, dt) {
   setText(goalsEl, `${goals}`);
   if (gameMode === 'free') {
     setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
-    setText(deliveryKeyEl, '↑ pick · ← play · → ball');
+    setText(deliveryKeyEl, '↓ pick · ← play · → ball');
   } else {
     setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
     setText(deliveryKeyEl, canNext() ? '← again · → next' : '← go again');
@@ -787,7 +791,6 @@ function drawHud(s, dt) {
   if (gameMode === 'settings') {
     const d = DIFFICULTIES[settings.difficulty];
     setText(setDiffEl, d.name); setText(setDiffDescEl, d.desc);
-    setText(setSpeedEl, `${Math.round(gameSpeed() * 100)}%`);
     settingsOpts.forEach((o, i) => o.classList.toggle('sel', i === settingsSel));
   }
   setText(menuSettingsEl, `${DIFFICULTIES[settings.difficulty].name} · speed ${Math.round(gameSpeed() * 100)}%`);
@@ -806,7 +809,7 @@ function drawHud(s, dt) {
       replaysShown = key;
       const from = Math.max(0, Math.min(replaySel - 3, replayList.length - 7));
       replaysListEl.innerHTML = '';
-      if (!replayList.length) replaysListEl.textContent = 'No replays saved yet - press D-pad ↓ after a goal (or a miss) to save it.';
+      if (!replayList.length) replaysListEl.textContent = 'No replays saved yet - press D-pad ↑ after a goal (or a miss) to save it.';
       replayList.slice(from, from + 7).forEach((r, i) => {
         const row = document.createElement('div');
         row.className = 'opt' + (from + i === replaySel ? ' sel' : '') + (r.id === replayDelArm ? ' del' : '');
@@ -828,7 +831,7 @@ function drawHud(s, dt) {
     setText(replayKeysEl, videoRec ? (rp.view === 3 ? '● REC - making the video · sticks move the camera' : '● REC - making the video, hands off…')
       : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ skip · ↑↓ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]}${rp.view === 3 ? ' (sticks)' : ''} · □ make a video · ○ back`);
   }
-  setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'D-pad ↓ saves the last go as a replay');
+  setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'D-pad ↑ saves the last go as a replay');
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
   document.body.classList.toggle('inmenu', gameMode === 'menu' || gameMode === 'settings'); // (no hint / layer badge over the menu)
@@ -840,7 +843,7 @@ function drawHud(s, dt) {
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
     setText(levelStar, lr.star ? '★' : ''); setText(levelT, lr.title); setText(levelS, lr.sub);
-    setText(levelK, (canNext() ? '← play again · → next level' : '← try again') + ' · ↓ save replay');
+    setText(levelK, (canNext() ? '← play again · → next level' : '← try again') + ' · ↑ save replay');
   }
   setText(easyEl, DIFFICULTIES[settings.difficulty].name);
   hud.classList.toggle('hidden', !controlsShown[gameMode === 'warmup' ? 'warmup' : 'play']);
@@ -954,18 +957,19 @@ function frame() {
   } else if (gameMode === 'levels') {
     // (user: game / level controls are all on the D-pad, the buttons are for
     // the player - △ to get up used to save the replay on the result panel)
-    if (s.pressed.dDown) saveLastReplay();                                        // ↓ save replay
+    // (save is ↑, further from the thumb - ↓ got pressed by accident - user)
+    if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.dLeft) startLevel(progress.level);                              // ← (re)play this level
     if (s.pressed.dRight) {                                                       // → next level
       if (canNext()) startLevel(progress.level + 1);
       else if (progress.level < SITUATIONS.length) showToast(`Level ${progress.level + 1} locked`, `score level ${progress.level} to unlock it`);
     }
-    if (s.pressed.dUp && progress.level > 1) startLevel(progress.level - 1);      // ↑ previous level
+    if (s.pressed.dDown && progress.level > 1) startLevel(progress.level - 1);    // ↓ previous level
   } else {
-    if (s.pressed.dDown) saveLastReplay();                                        // ↓ save replay
+    if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in
     if (s.pressed.dRight) ballToFeet();                                           // → ball at your feet
-    if (s.pressed.dUp) {                                                          // ↑ pick the delivery
+    if (s.pressed.dDown) {                                                        // ↓ pick the delivery
       const sit = deliveries.select(1);
       showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · ← to play it in`);
     }
@@ -976,6 +980,8 @@ function frame() {
   // the warm-up is on the training ground, everything else in the stadium
   const training = gameMode === 'warmup' || (gameMode === 'menu' && lastMode === 'warmup');
   if (venue.training.visible !== training) { venue.training.visible = training; venue.stadium.visible = !training; }
+  // (the warm-up's cone + ring and hurdle stayed up after going to the LEVELS - user)
+  if ((gameMode === 'levels' || gameMode === 'free') && (warmCone.visible || warmHurdle.visible)) { warmCone.visible = false; warmHurdle.visible = false; }
 
   if (simulating || window.game?.paused || gameMode === 'replay') acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {
@@ -1003,13 +1009,15 @@ function frame() {
   // a delivery is coming in it pulls back, rises and swings away from the ball's
   // side, and looks partly towards the ball, so you can watch it arrive.
   const pp = player.pelvisPos;
-  const fr = deliveries.framing();
+  // (also while the ball waits to be played in: the camera is already in place)
+  const fr = deliveries.framing() ?? (launchIn > 0 ? (() => { const b = deliveries.situation.start; return { ball: new THREE.Vector3(b.x, b.y, b.z), dist: Math.hypot(b.x - pp.x, b.z - pp.z) }; })() : null);
   const want = fr
     ? { back: Math.min(CAM_BACK_MAX, 3.6 + 0.35 * fr.dist), up: Math.min(3.4, 1.9 + 0.1 * fr.dist), side: 1.2, look: 0.3, fov: 70 }
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };
-  for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * Math.min(1, dt * 2.5);
+  const snap = camSnap; camSnap = false;
+  for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * (snap ? 1 : Math.min(1, dt * 2.5));
   if (Math.abs(camera.fov - camFrame.fov) > 0.05) { camera.fov = camFrame.fov; camera.updateProjectionMatrix(); }
-  camTarget.lerp(new THREE.Vector3(pp.x, 1.0, pp.z), 0.1);
+  camTarget.lerp(new THREE.Vector3(pp.x, 1.0, pp.z), snap ? 1 : 0.1);
   // Crosses: the camera swings round a little towards the wing the ball comes
   // from, so its flight across you shows some depth (from straight behind it's
   // hard to tell whether it'll pass in front of or behind your head). Decided
@@ -1017,17 +1025,18 @@ function frame() {
   // (the view turns TOWARDS the wing the ball comes from - the camera orbits
   // the other way round you - and only for crosses from wide: a ball dropping
   // over you from behind, the overhead kick, is best seen straight on)
+  if (snap) camAutoSide = null; // (decided afresh for this delivery)
   if (fr && camAutoSide == null) {
     const dx = fr.ball.x - pp.x, dz = fr.ball.z - pp.z;
     camAutoSide = Math.abs(dx) > Math.max(CAM_AUTO_WIDE, Math.abs(dz) * 0.7) ? -Math.sign(dx) : 0;
   }
   if (!fr) camAutoSide = null;
-  camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * Math.min(1, dt * 2);
+  camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * (snap ? 1 : Math.min(1, dt * 2));
   camYawNow = camOrbit.yaw + camAuto;
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
     const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;
-    camera.position.lerp(new THREE.Vector3(camTarget.x + ox, Math.max(0.4, camFrame.up + camOrbit.pitch * 2), camTarget.z + oz), 0.08);
+    camera.position.lerp(new THREE.Vector3(camTarget.x + ox, Math.max(0.4, camFrame.up + camOrbit.pitch * 2), camTarget.z + oz), snap ? 1 : 0.08);
   }
   const lookAt = new THREE.Vector3(camTarget.x - 2 * Math.sin(camYawNow), 1.0, camTarget.z - 2 * Math.cos(camYawNow));
   if (fr) camBall.copy(fr.ball);

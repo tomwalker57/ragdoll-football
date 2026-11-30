@@ -63,7 +63,7 @@ export class Hints {
       [straightSwing, 'Foot stuck? Squeeze R2 / L2 to lift it, then let go to strike.'],
       [!this.hasWalked && this.time < 20, 'Left stick runs, right stick faces, X jumps.'],
       [this.hasWalked && this.time < 45 && !this.hasKicked && layer === 'walk',
-        'Hold R2 or L2 and let go to kick. D-pad ← plays a ball in - ↑ picks which.'],
+        'Hold R2 or L2 and let go to kick. D-pad ← plays a ball in - ↓ picks which.'],
       [this.hasWalked && !this.hasKicked && layer === 'walk' && this.controller.standing,
         'Hold R1 to move your legs with the sticks - squeeze R2 and let go to kick.'],
       [this.hasKicked && !this.hasJumped && layer !== 'body', 'Hold X longer for a bigger jump - or run and jump.'],
