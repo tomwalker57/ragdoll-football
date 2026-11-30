@@ -99,7 +99,8 @@ const SNAP_HIP_HOLD = 3.0;  // hip strength multiplier during the snap, so the t
 const KICK_CHARGE_RATE = 1.7; // charge per second of holding L2 / R2 (~0.6 s to full)
 const FIRM_PRESS = 0.85;     // trigger pressure that counts as a firm, full-power press
 const KICK_TAP_POWER = 0.4;  // snap power from a quick tap (full charge = 1)
-const CHAMBER_HIP = 0.6;      // rad the thigh lifts at a full trigger squeeze (LEGS / BODY / air)
+const CHAMBER_VOLLEY = 0.3; // rad more when the leg's stick is left alone (plain R2 = a volley chamber, knee up in front)
+const CHAMBER_HIP = 0.6;     // rad the thigh lifts at a full trigger squeeze (LEGS / BODY / air)
 const SNAP_UNTWIST_OUT = 0.6; // rad of hip opening at which a snap fully untwists the thigh
 const SNAP_FOLLOW = 0.9;
 const LUNGE_STICK = 0.7;      // R1 while running, both leg sticks this far forward = lunge (two-footed slide)
@@ -117,6 +118,12 @@ const LATCH_RECENT = 0.25;   // real s: a leg stick let go this recently before 
 const THROUGH_AIR_HIP = 0.6; // in the air the drive is softer (less reaction on the trunk)
 const SNAP_GENTLE = 0.5;      // trigger squeezes below this are gentle: a smaller, softer kick
 const SCISSOR_BACK = 0.7;     // rad the other leg swings back during a kick in the air (scissor)
+const FOOT_CLEAR = 0.25;     // m: a kicking ankle stays this high on the way through (the pointed toe hangs ~0.1 m below it, the knee overshoots a little)
+const KNEE_CLEAR_AHEAD = 0.1; // s of the thigh's swing looked ahead when checking that clearance
+const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its speed × this (it overshot ~0.2 rad)
+const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to straight without scraping, it stays folded
+const KICK_WHIP_HIP = 6, KICK_WHIP_HIP_TIME = 0.12; // hip held firmer (×) for this long once the knee whips (ground kicks)
+const THIGH_TO_KNEE = 0.22, SHIN_LEN = 0.4; // (ragdoll leg geometry: thigh centre -> knee, knee -> ankle)
 const CHAMBER_KNEE = -2.1;   // rad: the knee counts as chambered once folded this far
 const CHAMBER_WINDUP = 0.2;// s: a quick press let go before the knee folded chambers this long, then strikes
 const VOLLEY_SWING_RATE = 2.5; // stick units / real s: letting go of the trigger while the stick moves this fast = whole-leg volley
@@ -147,6 +154,9 @@ const KICK_STRIKE_AT = 0.45;   // m: an early-released kick strikes once the bal
 const KICK_LEAD_TIME = 0.12;   // ...plus this many seconds of closing speed (the swing takes time)
 const KICK_WAIT_RANGE = 3.0;   // m: ball this close and coming towards you = worth waiting for
 const KICK_WAIT_MAX = 1.0;     // s: longest the cocked leg waits
+const VOLLEY_STRIKE_AT = 0.45; // m (ball ahead of the hip): an early-released R1 / L1 kick strikes here...
+const VOLLEY_LEAD = 0.03;      // ...plus this many s of closing speed
+const VOLLEY_WAIT_MAX = 0.3;   // s: the most it will wait (a longer early release just kicks)
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 // Slide (L1 + left stick back while running fast)
 const SLIDE_MIN_SPEED = 1.7;  // m/s needed to slide
@@ -194,6 +204,8 @@ const LEGS_HOP_DAMP = 12;
 const SUPPORT_HIP_HEIGHT = 0.86; // m: hips held up over the standing leg while the other leg moves
 const SUPPORT_KNEE = -0.35;      // the standing leg's knee: a little bend, firm
 const SUPPORT_KNEE_BOOST = 2;
+const STAND_KICK_HIPS = 0.86;     // m: MOVE standing kick - hips held up over the standing leg...
+const STAND_KICK_KNEE_BOOST = 2;  // ...its knee this much firmer (keeping the stance bend)
 const SUPPORT_COM_BOOST = 3;    // weight-over-the-standing-foot help is this much stronger on one leg   // ...and stronger // 1/s: damps upward bounces of the hips in LEGS (no jump)
 // △ get up: how long it takes and how hard the balance help pulls you upright
 const GET_UP_TIME = 1.4;
@@ -321,7 +333,7 @@ export class BodyController {
     this.getUp = 0;
     // (kick state too - a cocked / pending kick mustn't survive a reset)
     this.snap = {}; this.armed = {}; this.mtPeak = {}; this.trigPeak = {}; this.charge = { L: 0, R: 0 };
-    this.kickAimH = null; this.kickDirA = null; this.landLoose = 0; this.supportLeg = null; this.prevBallSpeed = 0;
+    this.kickAimH = null; this.kickDirA = null; this.armedV = {}; this.kneePrev = {}; this.landLoose = 0; this.supportLeg = null; this.prevBallSpeed = 0;
     this.down = false;
     this.diveJump = null; this.airStickRef = null;
     this.lowTime = 0;
@@ -360,6 +372,8 @@ export class BodyController {
     const legsKickOn = this.layer === 'legs' && !s.body && ['L', 'R'].some((l) => (l === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[l]?.time > 0 || (this.trigPeak?.[l] ?? 0) > 0.15);
     const layer = s.body ? 'body' : s.legs || legsKickOn ? 'legs' : 'walk';
     const moveStick = layer === 'walk' ? Math.min(1, Math.hypot(s.lx, s.ly)) : 0;
+    // (R1: how much each leg's stick is pushed - a volley chamber needs the other leg to stand on)
+    this.legSticks = layer === 'legs' ? { L: Math.hypot(s.lx, s.ly), R: Math.hypot(s.rx, s.ry) } : { L: 0, R: 0 };
     const speedNow = (() => { const v = P.parts.pelvis.body.linvel(); return Math.hypot(v.x, v.z); })();
     // MOVE: the right stick points where you want to FACE (up = towards goal,
     // down = towards the camera, etc.); he turns to that direction and keeps it
@@ -595,6 +609,19 @@ export class BodyController {
     const pivotStand = layer === 'walk' && hopTurning && moveStick < 0.12 && (s.l2 > 0.3) !== (s.r2 > 0.3) && !this.inJump && !this.down && !(this.getUp > 0);
     if (pivotStand) this.supportLeg = s.l2 > 0.3 ? 'R' : 'L';
     if (pivotStand && P.groundedFeet().includes(this.supportLeg)) this.movement.supportHips(dt, SUPPORT_HIP_HEIGHT);
+    // (MOVE standing kick: the other leg is the standing leg - hips held up and
+    // its knee firm at the stance bend. It used to sag to -1.4 and the hips
+    // dropped ~10 cm while the trigger was held. Straightening that knee, as
+    // the R1 standing leg does, made standing kicks erratic, so it keeps its bend)
+    this.supportSoft = false;
+    if (!pivotStand && layer === 'walk' && moveStick < 0.12 && speedNow < 1.5 && !P.airborne && !this.inJump && !s.jump && this.jumpTimer <= 0 && !this.down && !(this.getUp > 0) && P.headHeight > DOWN_HEAD) {
+      const busy = (leg) => (leg === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[leg]?.time > 0 || (this.trigPeak?.[leg] ?? 0) > 0.15;
+      if (busy('L') !== busy('R')) {
+        this.supportLeg = busy('L') ? 'R' : 'L';
+        this.supportSoft = true;
+        if (P.groundedFeet().includes(this.supportLeg)) this.movement.supportHips(dt, STAND_KICK_HIPS);
+      }
+    }
     // (running into R1: while the run is still strong the leg you're not using
     // keeps running - it only becomes a planted standing leg when you kick or
     // the run has faded. Planting it while the stride still pushed drove the
@@ -1370,7 +1397,11 @@ export class BodyController {
         p['knee' + ol] = lerp(p['knee' + ol], -0.3, tt);
       }
     }
-    if (this.supportLeg && !(this.snap?.[this.supportLeg]?.time > 0)) {
+    if (this.supportLeg && this.supportSoft) {
+      const leg = this.supportLeg;
+      p['knee' + leg] = lerp(p['knee' + leg], STANCE.knee, t);
+      P.jointBoost['knee' + leg] = STAND_KICK_KNEE_BOOST;
+    } else if (this.supportLeg && !(this.snap?.[this.supportLeg]?.time > 0)) {
       const leg = this.supportLeg, sign = leg === 'R' ? 1 : -1;
       p['knee' + leg] = lerp(p['knee' + leg], SUPPORT_KNEE, t);
       p['hip' + leg].x = lerp(p['hip' + leg].x, 0.15, t);  // standing tall over it
@@ -1764,16 +1795,22 @@ export class BodyController {
     // (knees come up only in a flip tuck in the air - see air control; the
     // header stick alone never moves the legs)
     const tuck = this.player.airborne && this.layer === 'body' ? (this.airTuck ?? 0) : 0;
+    const trigs = { L: this.volleyTiming('L', s.l2), R: this.volleyTiming('R', s.r2) };
     for (const leg of ['L', 'R']) {
       const ln = legLean(leg);
-      p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX + 1.1 * tuck, t);
+      // (on the ground a plain trigger chambers the knee up in front, as in R1 -
+      // only the knee folding left the thigh hanging and the foot whipped
+      // through at grass height; the release step still counts as held)
+      const trC = (this.trigPeak?.[leg] ?? 0) > 0.15 ? Math.max(trigs[leg], this.trigPeak[leg]) : trigs[leg];
+      const chamber = this.player.airborne || this.inJump ? 0 : trC * (CHAMBER_HIP + CHAMBER_VOLLEY) * clamp(1 - Math.abs(hold['hip' + leg].x - STANCE.hipX) / 0.4, 0, 1);
+      p['hip' + leg].x = lerp(p['hip' + leg].x, hold['hip' + leg].x + ln.hipX + 1.1 * tuck + chamber, t);
       p['hip' + leg].y = lerp(p['hip' + leg].y, hold['hip' + leg].y, t);
       p['hip' + leg].z = lerp(p['hip' + leg].z, hold['hip' + leg].z + ln.hipZ, t);
       p['ankle' + leg].x = lerp(p['ankle' + leg].x, hold['ankle' + leg].x + ln.ankleX, t);
       p['ankle' + leg].z = lerp(p['ankle' + leg].z, hold['ankle' + leg].z + ln.ankleZ, t);
     }
     // knees: triggers bend / charge, releasing fires the snap kick (same as LEGS)
-    for (const [leg, trig] of [['L', s.l2], ['R', s.r2]]) {
+    for (const [leg, trig] of [['L', trigs.L], ['R', trigs.R]]) {
       const charge = this.kickCharge(leg, trig);
       if (this.snapKick(leg, trig, p['hip' + leg])) continue;
       const knee = this.kneeBase[leg] - trig * 1.8 - COCK_KNEE * charge - 1.5 * tuck;
@@ -1827,6 +1864,36 @@ export class BodyController {
     const ready = near && fwd < KICK_STRIKE_AT + Math.max(0, closing) * KICK_LEAD_TIME && fwd > -0.15;
     const coming = near && !ready && fwd > 0 && fwd < KICK_WAIT_RANGE && closing > 0.4;
     return { ready, coming };
+  }
+
+  // Easy-mode timing for R1 / L1 kicks on the ground (like MOVE's): the strike
+  // from a chamber is over in ~0.03 s, so let go up to VOLLEY_WAIT_MAX early as
+  // a ball comes at you and the leg stays chambered (the trigger counts as
+  // still held) until the ball is in range, then strikes. Returns the trigger
+  // to use. (Short waits only: a kick that doesn't come when you let go feels broken.)
+  volleyTiming(leg, trigger) {
+    const P = this.player;
+    this.armedV ??= {};
+    if (!this.ball || !this.isEasy?.() || P.airborne || this.inJump || this.jumpTimer > 0) { this.armedV[leg] = null; return trigger; }
+    const arm = this.armedV[leg];
+    const tm = () => {
+      const { fwd, lat, y, closing } = this.ballFromHip(leg);
+      const near = Math.abs(lat) < 0.6 && y < 1.1 && closing > 1;
+      const strikeAt = VOLLEY_STRIKE_AT + closing * VOLLEY_LEAD;
+      return { ready: near && fwd < strikeAt, coming: near && fwd > strikeAt && (fwd - strikeAt) / closing < VOLLEY_WAIT_MAX };
+    };
+    if (arm) {
+      arm.t -= this.lastDt;
+      const m = tm();
+      if (trigger > 0.15 || m.ready || !m.coming || arm.t <= 0) { this.armedV[leg] = null; return trigger; }
+      return arm.peak;
+    }
+    const peak = this.trigPeak?.[leg] ?? 0;
+    if (peak > 0.15 && trigger < Math.max(0.08, peak * 0.35) && !(this.snap?.[leg]?.time > 0) && tm().coming) {
+      this.armedV[leg] = { peak, t: VOLLEY_WAIT_MAX };
+      return peak;
+    }
+    return trigger;
   }
 
   // Running kick in MOVE mode, layered on top of the stride. At walking pace
@@ -1972,6 +2039,7 @@ export class BodyController {
       this.snap[leg] = { time: (swing ? SWING_KICK_TIME : Math.max(SNAP_TIME, (through?.dur ?? 0) + THROUGH_HOLD)) + windup, windup, elapsed: 0, swing, x, y: swing ? 0 : hip.y * (1 - untwist), z, power, through,
         high: swing ? 0 : high, chamberX: hip.x + CHAMBER_HIP * 0.5, fromGround: !P.airborne && !this.inJump && !(this.jumpTimer > 0), trunk };
       this.charge[leg] = 0;
+      if (this.kneePrev) delete this.kneePrev[leg];
     }
     if (trigger > 0.5) this.snap[leg] = null; // squeezing again cancels it
     this.prevTrig[leg] = trigger;
@@ -2030,11 +2098,20 @@ export class BodyController {
       // (follow-through from behind: the thigh leads, the knee whips once it's coming through)
       const kneeFires = th ? prog >= th.kneeAt : !snap.swing || snap.elapsed - snap.windup > SWING_KNEE_DELAY * (1.3 - 0.7 * snap.power);
       p['knee' + leg] = kneeFires ? SNAP_KNEE : th ? Math.min(p['knee' + leg], -1.4) : -2.0; // (knee stays folded so the foot clears the grass)
+      // (and it only straightens as far as keeps the boot off the grass, from
+      // where the thigh really is: it used to whip straight while the thigh was
+      // still hanging down, and the toe dug in under / behind him)
+      if (!onBody) p['knee' + leg] = this.kneeClear(leg, p['knee' + leg]);
       // toe pointed (laces) - more so the higher the leg comes up, so the
       // laces meet a volley facing forward and keep it down instead of lifting it
       p['ankle' + leg].x = -0.45 - VOLLEY_TOE * snap.high;
       P.jointBoost['knee' + leg] = kneeFires ? SNAP_BOOST * A.kickPower * snap.power : 1;
       P.jointBoost['hip' + leg] = snap.swing || live || (th && prog < 1) ? SWING_HIP_BOOST * A.kickPower * (0.4 + 0.6 * snap.power) * (snap.trunk && !live ? THROUGH_AIR_HIP : 1) : SNAP_HIP_HOLD * (0.4 + 0.6 * snap.power) * (snap.trunk ? AIR_SNAP_HIP : 1);
+      // (on the ground the whipping shin throws the thigh down ~0.45 rad and the
+      // foot dipped into the grass: the hip holds firmer while it whips)
+      // (the pelvis also tips back ~0.3 rad from it - a trunk hold after the step,
+      // as in the air, didn't help on the ground: the motor pushes it round within the step)
+      if (kneeFires && p['knee' + leg] > -0.6 && !snap.trunk && snap.elapsed - (snap.fired ??= snap.elapsed) < KICK_WHIP_HIP_TIME) P.jointBoost['hip' + leg] *= KICK_WHIP_HIP;
       // (the body may turn a little with a sweeping side volley - see the facing hold)
       this.kickSweep = th && prog < 1 ? th.side : 0;
       // Side volley swivel: the hips turn with the leg as it comes round (the
@@ -2052,6 +2129,53 @@ export class BodyController {
     P.jointBoost['knee' + leg] = fast;
     P.jointBoost['hip' + leg] = fast;
     return false;
+  }
+
+  // Foot clearance for a kick: the most the knee may straighten (towards
+  // `target`) without the ankle passing below FOOT_CLEAR on the way - the shin
+  // swings through its lowest point as it passes under the knee, so the thigh
+  // has to be up in front first (from the thigh's real angle, so it holds when
+  // leaning / mid-air too). A foot already lower than that may stay level.
+  kneeClear(leg, target) {
+    const P = this.player, th = P.parts['thigh' + leg].body;
+    const q = th.rotation(), c = th.translation(), w = th.angvel();
+    const Q = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+    const U = new THREE.Vector3(0, 1, 0).applyQuaternion(Q), F = new THREE.Vector3(0, 0, 1).applyQuaternion(Q);
+    const X = new THREE.Vector3(1, 0, 0).applyQuaternion(Q);   // knee axis (+ = thigh swinging forward)
+    const hipY = c.y + THIGH_TO_KNEE * U.y;
+    // ankle height with the thigh swung on by d and the knee at k (leg geometry
+    // from the thigh's real orientation, so leaning / mid-air are included)
+    const ankleY = (d, k) => hipY - 2 * THIGH_TO_KNEE * (Math.cos(d) * U.y + Math.sin(d) * F.y)
+      - SHIN_LEN * (Math.cos(d + k) * U.y + Math.sin(d + k) * F.y);
+    const kc = P.kneeAngle(leg);
+    // (how fast the knee is straightening: a whipping knee carries on past its
+    // target, so brake it early)
+    this.kneePrev ??= {};
+    const kRate = this.kneePrev[leg] != null && this.lastDt > 0 ? (kc - this.kneePrev[leg]) / this.lastDt : 0;
+    this.kneePrev[leg] = kc;
+    if (target <= kc) return target;      // folding: always fine
+    // (a foot still on the grass is holding him up, not swinging: holding that
+    // knee bent sank him onto it - fell in 12 of 32 one-leg tests)
+    // (nor with no foot down at all on the ground - he's sinking and the leg
+    // straightening is what catches him: holding it folded he went down in 12/32)
+    const gr = P.groundedFeet();
+    if (gr.includes(leg) || (!P.airborne && !gr.includes(leg === 'L' ? 'R' : 'L'))) return target;
+    // (the thigh is still swinging forward: the bent leg sweeps the foot down
+    // through the bottom as it comes - look ahead along its swing)
+    const ahead = clamp((w.x * X.x + w.y * X.y + w.z * X.z) * KNEE_CLEAR_AHEAD, 0, 0.6);
+    const floor = Math.min(FOOT_CLEAR, ankleY(0, kc) - 0.01);
+    const clear = (k) => { for (let d = 0; d <= ahead + 1e-6; d += 0.1) if (ankleY(d, k) < floor) return false; return true; };
+    let ok = kc;
+    for (let k = kc; ; k = Math.min(target, k + 0.05)) {
+      if (!clear(k)) break;
+      ok = k;
+      if (k >= target) break;
+    }
+    if (ok >= target) return ok;
+    // (not clear all the way yet: stay folded and whip all at once when it is -
+    // opening part-way dropped the foot to the grass, where it stalled ~0.1 s)
+    if (ok < target - KNEE_CLEAR_PART) ok = kc;
+    return ok - Math.max(0, kRate) * KNEE_BRAKE_AHEAD;
   }
 
   // Kicking in the air: keep the trunk (hips, chest, head) turning the way it
@@ -2082,6 +2206,7 @@ export class BodyController {
     // (R1 legs follow the stick quicker, to adjust a volley at the last moment)
     if (swingTo == null && this.layer === 'legs') t = Math.min(1, t * LEGS_QUICK.lerp);
     const sign = leg === 'R' ? 1 : -1;
+    if (swingTo == null) trigger = this.volleyTiming(leg, trigger);
     // While the trigger is squeezed the leg stays where you last pushed it:
     // let go of the stick and it doesn't drop back - the kick goes from there.
     // (pushing the stick still moves it, so a swing-and-release volley works)
@@ -2123,13 +2248,20 @@ export class BodyController {
     const hip = p['hip' + leg];
     // charging the kick draws the thigh back (ground kicks; less so for volleys)
     const charge = this.kickCharge(leg, trigger);
+    const otherBusy = clamp(2 * (this.legSticks?.[leg === 'L' ? 'R' : 'L'] ?? 0), 0, 1);
     // (easy-mode swing kicks take a bigger backswing - the thigh draws well back)
     // (easy-mode swing kicks: the same backswing whatever the charge - reached
     // within ~0.2 s - so the foot always meets the ball the same way; the charge
     // only sets the power. LEGS-mode kicks cock further the longer you hold.)
     const cock = swingTo != null
       ? (trigger > 0.3 ? SWING_BACKSWING * Math.min(1, charge * 3) : 0)
-      : COCK_HIP * charge * (1 - Math.max(0, fwd));
+      : COCK_HIP * charge * lerp(Math.max(0, -fwd), 1 - Math.max(0, fwd), otherBusy);
+    // (R1 / L1: a plain R2 - stick left alone - chambers the knee up in front,
+    // ready to volley a ball coming at you; it used to draw the thigh back as
+    // for a ground kick, and the foot whipped through just above the grass.
+    // Take the leg back with the stick for that wind-up. Only with the other
+    // leg free to stand on: with its stick pushed too the leg stays low as
+    // before - lifting it high then fell in 20 of 32 tests.)
     // Targets, kept inside the range the hip motor holds steadily: past a
     // combined swing of ~HIP_SWING_MAX (forward + out together), or a bent,
     // twisted leg opened past HIP_OUT_BENT_MAX, the motor fights itself and the
@@ -2137,7 +2269,12 @@ export class BodyController {
     // Chamber: squeezing the trigger lifts the thigh as the knee folds (the
     // foot comes up off the grass, ready to kick) instead of bending the leg
     // into a squat. Less so when the leg is taken back (that's a wind-up).
-    const chamber = swingTo == null ? CHAMBER_HIP * trigger * (1 - Math.max(0, -fwd)) : 0;
+    // (stick left alone: the knee comes up higher - a volley chamber, so the
+    // shin whips through at the ball's height and clears the grass at once)
+    // (the release step itself still counts as chambered - the strike starts
+    // from here, and dropping the thigh on that step lowered the whole kick)
+    const trigC = (this.trigPeak?.[leg] ?? 0) > 0.15 ? Math.max(trigger, this.trigPeak[leg]) : trigger;
+    const chamber = swingTo == null ? trigC * (CHAMBER_HIP * (1 - Math.max(0, -fwd)) + CHAMBER_VOLLEY * Math.max(0, 1 - 2 * mag) * (1 - otherBusy)) : 0;
     let tx = clamp(STANCE.hipX + pitch - cock + chamber, -1.5, 2.0);
     let tz = clamp(STANCE.hipZ + abd, -1.1, lerp(1.5, HIP_OUT_BENT_MAX, bent));
     const swingMax = HIP_SWING_MAX;

@@ -259,6 +259,7 @@ const controller = new BodyController(player, movement);
 controller.ball = ball; // easy-mode kicks aim at it
 const hints = new Hints(player, controller);
 const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
+controller.isEasy = () => deliveries.easy; // (easy mode: R1 / L1 kick timing help)
 hints.deliveries = deliveries;
 
 // Is the ball in contact with any part of the player right now?
