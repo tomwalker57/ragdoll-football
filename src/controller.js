@@ -67,6 +67,11 @@ const UPPER_ONLY_LEGS = 2.0;  // ...this much stronger...
 const UPPER_ONLY_HIPS = 0.88; // ...hips held up at about standing height (m)
 const COM_LEAN_H = 0.95;     // m: height of the weight above the ankles (how far a lean moves it off the feet)
 const COM_LEAN_FWD = 0.1, COM_LEAN_BACK = 0.07, COM_LEAN_SIDE = 0.08; // m: ...at most to the toes / heels / foot edges
+// (user: L1 too aggressive - a 35% stick already leaned 28 deg and X then gave a
+// flat, tiny dive) small / medium pushes lean much less, a full push is still full:
+// lean = stick^LEAN_CURVE (35% -> ~17%, 50% -> ~31%, 70% -> ~54%). Also in the air.
+const LEAN_CURVE = 1.7;
+const curveStick = (x, y) => { const m = Math.hypot(x, y); if (m < 1e-6) return { x: 0, y: 0 }; const k = Math.pow(Math.min(1, m), LEAN_CURVE) / m; return { x: x * k, y: y * k }; };
 const BODY_LEAN_RATE = 2.5;   // stick units / s the whole-body lean moves at (full lean ~0.4 s)
 const FOOT_FLAT = 0.6;        // L1 lean: fraction of a planted foot's rocking taken out each step (stays flat)...
 const FOOT_ROLL_PAST = 0.05;  // ...until the weight is this far past the toes / heels (then it rolls onto them)
@@ -81,7 +86,7 @@ const AIR_UPRIGHT = 0;     // 1/s: without L1 a jump doesn't rotate you - but it
 const AIR_TUCK_BOOST = 1.2;// tucking (right stick forward) spins you up to 120% faster, either way round (0.8 with the old ~1 s jumps)
                            // (was 1.3: a tucked flip came round ~1.5 times - nearly a double)
 const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
-const AIR_FLIP_MAX = 8.5;   // rad/s cap (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
+const AIR_FLIP_MAX = 7.6;   // rad/s cap (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
 const RUN_JUMP_ARMS = 1.7;  // rad: both arms thrown up and forward on a running take-off
@@ -252,7 +257,7 @@ const RUN_SPEED_TO_LIFT = 0.35;
 const RUN_LIFT_MAX = 4.4;          // m/s cap on running take-off lift (keeps the best leap human-ish)   // m/s of extra lift per m/s of running speed // running take-off (from the stride, no crouch)
 const JUMP_SPEED = [0.7, 1.0];// m/s upward help (scaled by assist, min 40%)
 // Rotation: leaning when you jump turns into spin, like a real take-off.
-const TAKEOFF_SPIN = 10; // (was 16: a 30% lean flipped him onto his head - flips come from the air control + tuck)        // rad/s of spin per radian of lean, at full power
+const TAKEOFF_SPIN = 5; // (user: leaning into diving headers was too hard - a medium lean flipped him; flips now need the stick + tuck) // (was 16: a 30% lean flipped him onto his head - flips come from the air control + tuck)        // rad/s of spin per radian of lean, at full power
 const TAKEOFF_SPIN_MAX = 7;     // rad/s (a full flip also needs a tuck + air nudge)
 const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (normal wobble)
 // Every standing jump leaves the ground at least this fast (COM m/s = a + b x power):
@@ -264,11 +269,11 @@ const RUN_TOPUP = 1.05;          // running jumps: at least this x a standing ju
 // Jumping from a lean: the legs spring along the lean, so you head off that way
 const LEAN_TRAVEL = 0.8;      // horizontal take-off speed = upward speed x tan(weight lean) x this
 const LEAN_TRAVEL_MAX = 4.0;   // m/s
-const DIVE_FROM = 0.3;        // rad of weight lean where a jump starts becoming a dive...
-const DIVE_FULL = 0.25;        // ...fully a dive this much further
+const DIVE_FROM = 0.35;        // rad of weight lean where a jump starts becoming a dive...
+const DIVE_FULL = 0.45;        // ...fully a dive this much further
 const DIVE_STICK_DIR = 0.8;    // how much the lean stick's direction (vs the measured lean) sets where a leaning jump goes
 const DIVE_MIN_POWER = 0.55;  // jump power a dive gets however briefly X was pressed
-const DIVE_JUMP_LIFT = 0.7;   // fraction of the upward speed kept in a full dive (flatter)
+const DIVE_JUMP_LIFT = 0.85;   // fraction of the upward speed kept in a full dive (flatter)
 const DIVE_JUMP_SPIN = 1.6;    // rad/s rotation into a dive (a small lean earns a flip's spin instead)
 // Crocodile dive: hold X while falling (feet on / by the grass), let go = spring on along the fall
 const FALL_SPRING_TILT = 0.45;  // rad of hip tilt that counts as falling (or a running dive)
@@ -639,8 +644,8 @@ export class BodyController {
     const ls = this.leanS ??= { f: 0, r: 0 };
     if (P.airborne || layer !== 'body' || this.glide) { ls.f = leanFRaw; ls.r = leanRRaw; }
     else {
-      const mx = BODY_LEAN_RATE * dt;
-      ls.f += clamp(leanFRaw - ls.f, -mx, mx); ls.r += clamp(leanRRaw - ls.r, -mx, mx);
+      const mx = BODY_LEAN_RATE * dt, cv = curveStick(leanRRaw, leanFRaw);
+      ls.f += clamp(cv.y - ls.f, -mx, mx); ls.r += clamp(cv.x - ls.r, -mx, mx);
     }
     const leanF = ls.f, leanR = ls.r;
     // Whole-body lean: the body tips from the ankles as one column (the hips
@@ -1211,7 +1216,7 @@ export class BodyController {
       // it just after made the same stick "rotate hard" - now both are a nearly
       // straight jump and the stick you keep holding rotates you the same way.
       if (layer === 'body' && !running) {
-        const cs = this.chargeStick ?? { x: 0, y: 0 };
+        const cs = curveStick((this.chargeStick ?? { x: 0, y: 0 }).x, (this.chargeStick ?? { x: 0, y: 0 }).y); // (lean units, like the air stick below)
         const upTo = (stick, leanAmt) => (Math.sign(stick) === Math.sign(leanAmt) ? Math.sign(stick) * Math.min(Math.abs(stick), Math.abs(leanAmt)) : 0);
         this.airStickRef = { x: upTo(cs.x, lr / BODY_LEAN_SIDE), y: upTo(cs.y, lb / BODY_LEAN_ANKLE) };
       }
@@ -1430,9 +1435,11 @@ export class BodyController {
         // (after a BODY jump the lean you jumped with is the neutral point:
         // holding it keeps your take-off rotation, easing back rights you)
         const ref = this.airStickRef ?? { x: 0, y: 0 };
+        const cs = curveStick(s.rx, s.ry); // (gentle for small pushes, like the ground lean)
+        const da = { x: cs.x - ref.x, y: cs.y - ref.y };
         const target = {
-          pitch: clamp(this.airSpin.pitch + (s.ry - ref.y) * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
-          roll: clamp(this.airSpin.roll + (s.rx - ref.x) * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          pitch: clamp(this.airSpin.pitch + da.y * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          roll: clamp(this.airSpin.roll + da.x * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
         };
         P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt));
       } else if (layer === 'walk' && this.inJump && !this.airMoved) {

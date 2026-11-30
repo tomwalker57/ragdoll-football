@@ -15,9 +15,11 @@ const G = 9.81;
 // where he stands (m), how far he shuffles to follow the ball
 export const KEEPER_LEVELS = [
   { name: 'off' },
-  { name: 'easy', reaction: 0.42, diveSpeed: 5.0, reach: 2.1, shuffle: 2.5 },
-  { name: 'medium', reaction: 0.28, diveSpeed: 6.5, reach: 2.5, shuffle: 3.5 },
-  { name: 'hard', reaction: 0.17, diveSpeed: 8.0, reach: 2.9, shuffle: 4.5 },
+// misjudge: m he can be wrong about where the shot crosses his line (the same shot
+// always fools him the same way - no randomness; user: easy was making good saves)
+  { name: 'easy', reaction: 0.48, diveSpeed: 5.0, reach: 2.0, shuffle: 2.5, misjudge: 0.55 },
+  { name: 'medium', reaction: 0.28, diveSpeed: 6.5, reach: 2.5, shuffle: 3.5, misjudge: 0.25 },
+  { name: 'hard', reaction: 0.17, diveSpeed: 8.0, reach: 2.9, shuffle: 4.5, misjudge: 0.08 },
 ];
 
 const LINE_OFFSET = 0.45;  // m in front of the goal line he stands
@@ -26,6 +28,7 @@ const TORSO_HALF = 0.55, TORSO_R = 0.22;
 const ARM_HALF = 0.26, ARM_R = 0.07, GLOVE_R = 0.1;
 const SHOULDER_UP = 0.5, SHOULDER_OUT = 0.24;
 const DOWN_TIME = 0.9, GETUP_TIME = 0.6;
+const LEGS_HALF_W = 0.2, LEGS_HALF_H = 0.24; // legs collider: ~40 cm wide, down to the grass
 const SHADE_MAX = 1.5;     // m he moves off the middle of his goal to follow the ball
 
 
@@ -44,6 +47,8 @@ export class Keeper {
     this.torso = kin();
     col(RAPIER.ColliderDesc.capsule(TORSO_HALF, TORSO_R), this.torso);
     col(RAPIER.ColliderDesc.ball(0.12).setTranslation(0, TORSO_HALF + TORSO_R + 0.08, 0), this.torso);
+    // legs (a ball along the grass at his feet used to roll straight through him)
+    col(RAPIER.ColliderDesc.cuboid(LEGS_HALF_W, LEGS_HALF_H, 0.09).setTranslation(0, -(TORSO_HALF + TORSO_R) - LEGS_HALF_H + 0.22, 0), this.torso);
     this.arms = [kin(), kin()];
     for (const a of this.arms) {
       col(RAPIER.ColliderDesc.capsule(ARM_HALF, ARM_R), a);
@@ -91,7 +96,14 @@ export class Keeper {
       if (p.z <= this.z) break;
       v = { x: v.x * Math.exp(-k * dt), y: v.y * Math.exp(-k * dt) - G * dt, z: v.z * Math.exp(-k * dt) };
       p = { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z + v.z * dt };
-      if (p.y < BALL_R && v.y < 0) { p.y = BALL_R; v = { x: v.x * 0.85, y: -v.y * 0.6, z: v.z * 0.85 }; }
+      if (p.y < BALL_R && v.y < 0) {
+        // (a real bounce loses pace; a ball already rolling just rolls on - treating
+        // every frame of a roll as a bounce 'stopped' ground shots before they
+        // reached him, so he never went for them)
+        if (v.y < -1) v = { x: v.x * 0.85, y: -v.y * 0.6, z: v.z * 0.85 };
+        else v = { x: v.x, y: 0, z: v.z };
+        p.y = BALL_R;
+      }
       if (v.z > -1) return null; // dies before it gets there
     }
     if (t >= 2) return null;
@@ -152,17 +164,24 @@ export class Keeper {
   // Dive to where the shot will cross his line - limited by reach and speed
   dive(shot) {
     const s = this.state, L = this.settings;
+    // (misjudging it: a fixed amount for this shot, up to L.misjudge either way)
+    const h = Math.sin(shot.x * 12.9898 + shot.y * 78.233) * 43758.5453;
+    const real = shot;
+    shot = { ...shot, x: shot.x + (L.misjudge ?? 0) * (2 * (h - Math.floor(h)) - 1) };
     const side = Math.sign(shot.x - s.x) || 1;
     const lateral = Math.abs(shot.x - s.x);
     // his hands reach ~0.85 m beyond his body centre along the dive
-    const bodyLat = Math.min(L.reach - 0.85, Math.max(0, lateral - 0.85));
+    // (a low ball: he goes down sideways across it - lying on the spot left balls
+    // ~0.8 m away rolling past his feet even on hard)
+    const lowShot = shot.y < 0.6;
+    const bodyLat = Math.min(L.reach - 0.85, Math.max(0, lateral - (lowShot ? 0.35 : 0.85)));
     const high = shot.y > 1.5, low = shot.y < 0.6;
     const roll = lateral < 0.5 ? 0 : -side * (low ? 1.35 : high ? 0.9 : 1.15); // (- roll = head goes to +x)
     const y1 = lateral < 0.5 ? Math.max(0.6, Math.min(1.5, shot.y - 0.3)) : low ? 0.45 : high ? Math.min(1.6, shot.y - 0.45) : 0.85;
     const time = 0.12 + Math.hypot(bodyLat, y1 - s.y) / L.diveSpeed;
     s.mode = 'dive'; s.t = 0;
     s.dive = { x0: s.x, x1: s.x + side * bodyLat, y0: s.y, y1, roll, hop: high ? 0.2 : 0.05, time };
-    this.shotOnTarget = Math.abs(shot.x) < this.goal.halfWidth && shot.y < this.goal.height;
+    this.shotOnTarget = Math.abs(real.x) < this.goal.halfWidth && real.y < this.goal.height;
   }
 
   // Place the bodies for the current state

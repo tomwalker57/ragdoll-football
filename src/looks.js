@@ -132,7 +132,7 @@ export function playerParts(k = PLAYER_KIT) {
   P.torso.add(num);
 
   // head (ball r 0.11)
-  P.head = headGroup(0.125, skin, k.hair);
+  P.head = headGroup(0.115, skin, k.hair); // (0.105 looked small, 0.125 too big next to the keeper)
 
   for (const s of ['L', 'R']) {
     // thigh (capsule, joints at +-0.22): shorts leg over the top, skin below
