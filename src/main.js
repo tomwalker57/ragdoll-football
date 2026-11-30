@@ -831,6 +831,7 @@ function drawHud(s, dt) {
   setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'D-pad ↓ saves the last go as a replay');
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
+  document.body.classList.toggle('inmenu', gameMode === 'menu' || gameMode === 'settings'); // (no hint / layer badge over the menu)
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
@@ -1064,7 +1065,7 @@ window.game = {
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
     simulating = true;
-    controller.timeScale = 1; // (tests run at normal pose timing)
+    controller.timeScale = this.simTimeScale ?? 1; // (tests run at normal pose timing; set simTimeScale to act like slow-mo / a slow game speed)
     const n = Math.round(seconds / STEP);
     for (let i = 0; i < n; i++) {
       const t = i * STEP;

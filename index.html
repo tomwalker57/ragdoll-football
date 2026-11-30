@@ -61,7 +61,8 @@
     /* ---------- menu + level panel ---------- */
     .panel { position: fixed; left: 50%; transform: translateX(-50%); color: #fff; text-align: center;
              background: rgba(10,14,20,0.82); border-radius: 14px; padding: 16px 26px; pointer-events: none; }
-    #menu { top: 30%; min-width: 300px; }
+    /* (centred, and squeezed on short windows - the bottom options were cut off - user) */
+    #menu { top: 50%; transform: translate(-50%, -50%); min-width: 300px; max-height: 96vh; box-sizing: border-box; }
     #menu h1 { margin: 0 0 12px; font-size: 26px; letter-spacing: 0.08em; }
     #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
@@ -70,6 +71,16 @@
     #settings .opt { font-size: 18px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #settings .opt b { color: #7dff9a; margin-left: 6px; }
     #settings .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
+    body.inmenu #hint, body.inmenu #mode { display: none; }
+    /* (short windows: after the rules above so it wins) */
+    @media (max-height: 600px) {
+      #menu { padding: 10px 20px; }
+      #menu h1 { font-size: 21px; margin-bottom: 6px; }
+      #menu .opt { font-size: 16px; padding: 4px 12px; margin: 3px 0; }
+      #menu .opt small { font-size: 11px; }
+      #settings { top: 50%; transform: translate(-50%, -50%); }
+    }
+    @media (max-height: 360px) { #menu .opt small { display: none; } }
     #settings .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
     #records { top: 6%; width: min(860px, 94vw); max-height: 88vh; overflow-y: auto; box-sizing: border-box; }
     #records h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }

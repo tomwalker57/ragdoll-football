@@ -279,6 +279,9 @@ const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (norma
 // legs caught in an odd position or a foot snagged under you used to give a tiny hop
 const JUMP_TOPUP = [0.3, 3.2];
 const JUMP_TOPUP_STAND = [0.3, 2.9]; // standing jumps: take-off speed (m/s) tap .. full - full ~3.2 m/s = feet ~0.6 m up (was 4.3: ~1.5 m)
+const JUMP_BUFFER = 0.25;       // s (game time): let go of X this long before landing still jumps as you land
+const JUMP_GRACE = 0.25;        // s: let go of X this soon after bouncing off the grass (a landing's rebound) still jumps
+const TAKEOFF_MIN = 0.06;        // s: the take-off can't end before this (feet briefly off the grass on the toes at release)
 const JUMP_CEIL = 1.0;           // standing take-off speed is at most this x JUMP_TOPUP_STAND (the legs used to add ~1 m on top)
 const RUN_TOPUP = 1.05;          // running jumps: at least this x a standing jump's take-off speed
 // Jumping from a lean: the legs spring along the lean, so you head off that way
@@ -716,6 +719,7 @@ export class BodyController {
       const fwdOk = runLand ? LAND_RUN_LEAN : 0;
       const landBack = lean.back < 0 ? Math.min(0, lean.back + fwdOk) : lean.back;
       if (Math.hypot(landBack, lean.right) > LAND_LOOSE_TILT) this.landLoose = LAND_LOOSE_TIME;
+      this.landLooseMoved = this.airMoved;
       // (after moving in the air the hips count too - legs up, chest still
       // fairly upright is a scissor kick landing on your back - and it stays
       // loose longer: you go down, △ gets you up)
@@ -732,9 +736,22 @@ export class BodyController {
     // ---------- legs ----------
     P.legBoost = 1;
     const jumpHeld = s.jump;
-    const jumpReleased = this.prevJump && !jumpHeld;
+    let jumpReleased = this.prevJump && !jumpHeld;
     const jumpPressed = jumpHeld && !this.prevJump;
     this.prevJump = jumpHeld;
+    // Jump buffer (MOVE): X charged and let go just before touching down (still
+    // in the air - easy to do in slow-mo) used to do nothing at all. Now it's
+    // kept for JUMP_BUFFER and fires as you land.
+    if (jumpReleased && airborne && layer === 'walk' && this.crouch > JUMP_MIN_POWER && !(this.jumpTimer > 0)) {
+      this.jumpBuffer = { c: this.crouch, t: JUMP_BUFFER };
+    } else if (this.jumpBuffer) {
+      this.jumpBuffer.t -= dt;
+      if (jumpHeld || this.jumpBuffer.t <= 0 || layer !== 'walk') this.jumpBuffer = null;
+      else if (!airborne) {
+        this.crouch = this.jumpBuffer.c; jumpReleased = true; this.jumpBuffer = null;
+        this.chargedMoving = moveStick > 0.2 && speedNow > 1; // (running on = a running jump)
+      }
+    }
     // X pressed while still or moving gently = a squat (shimmy if you move);
     // pressed while running = a running jump
     // (walking only: a jog is a run - X there is a running jump)
@@ -755,14 +772,19 @@ export class BodyController {
       this.fallSpringCool = Math.max(0, (this.fallSpringCool ?? 0) - dt);
       // (and really going down: a deep squat with a slight back lean puts the
       // head behind the feet too - that's a backflip set-up, not a fall)
-      const falling = (this.dive && !this.dive.sliding) || (tilt > FALL_SPRING_TILT && P.headHeight < FALL_SPRING_LOW) || tilt > FALL_SPRING_TILT_BIG;
+      // (in MOVE, a jump you're already charging stays a jump unless you're really
+      // going over: landing a running jump in the crouched run leans the head out
+      // past the feet, and letting go of X gave a little crocodile hop instead of
+      // the jump - user: "a big hold of X should get a big jump")
+      const chargingJump = layer === 'walk' && this.crouch > 0 && !this.fallSpring && !this.dive;
+      const falling = (this.dive && !this.dive.sliding) || (!chargingJump && tilt > FALL_SPRING_TILT && P.headHeight < FALL_SPRING_LOW) || tilt > FALL_SPRING_TILT_BIG;
       const can = falling && fy < FALL_SPRING_FOOT && P.headHeight > FALL_SPRING_HEAD && !this.inJump && !this.slide
         && !this.down && !(this.getUp > 0) && !(this.fallSpringCool > 0);
       if (can) this.fallSpringNear = FALL_SPRING_GRACE; else this.fallSpringNear = Math.max(0, (this.fallSpringNear ?? 0) - dt);
       if (jumpHeld && can) {
         // (a squat already charging when you tipped over carries on into it)
         this.fallSpring ??= { c: this.crouch };
-        this.fallSpring.c = Math.min(1, this.fallSpring.c + dt * FALL_SPRING_RATE);
+        this.fallSpring.c = Math.min(1, this.fallSpring.c + this.realDt(dt) * FALL_SPRING_RATE);
         // (gathering the knees under you slows the tumble: a running dive threw
         // the legs up behind so fast the feet were 0.7 m off the grass before
         // there was time to spring)
@@ -1008,8 +1030,11 @@ export class BodyController {
         // have, travels the way it was leaning, and eases into the rotation the
         // lean earned (which also cancels stray spin from the legs extending)
         const ts = this.takeoffSpin, dj = this.diveJump;
-        const ending = this.jumpTimer <= 0 || !P.touchingGround();
         this.takeoffT = (this.takeoffT ?? 0) + dt;
+        // (not in its first moments: released deep in the squat he's often up on
+        // his toes, off the grass for a step - the take-off "ended" at once, the
+        // cap below was dropped and the legs then pushed on top: hips 1.9 m)
+        const ending = this.jumpTimer <= 0 || (!P.touchingGround() && this.takeoffT > TAKEOFF_MIN);
         const f = ending ? 1 : clamp(this.takeoffT / (this.takeoffDur ?? JUMP_TIME), 0, 1);
         // a jump always gets off the ground properly, however the legs were
         // placed or a foot snagged (they only add to it when they push well)
@@ -1047,9 +1072,15 @@ export class BodyController {
         }
         P.steerSpin({ pitch: ts.pitch, roll: ts.roll }, ts.heading, ending ? 0.6 : 0.15);
         if (ending) {
+          // (the legs may still be extending: a standing jump stays capped for the rest of the push)
+          this.jumpCapVy = !this.runningJump ? want * JUMP_CEIL : null;
           this.airSpin = { pitch: ts.pitch, roll: ts.roll }; // air control starts from the earned spin
           this.takeoffSpin = null; this.releaseVel = null;
         }
+      }
+      else if (this.jumpCapVy) {
+        const vy = P.centreOfMass().vel.y;
+        if (vy > this.jumpCapVy) P.addVelocity({ y: this.jumpCapVy - vy });
       }
       const jp = this.jumpPower;
       // (a kick pressed during the take-off isn't lost: remember the press,
@@ -1095,7 +1126,7 @@ export class BodyController {
       // Squat shimmy: X held while moving gently = a deep crouch, shuffling
       // along low, coiled to spring any way (lean with L1 and let go = a low
       // dive that way; let go without L1 = a hop carrying the shuffle)
-      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.crouch = Math.min(1, this.crouch + this.realDt(dt) * CROUCH_RATE);
       this.chargedMoving = false; this.shimmied = true; // (really shuffled: a squat from standing still keeps the old lean dives)
       this.chargeStick = { x: 0, y: 0 };
       const sq = SHIMMY_SQUAT * Math.min(1, 0.4 + this.crouch);
@@ -1110,7 +1141,7 @@ export class BodyController {
       // then rocked back - and the jump came out smaller.
       // (whether it's a running jump is left as it was: let go of the stick a
       // moment before X and it's still the running jump you were charging)
-      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.crouch = Math.min(1, this.crouch + this.realDt(dt) * CROUCH_RATE);
       if (!this.chargedMoving) this.chargeStick = { x: 0, y: 0 };
       const v = P.parts.pelvis.body.linvel(), vm = Math.hypot(v.x, v.z);
       const sq = SHIMMY_SQUAT * Math.min(1, 0.4 + this.crouch);
@@ -1119,7 +1150,7 @@ export class BodyController {
       // Running jump: keep running while the jump charges, then take off
       // from the stride on release, with the whole run-up.
       // (also running on with L1: lean as you let go of X = a running diving leap)
-      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.crouch = Math.min(1, this.crouch + this.realDt(dt) * CROUCH_RATE);
       this.chargedMoving = true;
       turning = layer === 'walk' ? faceTurn : 0;
       // crouched run, deeper the longer X is held
@@ -1133,9 +1164,13 @@ export class BodyController {
       // A leg that's lifted when you start stays lifted (one-legged jump).
       if (this.crouch === 0) {
         const fy = (leg) => P.parts['foot' + leg].body.translation().y;
-        this.liftedLeg = fy('L') > 0.2 && fy('R') < 0.12 ? 'L' : fy('R') > 0.2 && fy('L') < 0.12 ? 'R' : null;
+        // (only a leg you've put up on purpose - R1 / L1 held, or a trigger: in
+        // MOVE a foot that happened to be mid-step stayed up and the jump came
+        // off one leg, small and crooked. In MOVE both legs get ready - user)
+        const meant = layer !== 'walk' || s.l2 > 0.1 || s.r2 > 0.1;
+        this.liftedLeg = !meant ? null : fy('L') > 0.2 && fy('R') < 0.12 ? 'L' : fy('R') > 0.2 && fy('L') < 0.12 ? 'R' : null;
       }
-      this.crouch = Math.min(1, this.crouch + dt * CROUCH_RATE);
+      this.crouch = Math.min(1, this.crouch + this.realDt(dt) * CROUCH_RATE);
       this.chargedMoving = false;
       this.chargeStick = layer === 'body' ? { x: s.rx, y: s.ry } : { x: 0, y: 0 };
       const c = this.crouch;
@@ -1150,7 +1185,7 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + CROUCH_ANKLE * c + ln.ankleX, t);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ + ln.ankleZ, t);
       }
-    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && (!airborne || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
+    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && (!airborne || (!this.inJump && P.airTime < JUMP_GRACE && P.headHeight > 1.0) || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
       // (out of the shimmy a full lean tips you so fast that the feet are off
       // the grass a moment before you let go: that still springs)
       const jp = this.crouch;
@@ -1178,7 +1213,8 @@ export class BodyController {
       // leans you from the ankles, X bends the knees), not from the stick.
       this.diveJump = null;
       this.airStickRef = null;
-      this.takeoffDur = JUMP_TIME; this.takeoffT = 0;
+      this.takeoffDur = JUMP_TIME; this.takeoffT = 0; this.jumpCapVy = null;
+      this.landSoft = 0; // (a jump straight off a landing is a jump: the soft landing clamped it to ~1/3 just after the push)
       { const cv = P.centreOfMass().vel; this.releaseVel = { x: cv.x, z: cv.z }; }
       // (the lean = halfway between where the weight is and how far the hips are
       // tipped: leaning back, the weight takes a second to get behind the heels
@@ -1651,6 +1687,10 @@ export class BodyController {
     // TILT_HELP_FROM it fades away, so a body that's really going over goes over
     // (and △ gets you up). Also loose for a moment after an off-balance landing.
     this.landLoose = Math.max(0, (this.landLoose ?? 0) - dt);
+    // (charging the next jump in MOVE after a plain jump: the help comes back -
+    // loose, the crouched run straight off a running landing toppled him onto
+    // his face before he could let go of X. After moving in the air it stays loose.)
+    if (this.landLoose > 0 && !this.landLooseMoved && layer === 'walk' && s.jump && this.crouch > 0 && !P.airborne) this.landLoose = 0;
     // (measured on the hips, relative to the tilt they're meant to have - the
     // chest leans on purpose in headers, the hips tip away from a side volley)
     const pr = P.parts.pelvis.body.rotation();
@@ -1950,7 +1990,7 @@ export class BodyController {
   // so a hard press always gives a big kick - in any mode, in the air, upside down.
   kickCharge(leg, trigger) {
     this.charge ??= { L: 0, R: 0 };
-    if (trigger > 0.5) this.charge[leg] = Math.min(1, this.charge[leg] + this.lastDt * KICK_CHARGE_RATE);
+    if (trigger > 0.5) this.charge[leg] = Math.min(1, this.charge[leg] + this.realDt(this.lastDt) * KICK_CHARGE_RATE);
     if (trigger >= FIRM_PRESS) this.charge[leg] = Math.max(this.charge[leg], 1);
     return this.charge[leg];
   }
@@ -2146,6 +2186,10 @@ export class BodyController {
   // A kick is being struck right now (released, until just after the strike):
   // main.js lifts the slow-mo meanwhile so a quick press is a quick kick in
   // real time too (user: "even in slow mo the responsiveness should stay the same")
+  // Charging (X, a trigger, the crocodile spring) counts in REAL time, like the
+  // pose targets: at 50% speed + slow-mo a full 1 s hold of X used to give a
+  // third of a jump (user: "a big hold of X should get him to do a big jump").
+  realDt(dt) { return dt / Math.max(0.2, this.timeScale ?? 1); }
   get kickRush() {
     for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
     return false;
