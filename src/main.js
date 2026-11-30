@@ -122,9 +122,9 @@ function checkGoal(dt) {
     const at = deliveries.attempt;
     if (at?.scored) return;
     // (a delivery that drifts in without touching you doesn't count)
-    if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - □ to try again"); return; }
-    if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - □ to try again'); return; }
-    if (at?.ruleFail) { at.disallowed = true; if (!simulating) showToast(`No goal: ${at.ruleFail.toLowerCase()}`, `${at.rule.text} - □ to try again`); return; }
+    if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
+    if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
+    if (at?.ruleFail) { at.disallowed = true; if (!simulating) showToast(`No goal: ${at.ruleFail.toLowerCase()}`, `${at.rule.text} - ← to try again`); return; }
     goals++;
     if (at) at.scored = true;
     if (!at) freeGoalAt = 0;
@@ -140,6 +140,7 @@ function ballToFeet() {
   launchIn = -1;
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
   newSequence(); // (a saved replay starts from here at the earliest)
+  seqWaiting = false; seqFeet = true;
 }
 // Set up the selected situation - you're put at its starting spot, facing the
 // goal, and the ball is played in (always exactly the same; see deliveries.js)
@@ -164,7 +165,7 @@ function holdBall() { const p = deliveries.situation.start; ball.place(p.x, p.y,
 function launchNow() {
   launchIn = -1;
   deliveries.launch();
-  clipStart = recorder.count;
+  clipStart = recorder.count; seqWaiting = false;
   shots++;
   if (gameMode === 'levels') { run().tries[progress.level - 1]++; saveProgress(); }
 }
@@ -299,7 +300,9 @@ function goalForReplay() { lastResult = 'GOAL'; }
 function saveLastReplay() {
   if (simulating) return;
   if (gameMode !== 'levels' && gameMode !== 'free') return;
-  const fresh = recorder.count - clipStart < REPLAY_FRESH * REPLAY_FPS;
+  // (waiting for a ball to be played in, or the ball only just came back to
+  // your feet: you mean the go before. Once a ball is played in it's this one)
+  const fresh = seqWaiting || (seqFeet && recorder.count - clipStart < REPLAY_FRESH * REPLAY_FPS);
   const start = fresh ? prevClip.start : clipStart, end = fresh ? prevClip.end : recorder.count;
   if (start === savedClip) { showToast('Already saved', 'Options → REPLAYS to watch it'); return; }
   const back = recorder.count - end;   // (the previous sequence: leave off what came after it)
@@ -310,7 +313,7 @@ function saveLastReplay() {
   const seq = fresh ? prevClip : { title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
   const meta = {
     id: Date.now(), date: new Date().toISOString(), title: seq.title,
-    sub: [seq.result, seq.speed > 3 && `${Math.round(seq.speed * 3.6)} km/h · ${seq.from.toFixed(1)} m out`].filter(Boolean).join(' · '),
+    sub: [seq.result, seq.from > 0 && seq.speed > 3 && `${Math.round(seq.speed * 3.6)} km/h · ${seq.from.toFixed(1)} m out`].filter(Boolean).join(' · '),
     frames: clip.frames - back, stride: recorder.stride, objects: replayObjects.length, ballIndex: BALL_INDEX,
     keeperOn: keeper.on, goalZ: GOAL_Z,
   };
@@ -329,9 +332,12 @@ function seqResult() {
 }
 // a new sequence starts: remember the one that just ended
 function newSequence() {
-  prevClip = { start: clipStart, end: recorder.count, title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
-  clipStart = recorder.count; lastResult = ''; shotMax = 0;
+  // (only a go that happened - not a wait for the ball cut short by ← again)
+  if (!seqWaiting) prevClip = { start: clipStart, end: recorder.count, title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
+  clipStart = recorder.count; lastResult = ''; shotMax = 0; shotFrom = 0;
+  seqWaiting = true; seqFeet = false;
 }
+let seqWaiting = false, seqFeet = false;
 const REPLAY_FRESH = 2;     // s: a sequence younger than this saves the one before
 let prevClip = { start: -1, end: -1 }, savedClip = -1, lastResult = '';
 let keptCount = 0;
@@ -375,7 +381,7 @@ function makeReplayVideo() {
 function replaysInput(P) {
   if (gameMode === 'replays') {
     if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 2; return; }
-    if (P.prevSit || P.nextSit) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.nextSit ? 1 : -1))); replayDelArm = null; }
+    if (P.dUp || P.dDown) { replaySel = Math.max(0, Math.min(replayList.length - 1, replaySel + (P.dDown ? 1 : -1))); replayDelArm = null; }
     const m = replayList[replaySel];
     if (!m) return;
     if (P.getUp) {
@@ -390,12 +396,12 @@ function replaysInput(P) {
   if (!rp || videoRec) return; // (making a video: hands off until it's done)
   if (P.reset || P.ballFeet) { stopWatching(); return; }
   if (P.confirm) { if (rp.ended) rp.restart(); else rp.paused = !rp.paused; }
-  if (P.slower || P.faster) {
-    const i = Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, REPLAY_SPEEDS.indexOf(rp.speed) + (P.slower ? 1 : -1)));
+  if (P.dLeft || P.dRight) {
+    const i = Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, REPLAY_SPEEDS.indexOf(rp.speed) + (P.dLeft ? 1 : -1)));
     rp.speed = REPLAY_SPEEDS[i];
     showToast(`Replay speed ${Math.round(rp.speed * 100)}%`, 'D-pad ← slower · → faster');
   }
-  if (P.getUp) { rp.view = (rp.view + 1) % VIEW_NAMES.length; showToast(VIEW_NAMES[rp.view], '△ to change camera'); }
+  if (P.getUp) { rp.setView((rp.view + 1) % VIEW_NAMES.length); showToast(VIEW_NAMES[rp.view], rp.view === 3 ? 'sticks move it - also while making a video' : '△ to change camera'); }
   if (P.cross) makeReplayVideo();
 }
 
@@ -456,14 +462,50 @@ const hud = document.getElementById('hud');
 const hintEl = document.getElementById('hint');
 const modeEl = document.getElementById('mode');
 let showControls = true;
-const SPEEDS = [1, 0.75, 0.5]; // game speed options (D-pad left = slower, right = faster)
-let speedIndex = 2; // start at 50%: easier to learn (D-pad right speeds it up)
+// ---------- settings (menu → SETTINGS; user: no difficulty / speed buttons in
+// play - they got changed by accident). Difficulty sets the help (easy-mode
+// flight line, slow-mo, aim help), the keeper and the game speed; each
+// difficulty keeps its own speed.
+const SETTINGS_KEY = 'ragdollFootball.settings';
+const DIFFICULTIES = [
+  { name: 'Easy', help: true, keeper: 1, desc: 'flight line · slow motion · aim help · easy keeper' },
+  { name: 'Medium', help: true, keeper: 2, desc: 'flight line · slow motion · aim help · medium keeper' },
+  { name: 'Hard', help: false, keeper: 3, desc: 'pure physics · no help · hard keeper' },
+];
+const SPEED_STEPS = [0.25, 0.5, 0.75, 1];
+let settings = { difficulty: 0, speeds: [0.5, 0.75, 1] };
+try { settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { /* defaults */ }
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* private mode */ } };
+const gameSpeed = () => settings.speeds[settings.difficulty];
+function applyDifficulty() {
+  const d = DIFFICULTIES[settings.difficulty];
+  deliveries.easy = d.help;
+  keeper.setLevel(d.keeper);
+}
+applyDifficulty();
+let settingsSel = 0;   // 0 = difficulty, 1 = game speed
+function settingsInput(P) {
+  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = 3; return; }
+  if (P.dUp || P.dDown) settingsSel = 1 - settingsSel;
+  const step = (P.dRight || P.confirm ? 1 : 0) - (P.dLeft ? 1 : 0);
+  if (!step) return;
+  if (settingsSel === 0) {
+    settings.difficulty = (settings.difficulty + step + DIFFICULTIES.length) % DIFFICULTIES.length;
+    applyDifficulty();
+  } else {
+    const i = SPEED_STEPS.indexOf(gameSpeed());
+    settings.speeds[settings.difficulty] = SPEED_STEPS[Math.max(0, Math.min(SPEED_STEPS.length - 1, (i < 0 ? 1 : i) + step))];
+  }
+  saveSettings();
+}
 const padEl = document.getElementById('pad');
 const speedEl = document.getElementById('speed');
 const goalsEl = document.getElementById('goals');
 const deliveryEl = document.getElementById('delivery');
 const easyEl = document.getElementById('easy');
-const keeperEl = document.getElementById('keeper');
+const settingsEl = document.getElementById('settings'), settingsOpts = [...settingsEl.querySelectorAll('.opt')];
+const setDiffEl = document.getElementById('setDiff'), setDiffDescEl = document.getElementById('setDiffDesc'), setSpeedEl = document.getElementById('setSpeed');
+const menuSettingsEl = document.getElementById('menuSettings');
 const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
@@ -492,15 +534,24 @@ function showToast(text, sub) {
 }
 function drawHud(s, dt) {
   setText(padEl, input.padName ? '' : '· press a controller button');
-  setText(speedEl, `${Math.round(SPEEDS[speedIndex] * 100)}%`);
+  setText(speedEl, `${Math.round(gameSpeed() * 100)}%`);
   setText(goalsEl, `${goals}`);
   if (gameMode === 'free') {
     setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
-    setText(deliveryKeyEl, 'free · ↑↓ □');
+    setText(deliveryKeyEl, '↑ pick · ← play · → ball');
   } else {
     setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
-    setText(deliveryKeyEl, canNext() ? 'level · □ ○ next' : 'level · □ go');
+    setText(deliveryKeyEl, canNext() ? '← again · → next' : '← go again');
   }
+  // settings
+  settingsEl.classList.toggle('off', gameMode !== 'settings');
+  if (gameMode === 'settings') {
+    const d = DIFFICULTIES[settings.difficulty];
+    setText(setDiffEl, d.name); setText(setDiffDescEl, d.desc);
+    setText(setSpeedEl, `${Math.round(gameSpeed() * 100)}%`);
+    settingsOpts.forEach((o, i) => o.classList.toggle('sel', i === settingsSel));
+  }
+  setText(menuSettingsEl, `${DIFFICULTIES[settings.difficulty].name} · speed ${Math.round(gameSpeed() * 100)}%`);
   // stars this run (a ★ for each level scored at the first try)
   starRowEl.style.display = gameMode === 'free' ? 'none' : '';
   const sk = run().stars.join('');
@@ -516,7 +567,7 @@ function drawHud(s, dt) {
       replaysShown = key;
       const from = Math.max(0, Math.min(replaySel - 3, replayList.length - 7));
       replaysListEl.innerHTML = '';
-      if (!replayList.length) replaysListEl.textContent = 'No replays saved yet - press the touchpad after a goal (or a miss) to save it.';
+      if (!replayList.length) replaysListEl.textContent = 'No replays saved yet - press D-pad ↓ after a goal (or a miss) to save it.';
       replayList.slice(from, from + 7).forEach((r, i) => {
         const row = document.createElement('div');
         row.className = 'opt' + (from + i === replaySel ? ' sel' : '') + (r.id === replayDelArm ? ' del' : '');
@@ -535,10 +586,10 @@ function drawHud(s, dt) {
     const rp = replayPlayer;
     setText(replayTitleEl, `${rp.meta.title} · ${rp.meta.sub}`);
     replayFillEl.style.width = `${(rp.progress * 100).toFixed(1)}%`;
-    setText(replayKeysEl, videoRec ? '● REC - making the video, hands off…'
-      : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]} · □ make a video · ○ back`);
+    setText(replayKeysEl, videoRec ? (rp.view === 3 ? '● REC - making the video · sticks move the camera' : '● REC - making the video, hands off…')
+      : `${rp.ended ? 'X again' : rp.paused ? 'X play' : 'X pause'} · ←→ speed ${Math.round(rp.speed * 100)}% · △ ${VIEW_NAMES[rp.view]}${rp.view === 3 ? ' (sticks)' : ''} · □ make a video · ○ back`);
   }
-  setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'touchpad saves the last go as a replay');
+  setText(menuReplaysEl, keptCount ? `${keptCount} saved · watch them · make a video` : 'D-pad ↓ saves the last go as a replay');
   // menu
   menuEl.classList.toggle('off', gameMode !== 'menu');
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
@@ -549,10 +600,9 @@ function drawHud(s, dt) {
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
     setText(levelStar, lr.star ? '★' : ''); setText(levelT, lr.title); setText(levelS, lr.sub);
-    setText(levelK, (canNext() ? '□ play again · ○ next level' : lr.scored ? '□ play again · ↑↓ pick a level' : '□ try again') + ' · △ save replay');
+    setText(levelK, (canNext() ? '← play again · → next level' : '← try again') + ' · ↓ save replay');
   }
-  setText(easyEl, deliveries.easy ? 'on' : 'off');
-  setText(keeperEl, keeper.settings.name);
+  setText(easyEl, DIFFICULTIES[settings.difficulty].name);
   hud.classList.toggle('hidden', !showControls);
   for (const sec of sections) sec.classList.toggle('active', sec.dataset.layer === controller.layer);
   const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
@@ -574,15 +624,24 @@ const CAM_AUTO_YAW = 0.55;    // rad: during a cross the camera swings this far 
 const camOrbit = { yaw: 0, pitch: 0, held: false, moved: false, manual: false };
 const CAM_AUTO_WIDE = 5;      // m: a ball played in from at least this far to the side is a cross from wide
 let camYawNow = 0, camAuto = 0, camAutoSide = null;
+const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, and how fast it comes back
+let kickRushK = 0;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
   // slower game speed = fewer physics steps per real second (x automatic
   // slow motion as a delivery arrives, easy mode)
-  acc += dt * SPEEDS[speedIndex] * deliveries.slowmo;
-  controller.timeScale = SPEEDS[speedIndex] * deliveries.slowmo;
+  // (a kick being struck lifts the slow-mo for that moment - the leg's whip
+  // takes ~0.1 s of game time, which deep slow-mo stretched to ~0.5 s real:
+  // a quick press has to be a quick kick, user)
+  kickRushK = controller.kickRush ? Math.min(1, kickRushK + dt * RUSH_IN) : Math.max(0, kickRushK - dt * RUSH_OUT);
+  const slow = THREE.MathUtils.lerp(deliveries.slowmo, 1, kickRushK);
+  acc += dt * gameSpeed() * slow;
+  controller.timeScale = gameSpeed() * slow;
 
   const s = input.read();
+  // (replays: the free camera takes the sticks as they are - screen-relative)
+  if (gameMode === 'replay' && replayPlayer) replayPlayer.steer(s, dt);
   // Camera orbit: hold R3 and move the right stick to swing the camera round
   // (the stick doesn't steer the player meanwhile); a plain click of R3 puts it
   // back to the default view.
@@ -610,52 +669,44 @@ function frame() {
   }
   // Options: the menu (levels / free play / replays)
   const inReplays = gameMode === 'replays' || gameMode === 'replay';
-  if (s.pressed.reset && !inReplays) {
+  if (s.pressed.reset && !inReplays && gameMode !== 'settings') {
     if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = lastMode === 'free' ? 1 : 0; }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
   if (gameMode === 'menu') {
     // (the menu has the controls: the player just stands)
-    if (s.pressed.prevSit || s.pressed.nextSit) menuSel = (menuSel + (s.pressed.nextSit ? 1 : -1) + 3) % 3;
+    if (s.pressed.dUp || s.pressed.dDown) menuSel = (menuSel + (s.pressed.dDown ? 1 : -1) + 4) % 4;
     if (s.pressed.confirm || s.pressed.cross) {
-      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else if (menuSel === 1) startFree(); else openReplays();
+      if (menuSel === 0) { gameMode = 'levels'; startLevel(progress.level); } else if (menuSel === 1) startFree();
+      else if (menuSel === 2) openReplays(); else { gameMode = 'settings'; settingsSel = 0; }
     }
     Object.assign(s, blankInput());
   } else if (inReplays) {
     replaysInput(s.pressed);
     Object.assign(s, blankInput());
+  } else if (gameMode === 'settings') {
+    settingsInput(s.pressed);
+    Object.assign(s, blankInput());
   } else if (gameMode === 'levels') {
-    // touchpad (any time) / △ on the result panel: save the last sequence
-    if (s.pressed.saveReplay || (levelResult && s.pressed.getUp)) { saveLastReplay(); s.pressed.getUp = false; }
-    if (s.pressed.cross) startLevel(progress.level);                              // □ (re)play this level
-    if (s.pressed.ballFeet && canNext()) startLevel(progress.level + 1);          // ○ next level
-    if (s.pressed.prevSit || s.pressed.nextSit) {                                 // ↑↓ any level you've reached
-      const n = progress.level + (s.pressed.nextSit ? 1 : -1);
-      if (n < 1 || n > SITUATIONS.length) { /* end of the list */ }
-      else if (n > progress.unlocked) showToast(`Level ${n} locked`, `score level ${n - 1} to unlock it`);
-      else startLevel(n);
+    // (user: game / level controls are all on the D-pad, the buttons are for
+    // the player - △ to get up used to save the replay on the result panel)
+    if (s.pressed.dDown) saveLastReplay();                                        // ↓ save replay
+    if (s.pressed.dLeft) startLevel(progress.level);                              // ← (re)play this level
+    if (s.pressed.dRight) {                                                       // → next level
+      if (canNext()) startLevel(progress.level + 1);
+      else if (progress.level < SITUATIONS.length) showToast(`Level ${progress.level + 1} locked`, `score level ${progress.level} to unlock it`);
     }
+    if (s.pressed.dUp && progress.level > 1) startLevel(progress.level - 1);      // ↑ previous level
   } else {
-    if (s.pressed.saveReplay) saveLastReplay();                                   // touchpad: save the last sequence
-    if (s.pressed.cross) crossIn();
-    if (s.pressed.prevSit || s.pressed.nextSit) {
-      const sit = deliveries.select(s.pressed.nextSit ? 1 : -1);
-      showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · □ to play it in`);
+    if (s.pressed.dDown) saveLastReplay();                                        // ↓ save replay
+    if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in
+    if (s.pressed.dRight) ballToFeet();                                           // → ball at your feet
+    if (s.pressed.dUp) {                                                          // ↑ pick the delivery
+      const sit = deliveries.select(1);
+      showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · ← to play it in`);
     }
-  }
-  if (s.pressed.keeper) {
-    keeper.setLevel(keeper.level + 1);
-    showToast(`Keeper: ${keeper.settings.name}`, 'B to change');
-  }
-  if (s.pressed.easy) {
-    deliveries.easy = !deliveries.easy;
-    showToast(`Easy mode ${deliveries.easy ? 'on' : 'off'}`, 'flight line · slow motion · header aim help');
   }
   if (s.pressed.toggleHelp) showControls = !showControls;
-  if (s.pressed.slower || s.pressed.faster) {
-    speedIndex = s.pressed.slower ? Math.min(SPEEDS.length - 1, speedIndex + 1) : Math.max(0, speedIndex - 1);
-    showToast(`Game speed ${Math.round(SPEEDS[speedIndex] * 100)}%`, 'D-pad ← slower · → faster');
-  }
 
   if (simulating || window.game?.paused || gameMode === 'replay') acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {

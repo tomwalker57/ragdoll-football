@@ -100,8 +100,29 @@ export class Player {
     this.f = 0;              // current frame (fractional)
     this.speed = 1;
     this.paused = false;
-    this.view = 0;           // 0 = your camera, 1 = TV camera from the side, 2 = behind the goal
+    this.view = 0;           // 0 = your camera, 1 = TV camera from the side, 2 = behind the goal, 3 = free camera
     this.tvLook = new THREE.Vector3();
+    // free camera (user: "move the camera round yourself as you make the
+    // recording or just rewatch"): orbits the action - right stick round /
+    // up-down, left stick in / out and round
+    this.free = { yaw: 0, pitch: 0.3, dist: 7 };
+  }
+  // switching to the free camera starts it where the camera is now
+  setView(v) {
+    if (v === 3) {
+      const c = this.camera.position, l = this.tvLook;
+      const dx = c.x - l.x, dy = c.y - l.y, dz = c.z - l.z, d = Math.hypot(dx, dy, dz) || 7;
+      this.free = { yaw: Math.atan2(dx, dz), pitch: clampN(Math.asin(dy / d), -0.1, 1.3), dist: clampN(d, FREE_MIN, FREE_MAX) };
+    }
+    this.view = v;
+  }
+  // sticks (real dt): turn / tilt / zoom the free camera
+  steer(s, dt) {
+    if (this.view !== 3) return;
+    const f = this.free;
+    f.yaw -= (s.rx + 0.6 * s.lx) * FREE_TURN * dt;
+    f.pitch = clampN(f.pitch + s.ry * FREE_TURN * 0.6 * dt, -0.1, 1.3);
+    f.dist = clampN(f.dist * Math.exp(s.ly * FREE_ZOOM * dt), FREE_MIN, FREE_MAX);
   }
   get progress() { return this.f / Math.max(1, this.frames - 1); }
   get ended() { return this.f >= this.frames - 1; }
@@ -122,7 +143,7 @@ export class Player {
       m.quaternion.copy(qa.slerp(qb, k));
     });
     const c = this.objects.length * 7, cam = this.camera;
-    const fovNow = this.view === 0 ? lerp(d[a + c + 7], d[b + c + 7], k) : this.view === 1 ? 38 : 45;
+    const fovNow = this.view === 0 ? lerp(d[a + c + 7], d[b + c + 7], k) : [0, 38, 45, 55][this.view];
     if (Math.abs(cam.fov - fovNow) > 0.01) { cam.fov = fovNow; cam.updateProjectionMatrix(); }
     if (this.view === 0) {
       cam.position.set(lerp(d[a + c], d[b + c], k), lerp(d[a + c + 1], d[b + c + 1], k), lerp(d[a + c + 2], d[b + c + 2], k));
@@ -137,12 +158,20 @@ export class Player {
     const want = new THREE.Vector3(lerp(pel.x, ball.x, 0.6), Math.max(0.8, lerp(pel.y, ball.y, 0.5)), lerp(pel.z, ball.z, 0.6));
     if (this.f < 1) this.tvLook.copy(want); else this.tvLook.lerp(want, 0.15);
     if (this.view === 1) cam.position.set(18, 7, this.tvLook.z + 2);              // high on the right touchline
-    else cam.position.set(this.tvLook.x * 0.3, 3.2, this.meta.goalZ - 9);          // behind the goal, looking out
+    else if (this.view === 2) cam.position.set(this.tvLook.x * 0.3, 3.2, this.meta.goalZ - 9); // behind the goal, looking out
+    else {
+      const f = this.free, l = this.tvLook;
+      cam.position.set(l.x + f.dist * Math.cos(f.pitch) * Math.sin(f.yaw), Math.max(0.2, l.y + f.dist * Math.sin(f.pitch)), l.z + f.dist * Math.cos(f.pitch) * Math.cos(f.yaw));
+    }
     cam.lookAt(this.tvLook);
   }
 }
 const lerp = (a, b, k) => a + (b - a) * k;
-export const VIEW_NAMES = ['your camera', 'TV camera', 'behind the goal'];
+const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const FREE_TURN = 1.8;              // rad/s at full stick
+const FREE_ZOOM = 1.2;              // distance x e^(this) per second at full stick
+const FREE_MIN = 1.5, FREE_MAX = 25; // m
+export const VIEW_NAMES = ['your camera', 'TV camera', 'behind the goal', 'free camera'];
 
 // ---------- video export ----------
 // Records the canvas while a replay plays through, then downloads the file.

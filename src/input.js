@@ -7,7 +7,7 @@ const DEADZONE = 0.12;
 export const BTN = {
   CROSS: 0, CIRCLE: 1, SQUARE: 2, TRIANGLE: 3,
   L1: 4, R1: 5, L2: 6, R2: 7, SHARE: 8, OPTIONS: 9,
-  L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15, PS: 16, TOUCHPAD: 17,
+  L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15, PS: 16,
 };
 
 function dz(v) {
@@ -32,7 +32,7 @@ export class Input {
       // default = MOVE (run with the left stick); legs = hold R1 (LEGS layer),
       // body = hold L1 (BODY layer), jump = X
       lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, body: false, legs: false, jump: false,
-      pressed: { reset: false, getUp: false, toggleHelp: false, slower: false, faster: false, ballFeet: false, cross: false, prevSit: false, nextSit: false, easy: false, keeper: false },
+      pressed: { reset: false, getUp: false, toggleHelp: false, ballFeet: false, cross: false, dLeft: false, dRight: false, dUp: false, dDown: false },
     };
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -55,13 +55,12 @@ export class Input {
       buttons.getUp = b(BTN.TRIANGLE) > 0.5;
       buttons.ballFeet = b(BTN.CIRCLE) > 0.5;  // (levels: next level)
       buttons.cross = b(BTN.SQUARE) > 0.5;
-      buttons.slower = b(BTN.LEFT) > 0.5;
-      buttons.faster = b(BTN.RIGHT) > 0.5;
-      buttons.prevSit = b(BTN.UP) > 0.5;   // pick the delivery situation
-      buttons.nextSit = b(BTN.DOWN) > 0.5;
-      buttons.easy = b(BTN.L3) > 0.5;      // easy mode on / off (press the left stick)
+      // D-pad = the game / level controls (main.js), never the player
+      buttons.dLeft = b(BTN.LEFT) > 0.5;
+      buttons.dRight = b(BTN.RIGHT) > 0.5;
+      buttons.dUp = b(BTN.UP) > 0.5;
+      buttons.dDown = b(BTN.DOWN) > 0.5;
       s.cam = b(BTN.R3) > 0.5;             // camera: hold R3 + move the right stick = orbit, click = reset
-      buttons.saveReplay = b(BTN.TOUCHPAD) > 0.5; // touchpad click: save the last sequence as a replay
     }
 
     // Keyboard fallback (adds on top of the pad)
@@ -79,14 +78,11 @@ export class Input {
     buttons.toggleHelp = buttons.toggleHelp || !!k('KeyH');
     buttons.ballFeet = buttons.ballFeet || !!k('KeyT');
     buttons.cross = buttons.cross || !!k('KeyF');
-    buttons.slower = buttons.slower || !!k('Digit9');
-    buttons.faster = buttons.faster || !!k('Digit0');
     buttons.getUp = buttons.getUp || !!k('KeyG');
-    buttons.prevSit = buttons.prevSit || !!k('Digit2');
-    buttons.nextSit = buttons.nextSit || !!k('Digit1');
-    buttons.easy = buttons.easy || !!k('KeyV');
-    buttons.saveReplay = buttons.saveReplay || !!k('KeyP');
-    buttons.keeper = !!k('KeyB');         // keeper level (keyboard only now - R3 is the camera)
+    buttons.dLeft = buttons.dLeft || !!k('ArrowLeft');
+    buttons.dRight = buttons.dRight || !!k('ArrowRight');
+    buttons.dUp = buttons.dUp || !!k('ArrowUp');
+    buttons.dDown = buttons.dDown || !!k('ArrowDown');
     s.cam = s.cam || !!k('KeyX');
 
     // (menus: X / Space / Enter picks)

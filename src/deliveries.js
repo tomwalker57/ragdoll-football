@@ -58,7 +58,7 @@ export const SITUATIONS = [
   },
   {
     name: 'Scissor kick', desc: 'flat cross from the right, chest high - feet off the grass, scissor it before it bounces',
-    player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.35, z: -6 }, T: 1.5,
+    player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.35, z: -6 }, T: 1.2, // (user: flatter - was 1.5)
     rule: { part: 'foot', air: true, noBounce: true, text: 'kick it with both feet off the grass, before it bounces' },
   },
   {

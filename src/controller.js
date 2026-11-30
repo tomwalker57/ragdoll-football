@@ -121,6 +121,9 @@ const SCISSOR_BACK = 0.7;     // rad the other leg swings back during a kick in 
 const FOOT_CLEAR = 0.25;     // m: a kicking ankle stays this high on the way through (the pointed toe hangs ~0.1 m below it, the knee overshoots a little)
 const KNEE_CLEAR_AHEAD = 0.1; // s of the thigh's swing looked ahead when checking that clearance
 const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its speed × this (it overshot ~0.2 rad)
+const KNEE_CLEAR_AIR_HOLD = 0.06; // s: in the air the clearance may hold a firing knee back at most this long
+const PLANTED_HEAD = 1.3;       // m: the planted-foot rule only applies standing (head above this)
+const KICK_RUSH = 0.12;         // s of game time after a kick fires that slow-mo lifts for (main.js, kickRush)
 const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to straight without scraping, it stays folded
 const KICK_WHIP_HIP = 6, KICK_WHIP_HIP_TIME = 0.12; // hip held firmer (×) for this long once the knee whips (ground kicks)
 const THIGH_TO_KNEE = 0.22, SHIN_LEN = 0.4; // (ragdoll leg geometry: thigh centre -> knee, knee -> ankle)
@@ -1969,7 +1972,10 @@ export class BodyController {
     const grounded = P.groundedFeet();
     // (lying / diving / sliding / getting up, your body is on the grass: the foot isn't holding you up)
     const onBody = this.down || this.dive || this.slide || this.getUp > 0 || P.headHeight < DOWN_HEAD;
-    const planted = swingTo == null && !P.airborne && !onBody && grounded.includes(leg) && !grounded.includes(other);
+    // (only when he's really standing on it: on his side in a scissor the low
+    // foot brushing the grass counted as "your only support" and the kick was
+    // thrown away - user: "his leg just gets stuck back and he never kicks")
+    const planted = swingTo == null && !P.airborne && !onBody && P.headHeight > PLANTED_HEAD && grounded.includes(leg) && !grounded.includes(other);
     // Any press counts, not just a hard one: track how deep it went, and fire
     // when it's let go. A gentle press = a gentle, smaller kick.
     this.trigPeak ??= {};
@@ -2101,7 +2107,13 @@ export class BodyController {
       // (and it only straightens as far as keeps the boot off the grass, from
       // where the thigh really is: it used to whip straight while the thigh was
       // still hanging down, and the toe dug in under / behind him)
-      if (!onBody) p['knee' + leg] = this.kneeClear(leg, p['knee' + leg]);
+      // (in the air it may only hold the knee back for a moment - on his side
+      // in a scissor the foot never "cleared" and the kick never came, user)
+      if (!onBody && !(snap.trunk && (snap.clearHeld ?? 0) > KNEE_CLEAR_AIR_HOLD)) {
+        const want = p['knee' + leg];
+        p['knee' + leg] = this.kneeClear(leg, want);
+        if (kneeFires && p['knee' + leg] < want - 0.3) snap.clearHeld = (snap.clearHeld ?? 0) + this.lastDt;
+      }
       // toe pointed (laces) - more so the higher the leg comes up, so the
       // laces meet a volley facing forward and keep it down instead of lifting it
       p['ankle' + leg].x = -0.45 - VOLLEY_TOE * snap.high;
@@ -2128,6 +2140,14 @@ export class BodyController {
     const fast = (this.legSwing?.[leg]?.fresh ? this.legSwing[leg].boost : 1) * (this.layer === 'legs' && swingTo == null ? LEGS_QUICK.strength : 1);
     P.jointBoost['knee' + leg] = fast;
     P.jointBoost['hip' + leg] = fast;
+    return false;
+  }
+
+  // A kick is being struck right now (released, until just after the strike):
+  // main.js lifts the slow-mo meanwhile so a quick press is a quick kick in
+  // real time too (user: "even in slow mo the responsiveness should stay the same")
+  get kickRush() {
+    for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
     return false;
   }
 

@@ -65,8 +65,13 @@
     #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
     #menu .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    #settings { top: 26%; min-width: 360px; }
+    #settings .opt { font-size: 18px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
+    #settings .opt b { color: #7dff9a; margin-left: 6px; }
+    #settings .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
+    #settings .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
     #replays { top: 12%; min-width: 420px; max-width: 90vw; }
-    #replays h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
+    #settings h1, #replays h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0.08em; }
     #replays h1 small { font-size: 13px; opacity: 0.7; letter-spacing: 0; }
     #replays .opt { font-size: 16px; font-weight: 700; padding: 6px 12px; margin: 4px 0; border-radius: 10px; opacity: 0.55; text-align: left; }
     #replays .opt small { display: block; font-size: 12px; font-weight: 600; opacity: 0.8; }
@@ -92,11 +97,10 @@
   <div id="hud">
     <div id="status" class="card">
       <div class="title">RAGDOLL FOOTBALL <span id="pad"></span></div>
-      <div class="setting"><span><b id="delivery">Level 1</b></span><span class="key" id="deliveryKey">□ go</span></div>
+      <div class="setting"><span><b id="delivery">Level 1</b></span><span class="key" id="deliveryKey">← go</span></div>
       <div class="setting" id="starRow"><span id="stars" class="stars"></span><span class="key" id="bestRun">best ★ 0</span></div>
-      <div class="setting"><span>Goals <b id="goals">0</b> · Speed <b id="speed">50%</b></span><span class="key">←→ speed</span></div>
-      <div class="setting"><span>Easy <b id="easy">on</b> · Keeper <b id="keeper">easy</b></span><span class="key">L3 easy</span></div>
-      <div class="setting"><span>△ get up · R3 camera · Options</span><span class="key">touchpad replay</span></div>
+      <div class="setting"><span>Goals <b id="goals">0</b> · <b id="easy">Easy</b> <span id="speed">50%</span></span><span class="key">↓ save replay</span></div>
+      <div class="setting"><span>△ get up · R3 camera</span><span class="key">Options menu</span></div>
     </div>
     <div id="controls" class="card">
       <div class="sec walk" data-layer="walk">
@@ -129,8 +133,15 @@
     <h1>RAGDOLL FOOTBALL</h1>
     <div class="opt sel" data-opt="0">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
     <div class="opt" data-opt="1">FREE PLAY<small>ball at your feet · any delivery with □</small></div>
-    <div class="opt" data-opt="2">REPLAYS<small id="menuReplays">touchpad saves the last go as a replay</small></div>
+    <div class="opt" data-opt="2">REPLAYS<small id="menuReplays">D-pad ↓ saves the last go as a replay</small></div>
+    <div class="opt" data-opt="3">SETTINGS<small id="menuSettings">difficulty · game speed</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
+  </div>
+  <div id="settings" class="panel off">
+    <h1>SETTINGS</h1>
+    <div class="opt" data-set="0">DIFFICULTY <b id="setDiff">Easy</b><small id="setDiffDesc"></small></div>
+    <div class="opt" data-set="1">GAME SPEED <b id="setSpeed">50%</b><small>for this difficulty</small></div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · ←→ change · ○ back</div>
   </div>
   <div id="replays" class="panel off">
     <h1>REPLAYS <small id="replaysCount"></small></h1>
