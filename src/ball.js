@@ -38,11 +38,41 @@ export class Ball {
     scene.add(this.mesh);
   }
 
-  // Put the ball somewhere, optionally moving (m/s)
+  // Put the ball somewhere, optionally moving (m/s, in ball time)
   place(x, y, z, v = { x: 0, y: 0, z: 0 }) {
+    this.real = false;
+    this.setClock(1);
     this.body.setTranslation({ x, y, z }, true);
     this.body.setLinvel(v, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+
+  // The ball's own clock (user: game speed and slow motion slow only the ball,
+  // the keeper and his running - his body and legs always move in real time).
+  // The world steps in real time; the ball flies the same path k times slower:
+  // velocity x k, gravity x k^2, air drag x k. Once the player has touched it
+  // (`real`) it's in real time until it's placed again - the strike came from
+  // a real-speed foot.
+  setClock(k) {
+    if (this.real) k = 1;
+    const k0 = this.clock ?? 1;
+    if (Math.abs(k - k0) < 1e-5) return;
+    const r = k / k0, v = this.body.linvel(), w = this.body.angvel();
+    this.body.setLinvel({ x: v.x * r, y: v.y * r, z: v.z * r }, true);
+    this.body.setAngvel({ x: w.x * r, y: w.y * r, z: w.z * r }, true);
+    this.body.setGravityScale(k * k, true);
+    this.body.setLinearDamping(AIR_DRAG * k);
+    this.body.setAngularDamping(SPIN_DRAG * k);
+    this.clock = k;
+  }
+  // the player touched it: real time from now (no rescale - its speed now is real)
+  makeReal() {
+    if (this.real) return;
+    this.real = true;
+    this.body.setGravityScale(1, true);
+    this.body.setLinearDamping(AIR_DRAG);
+    this.body.setAngularDamping(SPIN_DRAG);
+    this.clock = 1;
   }
 
   get pos() { return this.body.translation(); }

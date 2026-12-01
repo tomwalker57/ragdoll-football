@@ -784,15 +784,25 @@ function soundAfter() {
 
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
 function physicsStep(s) {
+  // The world steps in REAL time. Game speed + slow motion (ballTime) slow only
+  // the ball (its own clock, ball.js setClock), the keeper and his running -
+  // his body and legs always answer at full speed (user: "everything needs to
+  // be super responsive"; slowing the whole world made a leg lift take ~0.7 s).
+  ball.setClock(ballTime);
+  const kb = ball.clock;            // ball time per real second (1 once he has touched it)
+  movement.speedScale = kb;
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
   keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
-  keeper.step(STEP);
+  keeper.step(STEP * kb);
   const hear = !simulating && sound.ready;
   if (hear) soundBefore();
   world.step();
   if (hear) soundAfter();
   controller.postStep(); // (air kicks: keep the trunk steady)
+  // (touched by the player: the ball is in real time from here - the strike
+  // came from a real-speed foot)
+  if (!ball.real && ballTouchesPlayer()) ball.makeReal();
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
     if (part) { deliveries.attempt.touched = true; judgeTouch(deliveries.attempt, part); if (counting()) stats.bump('touched'); }
@@ -800,7 +810,7 @@ function physicsStep(s) {
   trackShot();
   checkGoal(STEP);
   if (recordSave && (recordSave.t -= STEP) <= 0) saveRecordReplays();
-  deliveries.step(STEP);
+  deliveries.step(STEP * kb);
   // replays: 60 frames a second of game time, and save a goal a moment after it
   if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }  // the keeper got a hand to a shot: a save, unless it still goes in shortly
   if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
@@ -830,8 +840,8 @@ const controlsShown = { warmup: true, play: false };   // Share toggles (per war
 const SETTINGS_KEY = 'ragdollFootball.settings';
 const DIFFICULTIES = [
   // (the game speed comes with the difficulty - not a separate setting any more, user)
-  { name: 'Easy', help: true, keeper: 1, speed: 0.5, desc: 'game at 50% speed · flight line · slow motion · aim help · easy keeper' },
-  { name: 'Medium', help: true, keeper: 2, speed: 0.75, desc: 'game at 75% speed · flight line · slow motion · aim help · medium keeper' },
+  { name: 'Easy', help: true, keeper: 1, speed: 0.5, desc: 'ball at 50% speed · flight line · slow motion · aim help · easy keeper' },
+  { name: 'Medium', help: true, keeper: 2, speed: 0.75, desc: 'ball at 75% speed · flight line · slow motion · aim help · medium keeper' },
   { name: 'Hard', help: false, keeper: 3, speed: 1, desc: 'full speed · pure physics · no help · hard keeper' },
 ];
 let settings = { difficulty: 0, volume: 0.8, instant: true };
@@ -1057,8 +1067,7 @@ const CAM_AUTO_YAW = 0.55;    // rad: during a cross the camera swings this far 
 const camOrbit = { yaw: 0, pitch: 0, held: false, moved: false, manual: false };
 const CAM_AUTO_WIDE = 5;      // m: a ball played in from at least this far to the side is a cross from wide
 let camYawNow = 0, camAuto = 0, camAutoSide = null;
-const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, and how fast it comes back
-let kickRushK = 0;
+let ballTime = 1;   // ball time per real second: game speed x slow motion (see physicsStep)
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -1067,10 +1076,12 @@ function frame() {
   // (a kick being struck lifts the slow-mo for that moment - the leg's whip
   // takes ~0.1 s of game time, which deep slow-mo stretched to ~0.5 s real:
   // a quick press has to be a quick kick, user)
-  kickRushK = controller.kickRush ? Math.min(1, kickRushK + dt * RUSH_IN) : Math.max(0, kickRushK - dt * RUSH_OUT);
-  const slow = THREE.MathUtils.lerp(deliveries.slowmo, 1, kickRushK);
-  acc += dt * gameSpeed() * slow;
-  controller.timeScale = gameSpeed() * slow;
+  // (the world runs in real time; game speed x slow-mo is the ball's clock -
+  // see physicsStep. The old kick "rush" that lifted the slow-mo isn't needed:
+  // his legs are never slowed now.)
+  ballTime = gameSpeed() * deliveries.slowmo;
+  acc += dt;
+  controller.timeScale = 1;
 
   const s = input.read();
   // (replays: the free camera takes the sticks as they are - screen-relative)
@@ -1292,7 +1303,8 @@ window.game = {
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
     simulating = true;
-    controller.timeScale = this.simTimeScale ?? 1; // (tests run at normal pose timing; set simTimeScale to act like slow-mo / a slow game speed)
+    controller.timeScale = this.simTimeScale ?? 1; // (tests run at normal pose timing)
+    const bt = ballTime; ballTime = this.simBallTime ?? 1;   // (tests: set simBallTime to act like a slow game speed / slow-mo for the ball)
     const n = Math.round(seconds / STEP);
     for (let i = 0; i < n; i++) {
       const t = i * STEP;
@@ -1302,9 +1314,23 @@ window.game = {
     }
     player.syncMeshes();
     ball.sync();
+    ballTime = bt;
     simulating = false;
   },
 };
 
+// Prepare every material's shader up front (both grounds, the flight line and
+// ghost ball, everything hidden): three.js compiles a shader the first time
+// something is drawn, and the game froze for ~1 s the first time a ball was
+// played in (user: "as if the whole game is laggy"). The flight line is empty
+// until a delivery, so one is set up (unseen) just for this.
+{
+  try { deliveries.launch(); } catch { /* not critical */ }
+  const hidden = [];
+  scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+  try { renderer.compile(scene, camera); renderer.render(scene, camera); } catch { /* not critical */ }   // (the render does the shadow pass's shaders too)
+  for (const o of hidden) o.visible = false;
+  deliveries.clear(); deliveries.attempt = null;
+}
 ballToFeet();
 requestAnimationFrame(frame);

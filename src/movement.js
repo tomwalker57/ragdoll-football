@@ -51,7 +51,8 @@ export class AssistedMovement {
     const m = this.momentum * jog;
     const hz = STEP_HZ[0] + (STEP_HZ[1] - STEP_HZ[0]) * jog + (STEP_HZ[2] - STEP_HZ[1]) * m;
     const stride = STRIDE[0] + (STRIDE[1] - STRIDE[0]) * jog + (STRIDE[2] - STRIDE[1]) * m;
-    if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * hz * (0.5 + 0.5 * this.amp);
+    // (the stride slows with the running speed: speedScale, see carry)
+    if (this.amp > 0.02) this.phase += dt * Math.PI * 2 * hz * (0.5 + 0.5 * this.amp) * Math.sqrt(this.speedScale ?? 1);
 
     // Direction of travel relative to the body, scaled by how far the stick is pushed
     // body forward = (-sin h, 0, -cos h), body right = (cos h, 0, -sin h)
@@ -153,7 +154,9 @@ export class AssistedMovement {
     // quick shuffle or backpedal, but it never matches a sprint)
     const target = (Math.min(stick, JOG_FROM) / JOG_FROM * A.walkSpeed
       + jog * (A.jogSpeed - A.walkSpeed)) * dirFactor + jog * this.momentum * (A.sprintSpeed - A.jogSpeed) * dirFactor * dirFactor;
-    const speed = stick > 1e-3 ? target / stick : 0;
+    // (speedScale: the game speed / slow motion - his running slows with the
+    // ball, his body and legs don't; set by main.js)
+    const speed = stick > 1e-3 ? target * (this.speedScale ?? 1) / stick : 0;
     const dvx = moveX * speed - v.x;
     const dvz = moveZ * speed - v.z;
     const k = this.totalMass * PUSH * dt * 0.5;
