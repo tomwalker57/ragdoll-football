@@ -167,6 +167,10 @@ const KICK_DIR_MAX = Math.PI / 2;// kicks can be aimed up to 90 deg either side 
 const KICK_SWEEP = 0.6;       // rad of sideways sweep for a kick aimed fully sideways with the right stick
 const KICK_STRIKE_AT = 0.45;   // m: an early-released kick strikes once the ball is this close ahead of the hip...
 const KICK_LEAD_TIME = 0.12;   // ...plus this many seconds of closing speed (the swing takes time)
+// Kick timing help (easy mode: a kick let go early waited for the ball). OFF -
+// user: "let people learn to get the timing right even on easy mode" - a kick
+// always comes the moment you let go.
+const KICK_TIMING_HELP = false;
 const KICK_WAIT_RANGE = 3.0;   // m: ball this close and coming towards you = worth waiting for
 const KICK_WAIT_MAX = 0.35;    // REAL s: longest the cocked leg waits (was 1 s of game time = up to ~4 s real in slow-mo: "a one second delay, then he kicks")
 const VOLLEY_STRIKE_AT = 0.45; // m (ball ahead of the hip): an early-released R1 / L1 kick strikes here...
@@ -2034,7 +2038,7 @@ export class BodyController {
   volleyTiming(leg, trigger) {
     const P = this.player;
     this.armedV ??= {};
-    if (!this.ball || !this.isEasy?.() || P.airborne || this.inJump || this.jumpTimer > 0) { this.armedV[leg] = null; return trigger; }
+    if (!KICK_TIMING_HELP || !this.ball || !this.isEasy?.() || P.airborne || this.inJump || this.jumpTimer > 0) { this.armedV[leg] = null; return trigger; }
     const arm = this.armedV[leg];
     const tm = () => {
       const { fwd, lat, y, closing } = this.ballFromHip(leg);
@@ -2075,7 +2079,7 @@ export class BodyController {
       const peak = this.mtPeak[leg] ?? 0;
       if (peak > 0.15 && trigger < Math.max(0.08, peak * 0.35)) {
         this.mtPeak[leg] = 0;
-        if (this.ballTiming(leg).coming) { this.armed[leg] = { peak, t: KICK_WAIT_MAX }; trigger = peak; }
+        if (KICK_TIMING_HELP && this.ballTiming(leg).coming) { this.armed[leg] = { peak, t: KICK_WAIT_MAX }; trigger = peak; }
       }
     }
     // kick direction (right stick while moving): cock the foot out on the far side
