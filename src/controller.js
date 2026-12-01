@@ -133,6 +133,17 @@ const VOLLEY_SWING_RATE = 2.5; // stick units / real s: letting go of the trigge
 // R1 legs move a bit quicker (user: to adjust volleys): hip + knee this much
 // stronger, and the leg targets follow the stick this much faster
 export const LEGS_QUICK = { strength: 1.35, lerp: 1.6 }; // (leg reaches a new spot ~25-35% sooner; falls unchanged)
+const LEGS_HOLD_GRAV = 1;     // share of a held leg's weight the hip carries
+const LEGS_HOLD_DAMP = 10;    // x hip damping for an R1 leg held still (leg out to the side: bob 0.39 -> ~0.1 m, diagonal 0.35 -> 0.05)
+const LEGS_HOLD_RATE = 3;     // stick units / real s: at or above this the leg is being swung - normal damping
+const FOOT_HOME_SPEED = 2;    // m/s at most: a released R1 leg is guided back down onto its spot
+const FOOT_HOME_AFTER = 1.2;  // s: homes are kept this long after letting go of R1, standing still
+const FOOT_HOME_MAX = 0.6;    // m: further than this from home (a hop, a step) = a new home
+const FOOT_PIN_RATE = 20;     // 1/s: R1, a standing foot is held to where it was planted
+const FOOT_LEVEL_RATE = 15;   // 1/s: R1, a planted foot is turned back flat this fast (it rolled onto its side)
+const FOOT_YAW_HOLD = 10;     // 1/s: R1, a planted foot's twist is steered back in line with its shin
+const LEGS_STUD_GRIP = 0.9;   // R1 on the ground: fraction of a planted foot's sliding taken out each step (the standing foot
+                              // slid ~0.35 m when the other leg was flung out, and kept creeping)
 const LEGS_FAST_RATE = 6;     // stick units / real s for the full speed-up of a fast R1 push...
 const LEGS_FAST_BOOST = 1.2;   // ...= this much extra hip + knee strength (x stick amount)
 const VOLLEY_DRIVE = 0;      // rad the raised thigh drives down during a volley snap (tried 0.5: the foot slammed into the grass)
@@ -347,7 +358,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -371,6 +382,7 @@ export class BodyController {
     const P = this.player;
     const p = P.pose;
     if (this.legSwing) for (const k in this.legSwing) this.legSwing[k].fresh = false; // (set again by manualLeg this step)
+    this.player.jointDamp = {};   // (a held leg sets its extra damping again this step - see manualLeg)
     // (manual leg targets kept through a stride only count from the step before)
     this.manualKeptPrev = this.manualKept; this.manualKept = null;
     this.kickSweep = 0; // (set again by a running side-volley follow-through)
@@ -1773,6 +1785,54 @@ export class BodyController {
     // Studs in the grass: leaning with L1 (and springing out of it) the planted
     // feet don't skid - the body tips over them from the ankles. They used to
     // slide out behind him as he leant, so a strong lean couldn't be jumped from.
+    // (R1 too: moving one leg mustn't shift where you're standing - user)
+    // A standing foot (planted, its leg not being moved) stays exactly where it
+    // was put: it used to slide ~0.2-0.35 m, and roll over onto its side and
+    // pivot, while the other leg was held out - studs alone (90% of the slide
+    // taken out each step) still let a steady push creep it along.
+    // (and for a moment after letting go of R1 - R1 and the stick are often let
+    // go together - as long as you stand still)
+    this.legsHomeT = layer === 'legs' ? FOOT_HOME_AFTER : Math.max(0, (this.legsHomeT ?? 0) - dt);
+    const homeOn = layer === 'legs' || (layer === 'walk' && this.legsHomeT > 0 && Math.hypot(s.lx, s.ly) < 0.15 && !s.jump && !this.inJump);
+    if (homeOn && !this.glide && !busy && !this.slide && !this.dive && !airborne && !this.getUp && !this.down) {
+      this.footAnchor ??= {};
+      const grounded = P.groundedFeet();
+      for (const leg of ['L', 'R']) {
+        const used = (layer === 'legs' && Math.hypot(leg === 'L' ? s.lx : s.rx, leg === 'L' ? s.ly : s.ry) > 0.15) || (leg === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[leg]?.time > 0;
+        const b = P.parts['foot' + leg].body, v = b.linvel(), p = b.translation();
+        // Each foot keeps a home - where it was planted - while R1 is held: a leg
+        // you let go of comes back down onto that spot (it landed 0.15-0.5 m
+        // away, as the hips had shifted over the standing foot, so after every
+        // swing he stood somewhere new - user: "moving one leg shouldn't affect
+        // the overall position of him at all")
+        if (used) {   // (a used foot brushing the grass: just the studs)
+          // (R1 and the stick are often pressed together - the foot still gets
+          // its home from where it stood, or it never had one and he ended up
+          // ~0.4 m away after a leg taken back)
+          if (grounded.includes(leg) && !this.footAnchor[leg]) this.footAnchor[leg] = { x: p.x, z: p.z };
+          if (grounded.includes(leg)) b.setLinvel({ x: v.x * (1 - LEGS_STUD_GRIP), y: v.y, z: v.z * (1 - LEGS_STUD_GRIP) }, true);
+          continue;
+        }
+        if (!grounded.includes(leg)) {
+          const h = this.footAnchor[leg];
+          if (h) {
+            const dx = h.x - p.x, dz = h.z - p.z, d = Math.hypot(dx, dz), sp = Math.min(d * FOOT_PIN_RATE, FOOT_HOME_SPEED);
+            if (d > 0.005) b.setLinvel({ x: (dx / d) * sp, y: v.y, z: (dz / d) * sp }, true);
+          }
+          continue;
+        }
+        const a = this.footAnchor[leg];
+        // (far from home - a big hop - this is home now)
+        if (!a || Math.hypot(a.x - p.x, a.z - p.z) > FOOT_HOME_MAX) { this.footAnchor[leg] = { x: p.x, z: p.z }; continue; }
+        b.setLinvel({ x: (a.x - p.x) * FOOT_PIN_RATE, y: v.y, z: (a.z - p.z) * FOOT_PIN_RATE }, true);
+        // (and flat on the grass, lined up with its shin: on one leg, hips rolled
+        // ~0.5 rad to balance the other, it rolled right over onto its side)
+        const shin = P.parts['shin' + leg].body, q = b.rotation();
+        const ux = 2 * (q.x * q.y - q.w * q.z), uz = 2 * (q.y * q.z + q.w * q.x);   // the sole's up vector (x, z)
+        const rel = wrapAngle(fwdYaw(shin) - fwdYaw(b));
+        b.setAngvel({ x: -uz * FOOT_LEVEL_RATE, y: shin.angvel().y + FOOT_YAW_HOLD * rel, z: ux * FOOT_LEVEL_RATE }, true);
+      }
+    } else this.footAnchor = null;
     if (layer === 'body' && !this.glide && !busy && !this.slide && !this.dive && (!airborne || this.jumpTimer > 0)) {
       // (and they stay flat while the weight is over them - the ankle motor
       // tipping the shins used to rock the feet up onto their toes at once)
@@ -2258,6 +2318,37 @@ export class BodyController {
     const fast = (this.legSwing?.[leg]?.fresh ? this.legSwing[leg].boost : 1) * (this.layer === 'legs' && swingTo == null ? LEGS_QUICK.strength : 1);
     P.jointBoost['knee' + leg] = fast;
     P.jointBoost['hip' + leg] = fast;
+    // A leg you're holding still (R1, stick steady) is held steady: a straight
+    // leg out to the side bobbed ~0.4 m up and down for seconds (big hip angles,
+    // the per-axis motors fight). Extra damping only while the stick is still,
+    // so a fast swing isn't slowed.
+    const sw = this.legSwing?.[leg];
+    if (this.layer === 'legs' && swingTo == null && sw?.fresh) {
+      const still = clamp(1 - sw.rate / LEGS_HOLD_RATE, 0, 1);
+      P.jointDamp['hip' + leg] = 1 + (LEGS_HOLD_DAMP - 1) * still * still;
+      P.jointDamp['knee' + leg] = 1 + (LEGS_HOLD_DAMP - 1) * 0.5 * still;
+      // (the damping builds up as the stick settles - full from the start, the leg
+      // took ~1 s to get up; x4 left a ~0.45 m flick past the target and a leg held
+      // forward AND out swung ~0.35 m slowly up and down)
+      const tb = P.parts['thigh' + leg].body;
+      // (and the hip carries the leg's weight: the motor alone let a raised leg
+      // sag ~25 deg below where you put it once the push faded - it flew up, then
+      // sank. Hip on the thigh, the opposite on the pelvis: an inner muscle, not
+      // a push from outside.)
+      const gk = LEGS_HOLD_GRAV * still;
+      if (gk > 0) {
+        const q = tb.rotation(), c = tb.translation();
+        const hx = c.x + 2 * (q.x * q.y - q.w * q.z) * 0.22, hz = c.z + 2 * (q.y * q.z + q.w * q.x) * 0.22;
+        let tx = 0, tz = 0;
+        for (const part of ['thigh', 'shin', 'foot']) {
+          const b = P.parts[part + leg].body, p = b.translation(), mg = b.mass() * 9.81;
+          tx -= (p.z - hz) * mg; tz += (p.x - hx) * mg;
+        }
+        const s = gk * this.lastDt;
+        tb.applyTorqueImpulse({ x: tx * s, y: 0, z: tz * s }, true);
+        P.parts.pelvis.body.applyTorqueImpulse({ x: -tx * s, y: 0, z: -tz * s }, true);
+      }
+    }
     return false;
   }
 
@@ -2473,3 +2564,11 @@ export class BodyController {
     ankle.z = lerp(ankle.z, -sign * STANCE.hipZ * (1 - mag), t);
   }
 }
+
+// yaw of a body's forward (-Z) axis in the world, and an angle wrapped to -PI..PI
+function fwdYaw(body) {
+  const q = body.rotation();
+  const x = -2 * (q.x * q.z + q.w * q.y), z = -(1 - 2 * (q.x * q.x + q.y * q.y));
+  return Math.atan2(-x, -z);
+}
+function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }

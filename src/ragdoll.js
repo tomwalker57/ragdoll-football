@@ -65,6 +65,7 @@ export class Ragdoll {
     this.joints = {};
     this.legBoost = 1; // temporary leg strength multiplier (jump take-off)
     this.jointBoost = {}; // temporary per-joint strength multipliers, e.g. { kneeR: 3 } for a snap kick
+    this.jointDamp = {};  // temporary per-joint extra damping, e.g. { hipR: 4 } for a leg held still (cleared every step)
     this.applyAttributes();
     this.build();
     this.dress(playerParts());
@@ -202,7 +203,7 @@ export class Ragdoll {
       const [k0, d0] = this.gains[j.gainKey];
       // (limp < 1: lying fallen - weak muscles, full damping, so he lies still)
       // (a leg kicking while he lies there has its muscles back: unlimp)
-      const k = k0 * boost * (this.unlimp?.[name] ? 1 : (this.limp ?? 1)), d = d0 * Math.sqrt(boost);
+      const k = k0 * boost * (this.unlimp?.[name] ? 1 : (this.limp ?? 1)), d = d0 * Math.sqrt(boost) * (this.jointDamp[name] ?? 1);
       if (j.type === 'revolute') {
         j.joint.configureMotorPosition(t, k, d);
       } else {
