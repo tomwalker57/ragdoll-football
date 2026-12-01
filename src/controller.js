@@ -137,6 +137,9 @@ export const LEGS_QUICK = { strength: 1.35, lerp: 1.6 }; // (leg reaches a new s
 const LEGS_HOLD_GRAV = 1;     // share of a held leg's weight the hip carries
 const LEGS_HOLD_DAMP = 10;    // x hip damping for an R1 leg held still (leg out to the side: bob 0.39 -> ~0.1 m, diagonal 0.35 -> 0.05)
 const LEGS_HOLD_RATE = 3;     // stick units / real s: at or above this the leg is being swung - normal damping
+const PICKUP_KNEE = 1.8;     // rad of extra knee bend while an R1 leg's foot is still on the grass (picks it up)
+const PICKUP_FOOT_Y = 0.12;  // m: ...until the foot is this high
+const FOOT_DROP_SPEED = 3;   // m/s: R1 caught mid-step on the leg you want to move - the other foot comes down this fast to stand on
 const FOOT_HOME_SPEED = 2;    // m/s at most: a released R1 leg is guided back down onto its spot
 const FOOT_HOME_AFTER = 1.2;  // s: homes are kept this long after letting go of R1, standing still
 const FOOT_HOME_MAX = 0.6;    // m: further than this from home (a hop, a step) = a new home
@@ -1806,8 +1809,9 @@ export class BodyController {
     if (homeOn && !this.glide && !busy && !this.slide && !this.dive && !airborne && !this.getUp && !this.down) {
       this.footAnchor ??= {};
       const grounded = P.groundedFeet();
+      const usedLeg = (leg) => (layer === 'legs' && Math.hypot(leg === 'L' ? s.lx : s.rx, leg === 'L' ? s.ly : s.ry) > 0.15) || (leg === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[leg]?.time > 0;
       for (const leg of ['L', 'R']) {
-        const used = (layer === 'legs' && Math.hypot(leg === 'L' ? s.lx : s.rx, leg === 'L' ? s.ly : s.ry) > 0.15) || (leg === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[leg]?.time > 0;
+        const used = usedLeg(leg);
         const b = P.parts['foot' + leg].body, v = b.linvel(), p = b.translation();
         // Each foot keeps a home - where it was planted - while R1 is held: a leg
         // you let go of comes back down onto that spot (it landed 0.15-0.5 m
@@ -1823,10 +1827,19 @@ export class BodyController {
           continue;
         }
         if (!grounded.includes(leg)) {
-          const h = this.footAnchor[leg];
+          // (caught mid-step: the leg you want to move is the only one on the
+          // grass - it can't lift while he stands on it, the hip just shoved the
+          // whole body sideways (~1.8 m/s) until this foot came down, ~0.3 s
+          // later (user: "sometimes he takes a second to get his leg up"). So
+          // this foot comes straight down, under its hip, to stand on.)
+          const other = leg === 'L' ? 'R' : 'L';
+          const drop = layer === 'legs' && usedLeg(other) && grounded.length === 1 && grounded[0] === other;
+          let h = this.footAnchor[leg];
+          if (!h && drop) { const th = P.parts['thigh' + leg].body.translation(); h = { x: th.x, z: th.z }; }
           if (h) {
-            const dx = h.x - p.x, dz = h.z - p.z, d = Math.hypot(dx, dz), sp = Math.min(d * FOOT_PIN_RATE, FOOT_HOME_SPEED);
-            if (d > 0.005) b.setLinvel({ x: (dx / d) * sp, y: v.y, z: (dz / d) * sp }, true);
+            const dx = h.x - p.x, dz = h.z - p.z, d = Math.hypot(dx, dz), sp = Math.min(d * FOOT_PIN_RATE, drop ? FOOT_DROP_SPEED : FOOT_HOME_SPEED);
+            const vy = drop ? Math.min(v.y, -FOOT_DROP_SPEED) : v.y;
+            b.setLinvel(d > 0.005 ? { x: (dx / d) * sp, y: vy, z: (dz / d) * sp } : { x: v.x, y: vy, z: v.z }, true);
           }
           continue;
         }
@@ -2550,7 +2563,15 @@ export class BodyController {
       : lerp(STANCE.knee, swingKnee, Math.min(1, mag * 3));
     // (an easy-mode wind-up keeps a natural knee bend, so the foot comes
     // through just above the grass; LEGS mode folds the knee right up)
-    const knee = this.kneeBase[leg] - trigger * 1.8 - COCK_KNEE * charge;
+    let knee = this.kneeBase[leg] - trigger * 1.8 - COCK_KNEE * charge;
+    // (R1: a leg pushed out / up while its foot is still on the grass picks the
+    // foot up first, knee bending - with his weight on it, the straight leg
+    // just shoved the whole body sideways for ~0.25 s before it could lift,
+    // e.g. moving left then R1 + stick left: user "sometimes he takes a second")
+    if (this.layer === 'legs' && swingTo == null && mag > 0.5 && !this.player.airborne
+      && this.player.parts['foot' + leg].body.translation().y < PICKUP_FOOT_Y) {
+      knee -= PICKUP_KNEE * Math.min(1, (mag - 0.5) / 0.35);   // (a half push stays low for ground balls)
+    }
 
     // How fast the stick is moving this leg (stick units per REAL second,
     // smoothed): a quick, big push moves the leg faster (stronger muscles), and
