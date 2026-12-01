@@ -1029,7 +1029,7 @@ function drawHud(s, dt) {
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
     setText(levelStar, lr.star ? '★' : ''); setText(levelT, lr.title); setText(levelS, lr.sub);
-    setText(levelK, (canNext() ? '← play again · → next level' : '← try again') + ' · ↑ save replay');
+    setText(levelK, (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay');
   }
   setText(easyEl, DIFFICULTIES[settings.difficulty].name);
   hud.classList.toggle('hidden', !controlsShown[gameMode === 'warmup' ? 'warmup' : 'play']);
@@ -1160,13 +1160,16 @@ function frame() {
     // (user: game / level controls are all on the D-pad, the buttons are for
     // the player - △ to get up used to save the replay on the result panel)
     // (save is ↑, further from the thumb - ↓ got pressed by accident - user)
-    if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
-    if (s.pressed.dLeft) startLevel(progress.level);                              // ← (re)play this level
-    if (s.pressed.dRight) {                                                       // → next level
+    // (user: □ ○ aren't used by the player in levels, so they play again / go
+    // on; ←→ step through the levels; ↓ does nothing, so no accidental saves)
+    const goNext = () => {
       if (canNext()) startLevel(progress.level + 1);
       else if (progress.level < SITUATIONS.length) showToast(`Level ${progress.level + 1} locked`, `score level ${progress.level} to unlock it`);
-    }
-    if (s.pressed.dDown && progress.level > 1) startLevel(progress.level - 1);    // ↓ previous level
+    };
+    if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
+    if (s.pressed.cross) startLevel(progress.level);                              // □ play this level again
+    if (s.pressed.ballFeet || s.pressed.dRight) goNext();                         // ○ / → next level
+    if (s.pressed.dLeft && progress.level > 1) startLevel(progress.level - 1);    // ← previous level
   } else {
     if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in

@@ -123,6 +123,7 @@ const KNEE_CLEAR_AHEAD = 0.1; // s of the thigh's swing looked ahead when checki
 const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its speed × this (it overshot ~0.2 rad)
 const KNEE_CLEAR_AIR_HOLD = 0.06; // s: in the air the clearance may hold a firing knee back at most this long
 const PLANTED_HEAD = 1.3;       // m: the planted-foot rule only applies standing (head above this)
+const LEGS_RUSH_RATE = 2;     // stick units / real s: an R1 leg moving this fast lifts the slow-mo too (kickRush)
 const KICK_RUSH = 0.12;         // s of game time after a kick fires that slow-mo lifts for (main.js, kickRush)
 const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to straight without scraping, it stays folded
 const KICK_WHIP_HIP = 6, KICK_WHIP_HIP_TIME = 0.12; // hip held firmer (×) for this long once the knee whips (ground kicks)
@@ -167,10 +168,10 @@ const KICK_SWEEP = 0.6;       // rad of sideways sweep for a kick aimed fully si
 const KICK_STRIKE_AT = 0.45;   // m: an early-released kick strikes once the ball is this close ahead of the hip...
 const KICK_LEAD_TIME = 0.12;   // ...plus this many seconds of closing speed (the swing takes time)
 const KICK_WAIT_RANGE = 3.0;   // m: ball this close and coming towards you = worth waiting for
-const KICK_WAIT_MAX = 1.0;     // s: longest the cocked leg waits
+const KICK_WAIT_MAX = 0.35;    // REAL s: longest the cocked leg waits (was 1 s of game time = up to ~4 s real in slow-mo: "a one second delay, then he kicks")
 const VOLLEY_STRIKE_AT = 0.45; // m (ball ahead of the hip): an early-released R1 / L1 kick strikes here...
 const VOLLEY_LEAD = 0.03;      // ...plus this many s of closing speed
-const VOLLEY_WAIT_MAX = 0.3;   // s: the most it will wait (a longer early release just kicks)
+const VOLLEY_WAIT_MAX = 0.25;  // REAL s: the most it will wait (a longer early release just kicks; was game time)
 const RUN_KICK_SWING = 1.0;  // rad: the thigh swings through to here on a running kick
 const LEAN_KICK_CLEAR_TIME = 0.25; // s of the strike that keeps it
 const LEAN_KICK_CLEAR = 0.3;  // BODY lean forward past this: strikes keep their boot clear like running kicks
@@ -381,7 +382,11 @@ export class BodyController {
   step(s, dt, assistLevel) {
     const P = this.player;
     const p = P.pose;
-    if (this.legSwing) for (const k in this.legSwing) this.legSwing[k].fresh = false; // (set again by manualLeg this step)
+    // (set again by manualLeg this step; a leg that wasn't moved by hand last
+    // step starts from a centred stick - R1 pressed with the stick already
+    // pushed out read as "not moving": held back by the hold damping, no
+    // speed-up, the leg took 0.48 s to get going instead of ~0.12)
+    if (this.legSwing) for (const k in this.legSwing) { if (!this.legSwing[k].fresh && this.prevLegStick) delete this.prevLegStick[k]; this.legSwing[k].fresh = false; }
     this.player.jointDamp = {};   // (a held leg sets its extra damping again this step - see manualLeg)
     // (manual leg targets kept through a stride only count from the step before)
     this.manualKeptPrev = this.manualKept; this.manualKept = null;
@@ -2015,7 +2020,9 @@ export class BodyController {
     const { fwd, lat, y, closing } = this.ballFromHip(leg);
     const near = Math.abs(lat) < 0.7 && y < 0.7;
     const ready = near && fwd < KICK_STRIKE_AT + Math.max(0, closing) * KICK_LEAD_TIME && fwd > -0.15;
-    const coming = near && !ready && fwd > 0 && fwd < KICK_WAIT_RANGE && closing > 0.4;
+    // (only if the ball gets there within KICK_WAIT_MAX of REAL time)
+    const due = (fwd - KICK_STRIKE_AT - Math.max(0, closing) * KICK_LEAD_TIME) / Math.max(0.1, closing) / Math.max(0.2, this.timeScale ?? 1);
+    const coming = near && !ready && fwd > 0 && fwd < KICK_WAIT_RANGE && closing > 0.4 && due < KICK_WAIT_MAX;
     return { ready, coming };
   }
 
@@ -2033,10 +2040,10 @@ export class BodyController {
       const { fwd, lat, y, closing } = this.ballFromHip(leg);
       const near = Math.abs(lat) < 0.6 && y < 1.1 && closing > 1;
       const strikeAt = VOLLEY_STRIKE_AT + closing * VOLLEY_LEAD;
-      return { ready: near && fwd < strikeAt, coming: near && fwd > strikeAt && (fwd - strikeAt) / closing < VOLLEY_WAIT_MAX };
+      return { ready: near && fwd < strikeAt, coming: near && fwd > strikeAt && (fwd - strikeAt) / closing / Math.max(0.2, this.timeScale ?? 1) < VOLLEY_WAIT_MAX };
     };
     if (arm) {
-      arm.t -= this.lastDt;
+      arm.t -= this.realDt(this.lastDt);
       const m = tm();
       if (trigger > 0.15 || m.ready || !m.coming || arm.t <= 0) { this.armedV[leg] = null; return trigger; }
       return arm.peak;
@@ -2059,7 +2066,7 @@ export class BodyController {
     this.armed ??= {}; this.mtPeak ??= {};
     const arm = this.armed[leg];
     if (arm) {
-      arm.t -= this.lastDt;
+      arm.t -= this.realDt(this.lastDt);
       const tm = this.ballTiming(leg);
       if (trigger > 0.15 || tm.ready || !tm.coming || arm.t <= 0) delete this.armed[leg];
       else trigger = arm.peak;
@@ -2324,7 +2331,8 @@ export class BodyController {
     // so a fast swing isn't slowed.
     const sw = this.legSwing?.[leg];
     if (this.layer === 'legs' && swingTo == null && sw?.fresh) {
-      const still = clamp(1 - sw.rate / LEGS_HOLD_RATE, 0, 1);
+      // (only once the leg's target has caught up with the stick)
+      const still = clamp(1 - sw.rate / LEGS_HOLD_RATE, 0, 1) * clamp(1 - (sw.gap ?? 0) / 0.6, 0, 1);
       P.jointDamp['hip' + leg] = 1 + (LEGS_HOLD_DAMP - 1) * still * still;
       P.jointDamp['knee' + leg] = 1 + (LEGS_HOLD_DAMP - 1) * 0.5 * still;
       // (the damping builds up as the stick settles - full from the start, the leg
@@ -2361,6 +2369,9 @@ export class BodyController {
   realDt(dt) { return dt / Math.max(0.2, this.timeScale ?? 1); }
   get kickRush() {
     for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
+    // (and an R1 leg being moved quickly: in slow-mo a fast push to get the leg
+    // out took ~4x as long in real time - "incredibly unresponsive", user)
+    if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) return true;
     return false;
   }
 
@@ -2543,14 +2554,14 @@ export class BodyController {
     // the whole leg (see snapKick)
     if (swingTo == null) {
       this.legSwing ??= {}; this.prevLegStick ??= {};
-      const prev = this.prevLegStick[leg] ?? { x: out, y: fwd };
+      const prev = this.prevLegStick[leg] ?? { x: 0, y: 0 };
       const realDt = this.lastDt / Math.max(0.3, this.timeScale ?? 1);
       const inst = Math.hypot(out - prev.x, fwd - prev.y) / realDt;
       this.prevLegStick[leg] = { x: out, y: fwd };
       const old = this.legSwing[leg]?.rate ?? 0;
       const rate = lerp(old, inst, Math.min(1, realDt / 0.08));
       this.legSwing[leg] = {
-        rate, fresh: true, tx, tz: sign * tz, pitch, mag,
+        rate, fresh: true, tx, tz: sign * tz, pitch, mag, gap: Math.hypot(tx - hip.x, sign * tz - hip.z),
         boost: 1 + LEGS_FAST_BOOST * clamp(rate / LEGS_FAST_RATE, 0, 1) * mag,
       };
     }
