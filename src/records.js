@@ -27,6 +27,8 @@ const blank = () => ({
   played: 0,        // balls played in (deliveries)
   touched: 0,       // ...that you got a touch on
   touches: 0,       // all touches (free play too)
+  kicks: 0,         // kicks struck with the ball in play (a delivery coming, or yours within reach)...
+  kicksHit: 0,      // ...that connected: that foot / shin on the ball within KICK_HIT_TIME (user: "how often I actually connected")
   shots: 0,         // touches sending the ball towards goal
   onTarget: 0,      // ...that would have gone in (goal or keeper save)
   goals: 0,
@@ -50,7 +52,9 @@ export class Stats {
     if (playing) { this.s.seconds += dt; this.dirty = true; }
     if (this.dirty && (this.saveIn -= dt) <= 0) { this.saveIn = 2; this.save(); }
   }
-  bump(field, n = 1) { this.s[field] += n; this.dirty = true; }
+  bump(field, n = 1) { this.s[field] = (this.s[field] ?? 0) + n; this.dirty = true; }
+  // a delivery you got a touch on (per delivery, for the % by delivery)
+  touchedOn(name) { const d = (this.s.byDelivery[name] ??= { played: 0, goals: 0 }); d.touched = (d.touched ?? 0) + 1; this.dirty = true; }
   delivery(name) { return (this.s.byDelivery[name] ??= { played: 0, goals: 0 }); }
   played(name, prevScored) {
     // (a delivery that ended without a goal breaks the streak)

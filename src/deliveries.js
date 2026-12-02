@@ -39,24 +39,27 @@ export const SITUATIONS = [
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 50, text: '50 km/h or more' }],
   },
   {
-    name: 'Overhead kick', desc: 'back to goal, the ball drops towards you - over your head into the net',
-    player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 1.9,
-    stars: [{ part: 'foot', noBounce: true, text: 'kicked before it bounces' }, { air: true, text: 'feet off the grass' }],
+    name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
+    player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.3,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 60, text: '60 km/h or more' }],
   },
   {
     name: 'Diving header', desc: 'chest-high across the six-yard box - lean (L1) then jump (X) to dive at it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.4, z: -10 }, target: { x: 0, y: 1.0, z: -6.5 }, T: 1.45,
     stars: [{ part: 'head', air: true, text: 'a header, feet off the grass' }, { kmh: 35, text: '35 km/h or more' }],
   },
+  // (user: the old 'Edge of the box' was far too like the knock-down - this one
+  // comes from BEHIND you, over your shoulder, and you meet it facing the goal)
   {
-    name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
-    player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.3,
-    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 60, text: '60 km/h or more' }],
-  },
-  {
-    name: 'Edge of the box', desc: 'cleared out to the edge of the box, dropping - volley it back first time',
-    player: { x: 1.5, z: 1.5 }, start: { x: -2, y: 0.3, z: -9 }, target: { x: 0, y: 0.7, z: -0.5 }, T: 1.7,
+    name: 'Over the shoulder', desc: 'lofted from behind you, dropping over your shoulder - volley it before it lands',
+    player: { x: 0.5, z: -3 }, start: { x: -5, y: 0.3, z: 14 }, target: { x: -0.4, y: 0.7, z: -5.5 }, T: 1.9,
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
+  },
+  // (user: level 4 was too early for the overhead kick)
+  {
+    name: 'Overhead kick', desc: 'back to goal, the ball drops towards you - over your head into the net',
+    player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 1.9,
+    stars: [{ part: 'foot', noBounce: true, text: 'kicked before it bounces' }, { air: true, text: 'feet off the grass' }],
   },
   // (the last three are high, flat crosses)
   {
@@ -75,6 +78,8 @@ export const SITUATIONS = [
     stars: [{ part: 'foot', noBounce: true, air: true, text: 'a volley, feet off the grass' }, { kmh: 60, text: '60 km/h or more' }],
   },
 ];
+// the order levels used to be in (main.js moves saved stars across by name)
+export const OLD_LEVEL_ORDER = ['Low cross', 'Header', 'Side volley', 'Overhead kick', 'Diving header', 'Knock-down', 'Edge of the box', 'Jumping header', 'Scissor kick', 'Flying volley'];
 
 const FLIGHT_SLOW = 0.85;    // easy mode: game speed multiplier for the whole flight (time to plan and move)...
 const SLOWMO = 0.65;         // ...and a bit slower as the ball arrives (not too slow: the legs feel sluggish)
@@ -93,6 +98,10 @@ const VOLLEY_PITCH = 0.6;    // ...and its climb this fraction (knee-extension v
 const VOLLEY_AIM_HEIGHT = 1.2;
 const GHOST_NEAR = 0.25;     // m: the ghost ball is fully green when part of you is this close to it...
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
+const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
+const CUE_REACH = 0.4;      // m: the ball passing this close to where the kick's foot will be = in reach
+const CUE_WINDOW = 0.025;   // s either side of the right moment = green ("now")
+const CUE_SHRINK = 6;       // ring size per s still to wait (1 = on the ball)
 const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.Color(0x3cff6a);
 
 // Launch velocity that reaches `dp` after T seconds with linear damping k:
@@ -145,8 +154,16 @@ export class Deliveries {
     this.land = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.24, 32),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
     this.land.rotation.x = -Math.PI / 2;
+    // release cue (easy mode, a trigger held): a ring on the flight where your
+    // kick would meet it, shrinking onto it - let go as it closes (turns green)
+    this.cueMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide });
+    this.cue = new THREE.Mesh(new THREE.RingGeometry(BALL_R * 1.25, BALL_R * 1.6, 40), this.cueMat);
+    this.cue.renderOrder = 12;
+    this.cueDot = new THREE.Mesh(new THREE.SphereGeometry(BALL_R * 0.5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false }));
+    this.cueDot.renderOrder = 12;
     this.markers = [this.line, this.meet, this.land, this.spot, this.stalk];
     for (const m of this.markers) { m.visible = false; scene.add(m); }
+    for (const m of [this.cue, this.cueDot]) { m.visible = false; scene.add(m); }
   }
 
   get situation() { return SITUATIONS[this.index]; }
@@ -171,11 +188,13 @@ export class Deliveries {
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)
     const pts = [];
+    this.path = [];   // (the same flight with times: the release cue looks ahead along it)
     let landPt = null;
     let pos = { ...p0 }, vel = { ...v0 };
     const dt = 1 / 60, k = BALL_DRAG;
     for (let t = 0, bounces = 0; t <= sit.T + 4 && bounces <= LINE_BOUNCES; t += dt) {
       pts.push(new THREE.Vector3(pos.x, pos.y, pos.z));
+      this.path.push({ t, x: pos.x, y: pos.y, z: pos.z });
       vel = { x: vel.x * Math.exp(-k * dt), y: vel.y * Math.exp(-k * dt) - G * dt, z: vel.z * Math.exp(-k * dt) };
       pos = { x: pos.x + vel.x * dt, y: pos.y + vel.y * dt, z: pos.z + vel.z * dt };
       if (pos.y < BALL_R && vel.y < 0) {
@@ -208,6 +227,7 @@ export class Deliveries {
   clear() {
     this.live = null;
     this.showMarkers(false);
+    this.cue.visible = false; this.cueDot.visible = false;
   }
 
   // Ghost ball colour: yellow, turning green as the nearest part of you
@@ -265,8 +285,43 @@ export class Deliveries {
     this.slowmo += (wantSlow - this.slowmo) * Math.min(1, dt * SLOWMO_EASE / Math.max(0.2, this.slowmo));
   }
 
-  // Easy mode: a ball that comes off the head is bent part of the way towards
-  // the middle of the goal (speed kept). Real headers are hard to aim.
+  // Easy mode: the release cue. plan = controller.strikePlan(leg) for the leg
+  // whose trigger is held (null = none): along the predicted flight, when does
+  // the ball pass closest to where that kick's foot would be, and is it in
+  // reach? The ring sits on the flight there and shrinks onto it as the moment
+  // to let go comes (lead = how long the kick takes to get there); green = now.
+  // Out of reach: a small red ring at the nearest point (move / set your leg).
+  updateCue(plan, camera) {
+    const d = this.live;
+    const on = !!(plan && d && !d.touched && this.easy && this.path?.length);
+    this.cue.visible = this.cueDot.visible = false;
+    if (!on) return null;
+    let best = null;
+    for (const p of this.path) {
+      if (p.t < d.t) continue;
+      if (p.t > d.t + CUE_AHEAD) break;
+      const dist = Math.hypot(p.x - plan.point.x, p.y - plan.point.y, p.z - plan.point.z);
+      if (!best || dist < best.dist) best = { ...p, dist };
+    }
+    if (!best) return null;
+    const left = best.t - d.t - plan.lead;   // game s until you should let go
+    const reach = best.dist < CUE_REACH;
+    if (reach && left < -CUE_WINDOW) return { left, reach };   // (too late now - nothing to show)
+    this.cue.position.set(best.x, best.y, best.z);
+    this.cueDot.position.copy(this.cue.position);
+    if (camera) this.cue.quaternion.copy(camera.quaternion);
+    const now = reach && Math.abs(left) <= CUE_WINDOW;
+    const s = reach ? 1 + Math.max(0, left) * CUE_SHRINK : 1.2;
+    this.cue.scale.set(s, s, s);
+    this.cueMat.color.set(!reach ? 0xff5050 : now ? 0x3cff6a : 0xffffff);
+    this.cueMat.opacity = now ? 1 : reach ? 0.85 : 0.55;
+    this.cue.visible = true;
+    this.cueDot.visible = now;
+    this.cueDot.material.color.set(0x3cff6a);
+    return { left, reach, now };
+  }
+
+  // Easy mode: a ball that comes off the head is bent part of the way towards  // the middle of the goal (speed kept). Real headers are hard to aim.
   headerHelp() {
     const d = this.live;
     const b = this.ball.pos, head = this.player.parts.head.body.translation();

@@ -12,7 +12,7 @@ export const ACHIEVEMENTS = [
   { key: 'allLevels', name: 'Full set', desc: 'Score all 10 levels' },
   { key: 'threeStars', name: 'Three-star finish', desc: 'Get ★★★ on a level' },
   { key: 'allStars', name: 'Star player', desc: 'Get ★★★ on every level (30 stars)' },
-  { key: 'overhead', name: 'Upside down', desc: 'Score level 4, the overhead kick' },
+  { key: 'overhead', name: 'Upside down', desc: 'Score level 7, the overhead kick' },
   { key: 'jumpingHeader', name: 'Leap of faith', desc: 'Score level 8, the jumping header' },
   { key: 'scissor', name: 'Scissors', desc: 'Score level 9, the scissor kick' },
   { key: 'flyingVolley', name: 'Take off', desc: 'Score level 10, the flying volley' },

@@ -7,7 +7,7 @@ import { Hints } from './hints.js';
 import { BodyController } from './controller.js';
 import { ATTRIBUTES } from './attributes.js';
 import { Ball, BALL_R } from './ball.js';
-import { Deliveries, SITUATIONS } from './deliveries.js';
+import { Deliveries, SITUATIONS, OLD_LEVEL_ORDER } from './deliveries.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
@@ -180,7 +180,7 @@ function launchNow() {
   launchIn = -1;
   // (stats: one more ball played in; the last one not scored ends the streak)
   if (counting()) stats.played(deliveries.situation.name, lastAttempt ? !!lastAttempt.scored : undefined);
-  deliveries.launch(); sv.skip = 2;
+  deliveries.launch(); sv.skip = 2; grassSince = false;
   lastAttempt = deliveries.attempt;
   clipStart = recorder.count; seqWaiting = false;
   shots++;
@@ -197,6 +197,21 @@ try { progress = { ...progress, ...JSON.parse(localStorage.getItem(LEVELS_KEY) |
 // requirement, 3 = with both (SITUATIONS[].stars). (Older saves: every level
 // below the unlocked one had been scored = 1 star.)
 if (!Array.isArray(progress.stars)) progress.stars = SITUATIONS.map((_, i) => (i < progress.unlocked - 1 || (progress.allDone && i === SITUATIONS.length - 1) ? 1 : 0));
+// (levels re-ordered / replaced - user: overhead kick too early, 6 and 7 too
+// alike): saved stars follow each level by name
+{
+  const names = SITUATIONS.map((s) => s.name), was = progress.names ?? OLD_LEVEL_ORDER;
+  if (was.join('|') !== names.join('|')) {
+    const byName = Object.fromEntries(was.map((n, i) => [n, progress.stars[i] || 0]));
+    progress.stars = names.map((n) => byName[n] || 0);
+    const cur = was[progress.level - 1];
+    progress.level = Math.max(1, names.indexOf(cur) + 1);
+    // (unlocked: everything up to the furthest level you've scored, + the next)
+    const last = progress.stars.reduce((m, s, i) => (s ? i + 1 : m), 0);
+    progress.unlocked = Math.min(names.length, Math.max(progress.unlocked, last + 1));
+  }
+  progress.names = names;
+}
 progress.sudden ??= [0, 0, 0];   // best sudden-death score (levels scored in a row) per difficulty
 delete progress.run; delete progress.bestRun;   // (the old first-time star runs)
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
@@ -218,23 +233,28 @@ let freeGoalAt = -1, freeStill = 0;
 let lastMode = null;       // the mode the menu was opened from
 // Stars for a goal: 1, 2 with the level's first requirement, 3 with both.
 // Judged on the scoring touch (lastTouch) and the shot off it.
-function starMet(c, g) {
+// (returns '' when met, else why not - shown on the result panel, user: "I did a
+// volley before it bounced and it didn't count")
+const PART_NAMES = { head: 'your head', torso: 'your chest', pelvis: 'your hips', thighL: 'your thigh', thighR: 'your thigh', shinL: 'your shin', shinR: 'your shin', footL: 'your foot', footR: 'your foot' };
+function starMiss(c, g) {
   const t = g.touch;
-  if (!c || !t) return false;
-  if (c.part === 'head' && t.part !== 'head') return false;
-  if (c.part === 'foot' && !/^(foot|shin)/.test(t.part)) return false;
-  if (c.noBounce && t.bounced) return false;
-  if (c.air && t.feetY < AIR_FOOT_Y - 0.05) return false;   // (feetY is the soles: foot body - 0.05)
-  if (c.slide && !t.slide) return false;
-  if (c.oneTouch && g.touches > 1) return false;
-  if (c.kmh && g.kmh < c.kmh) return false;
-  return true;
+  if (!c) return 'no requirement';
+  if (!t) return 'no touch';
+  if (c.part === 'head' && t.part !== 'head') return `off ${PART_NAMES[t.part] ?? t.part}, not your head`;
+  if (c.part === 'foot' && !/^(foot|shin)/.test(t.part)) return `off ${PART_NAMES[t.part] ?? t.part}, not your foot`;
+  if (c.noBounce && t.bounced) return 'it bounced before your touch';
+  if (c.air && t.feetY < AIR_FOOT_Y - 0.05) return 'a foot was on the grass';   // (feetY is the soles: foot body - 0.05)
+  if (c.slide && !t.slide) return 'not sliding or diving';
+  if (c.oneTouch && g.touches > 1) return `${g.touches} touches`;
+  if (c.kmh && g.kmh < c.kmh) return `${Math.round(g.kmh)} km/h`;
+  return '';
 }
+const starMet = (c, g) => !!c && !starMiss(c, g);
 function starsFor(at) {
   const [a, b] = deliveries.situation.stars ?? [];
   const g = { touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6 };
   const A = starMet(a, g), B = A && starMet(b, g);
-  return { n: 1 + (A ? 1 : 0) + (B ? 1 : 0), A, B: starMet(b, g), kmh: g.kmh };
+  return { n: 1 + (A ? 1 : 0) + (B ? 1 : 0), A, B: starMet(b, g), kmh: g.kmh, whyA: a ? starMiss(a, g) : '', whyB: b ? starMiss(b, g) : '' };
 }
 const starText = (n, of = 3) => '★'.repeat(n) + '☆'.repeat(of - n);
 const starHtml = (n, of = 3) => '★'.repeat(n) + `<i>${'☆'.repeat(of - n)}</i>`;
@@ -246,7 +266,8 @@ function starRows(sit, best = 0, now = null) {
   return rows.filter((r) => r[1]).map(([s, text], i) => {
     const k = i + 1, did = !!now && now.n >= k, had = best >= k;
     const cls = did ? 'ok' : had ? 'had' : 'no';
-    const tk = now ? (did ? '✓' : had ? '✓ before' : '✗') : had ? '✓' : '';
+    const why = now && !did && i > 0 ? (i === 1 ? now.whyA : now.whyA || now.whyB) : '';
+    const tk = now ? (did ? '✓' : `${had ? '✓ before' : '✗'}${why ? ` · ${esc(why)}` : ''}`) : had ? '✓' : '';
     return `<div class="req ${cls}"><span class="rs">${s}</span><span>${esc(text)}</span><span class="tk">${tk}</span></div>`;
   }).join('');
 }
@@ -302,7 +323,7 @@ function levelScored(n, got) {
   if (n === SITUATIONS.length) progress.allDone = true;
   saveProgress();
   if (progress.stars.every((x) => x > 0)) earn('allLevels');
-  earn({ 4: 'overhead', 8: 'jumpingHeader', 9: 'scissor', 10: 'flyingVolley' }[n]);
+  earn({ 'Overhead kick': 'overhead', 'Jumping header': 'jumpingHeader', 'Scissor kick': 'scissor', 'Flying volley': 'flyingVolley' }[SITUATIONS[n - 1].name]);
   if (isHard()) earn('hardLevel');
   if (got.n === 3) earn('threeStars');
   if (progress.stars.every((x) => x === 3)) earn('allStars');
@@ -402,15 +423,17 @@ function trackShot() {
       shotMax = 0;
       const q = player.parts.torso.body.rotation();
       if (deliveries.attempt) deliveries.attempt.touches++;
-      lastTouch = { part, ballY: b.y, air: b.y > 0.25 && !deliveries.live?.bounced, bounced: !!deliveries.live?.bounced,
+      lastTouch = { part, ballY: b.y, air: b.y > 0.25 && !deliveries.live?.bounced, bounced: grassSince,
         feetY: Math.min(player.parts.footL.body.translation().y, player.parts.footR.body.translation().y) - 0.05,
         slide: !!(controller.slide || controller.dive), upside: 1 - 2 * (q.x * q.x + q.z * q.z) < -0.2 };
       if (counting()) stats.bump('touches');
       curShot = { t: 0, counted: false, onTarget: false };
     }
-    sinceTouch = 0; shotFrom = Math.hypot(b.x, b.z - GOAL_Z);
+    else if (lastTouch && TOUCH_RANK(part) > TOUCH_RANK(lastTouch.part)) lastTouch.part = part;   // (same touch: the foot came onto it after the knee)
+    sinceTouch = 0; shotFrom = Math.hypot(b.x, b.z - GOAL_Z); grassSince = false;
   }
   shotMax = Math.max(shotMax, ball.speed);
+  if (b.y < BALL_R + 0.02 && !part) grassSince = true;
   // the crossbar (achievements): a ball off you bouncing off the bar
   const bv = ball.body.linvel();
   if (curShot && !curShot.bar && sinceTouch < 4 && prevBallV && Math.abs(b.z - GOAL_Z) < 0.35 && Math.abs(b.y - GOAL_H) < 0.3
@@ -430,6 +453,12 @@ function trackShot() {
   }
 }
 let lastTouch = null, curShot = null, prevBallV = null, handAgo = 99;
+// (has the ball touched the grass since it was played in / last touched? - the
+// stars' 'before it bounces'. The delivery's own bounce flag is only a guess
+// from the predicted path, and a volley that bounced AFTER the strike was
+// judged as bounced - user)
+let grassSince = false;
+let cueState = null;   // the release cue this step (tests: game.cue)
 const CROSSBAR_CHALLENGE = 16.5;   // m out (the edge of the box) for the crossbar challenge
 const counting = () => (!simulating || window.game?.statsInSim) && inPlay();
 function shotOnTarget() {
@@ -807,12 +836,16 @@ function ballTouchesArm() {
   });
   return hit;
 }
+// (with several parts on the ball at once the one that matters wins - head,
+// then foot / shin: a volley also brushing the knee came back as 'thighR' and
+// didn't count as a volley)
+const TOUCH_RANK = (part) => (part === 'head' ? 3 : /^(foot|shin)/.test(part) ? 2 : 1);
 function ballTouchesPlayer() {
   let hit = null;
   world.contactPairsWith(ball.collider, (other) => {
-    if (hit || !playerColliders.has(other.handle)) return;
+    if (!playerColliders.has(other.handle)) return;
     const part = playerColliders.get(other.handle);
-    if (isArm(part)) return;
+    if (isArm(part) || (hit && TOUCH_RANK(hit) >= TOUCH_RANK(part))) return;
     world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = part; });
   });
   if (hit === 'torso') {
@@ -868,6 +901,31 @@ function soundAfter() {
   }
 }
 
+// ---------- kicks that connected (stats, user: "how often I actually connected with the ball") ----------
+// A kick = a strike (controller.snap) let go with the ball within KICK_NEAR of
+// you; it connected if that leg's foot / shin is on the ball within KICK_HIT_TIME.
+const KICK_NEAR = 2.5, KICK_HIT_TIME = 0.5;
+const kickSeen = { L: null, R: null }, kickWatch = { L: null, R: null };
+function partOnBall(n) {
+  let on = false;
+  world.contactPair(ball.collider, player.parts[n].collider, (m) => { if (m.numSolverContacts() > 0) on = true; });
+  return on;
+}
+function trackKicks() {
+  for (const leg of ['L', 'R']) {
+    const sn = controller.snap?.[leg];
+    if (sn && sn !== kickSeen[leg]) {
+      kickSeen[leg] = sn;
+      const b = ball.pos, pp = player.pelvisPos;
+      if (counting() && Math.hypot(b.x - pp.x, b.y - 1, b.z - pp.z) < KICK_NEAR) { stats.bump('kicks'); kickWatch[leg] = { t: 0 }; }
+    }
+    const w = kickWatch[leg];
+    if (!w) continue;
+    w.t += STEP;
+    if (partOnBall('foot' + leg) || partOnBall('shin' + leg)) { stats.bump('kicksHit'); kickWatch[leg] = null; }
+    else if (w.t > KICK_HIT_TIME) kickWatch[leg] = null;
+  }
+}
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
 function physicsStep(s) {
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
@@ -881,12 +939,16 @@ function physicsStep(s) {
   controller.postStep(); // (air kicks: keep the trunk steady)
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
-    if (part) { deliveries.attempt.touched = true; if (counting()) stats.bump('touched'); }
+    if (part) { deliveries.attempt.touched = true; if (counting()) { stats.bump('touched'); stats.touchedOn(deliveries.situation.name); } }
   }
   trackShot();
+  trackKicks();
   checkGoal(STEP);
   if (recordSave && (recordSave.t -= STEP) <= 0) saveRecordReplays();
   deliveries.step(STEP);
+  // easy mode: the release cue for the leg whose trigger is held (see deliveries.updateCue)
+  const cueLeg = Math.max(s.l2 ?? 0, s.r2 ?? 0) > 0.1 ? ((s.r2 ?? 0) >= (s.l2 ?? 0) ? 'R' : 'L') : null;
+  cueState = deliveries.updateCue(cueLeg ? controller.strikePlan(cueLeg) : null, camera);
   // replays: 60 frames a second of game time, and save a goal a moment after it
   if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }  // the keeper got a hand to a shot: a save, unless it still goes in shortly
   if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
@@ -1025,10 +1087,11 @@ function drawRecords() {
     + row('Goals', `${S.goals} · ${pct(S.goals, S.shots)} conversion`)
     + row('Headers / volleys / other', `${S.headers} / ${S.volleys} / ${S.others}`)
     + row('Balls played in', S.played) + row('Got a touch', `${S.touched} · ${pct(S.touched, S.played)}`)
+    + row('Kicks that connected', `${S.kicksHit ?? 0} / ${S.kicks ?? 0} · ${pct(S.kicksHit ?? 0, S.kicks ?? 0)}`)
     + row('Saved by the keeper', S.saved) + row('Best scoring streak', `${S.bestStreak} in a row`)
     + row('Time played', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`);
   const by = SITUATIONS.map((sit) => [sit.name, S.byDelivery[sit.name]]).filter(([, d]) => d?.played);
-  if (by.length) html += '<h3>BY DELIVERY (goals / played)</h3>' + by.map(([n, d]) => row(esc(n), `${d.goals} / ${d.played} · ${pct(d.goals, d.played)}`)).join('');
+  if (by.length) html += '<h3>BY DELIVERY (touched · goals / played)</h3>' + by.map(([n, d]) => row(esc(n), `${pct(d.touched ?? 0, d.played)} touched · ${d.goals} / ${d.played} · ${pct(d.goals, d.played)}`)).join('');
   statsBoxEl.innerHTML = html;
 }
 function drawHud(s, dt) {
@@ -1424,7 +1487,7 @@ window.game = {
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
-  progress, startLevel, startFree, startSudden, frame, // (frame: one real frame by hand - tests in a hidden pane)
+  progress, startLevel, startFree, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
    get sudden() { return sudden; }, get levelResult() { return levelResult; }, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)

@@ -742,7 +742,9 @@ export class BodyController {
     const ls = this.leanS ??= { f: 0, r: 0 };
     if (P.airborne || layer !== 'body' || this.glide) { ls.f = leanFRaw; ls.r = leanRRaw; }
     else {
-      const mx = BODY_LEAN_RATE * dt, cv = curveStick(leanRRaw, leanFRaw);
+      // (in slow-mo the lean follows the stick quicker in game time - by the square
+      // root, like the header stick: it took ~2 s real to lean in deep slow-mo)
+      const mx = BODY_LEAN_RATE * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)), cv = curveStick(leanRRaw, leanFRaw);
       ls.f += clamp(cv.y - ls.f, -mx, mx); ls.r += clamp(cv.x - ls.r, -mx, mx);
     }
     const leanF = ls.f, leanR = ls.r;
@@ -2418,6 +2420,35 @@ export class BodyController {
   // pose targets: at 50% speed + slow-mo a full 1 s hold of X used to give a
   // third of a jump (user: "a big hold of X should get him to do a big jump").
   realDt(dt) { return dt / Math.max(0.2, this.timeScale ?? 1); }
+  // Easy-mode release cue (user: "the green circle could tell you exactly when
+  // to release L2 / R2… dependent on how you're standing, where your leg is and
+  // where the ball is"): if this leg's trigger were let go NOW, about how long
+  // (game s) until the foot is at its fastest, and where (world). Same shape as
+  // the real strike (snapKick's follow-through: the knee whips at kneeAt of the
+  // sweep, ~0.025 s to full speed; a leg behind also waits for its boot to
+  // clear the grass). Measured: knee up in front ~0.025 s, leg out ~0.1, leg
+  // back ~0.2, MOVE ~0.08. The point is where the foot is then, from the thigh.
+  strikePlan(leg) {
+    const P = this.player, sgn = leg === 'R' ? 1 : -1;
+    const th = P.parts['thigh' + leg].body.translation(), h = this.heading;
+    const F = { x: -Math.sin(h), z: -Math.cos(h) }, R = { x: Math.cos(h), z: -Math.sin(h) };
+    let lead, fwd, out, down;
+    if (this.layer === 'walk' && !P.airborne) {
+      lead = 0.085; fwd = 0.15; out = 0; down = 0.55;
+    } else {
+      const hip = P.pose['hip' + leg], x0 = hip.x, o0 = sgn * hip.z;
+      const side = clamp((o0 - 0.35) / 0.5, 0, 1);
+      const peak = Math.max(this.trigPeak?.[leg] ?? 0, 0.15);
+      const power = peak < SNAP_GENTLE ? lerp(0.2, KICK_TAP_POWER, peak / SNAP_GENTLE) : lerp(KICK_TAP_POWER, 1, this.charge?.[leg] ?? 0);
+      const dur = lerp(THROUGH_TIME[0], THROUGH_TIME[1], power);
+      const kneeAt = lerp(clamp(0.5 - 0.5 * x0, 0, 0.5), SIDE_KNEE_AT, side);
+      const windup = peak >= SNAP_GENTLE && P.kneeAngle(leg) > CHAMBER_KNEE ? 0.08 : 0;
+      lead = windup + kneeAt * dur + 0.025 - 0.02 * side + 0.1 * clamp(-x0 / 0.8, 0, 1);   // (side: tested best ~0.02 s later)
+      fwd = lerp(0.2, 0.05, side); out = 0.5 * side; down = lerp(0.52, 0.2, side);
+    }
+    return { lead, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
+  }
+
   get kickRush() {
     for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
     // (and an R1 leg being moved quickly: in slow-mo a fast push to get the leg
@@ -2426,6 +2457,10 @@ export class BodyController {
     // raise played in deep slow-mo - near the ball 'it takes like a second', user)
     if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) { this.legRush = LEGS_RUSH_HOLD; return true; }
     if (this.layer === 'legs' && this.legRush > 0) return true;
+    // (user: "sometimes reactions are still slow to my button presses" - near the
+    // ball the slow-mo stretched a header flick and a jump's take-off to ~1 s real;
+    // the press has to show at once, the slow-mo comes back after)
+    if (this.headerSnap > 0 || this.jumpTimer > 0) return true;
     return false;
   }
 
