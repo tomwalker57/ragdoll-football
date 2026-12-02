@@ -226,6 +226,7 @@ const SIDE_FALL_DWELL = 0.2; // s the stick must stay out to the side before a s
 // LEGS with both sticks pushed while standing: how much of its stick the
 // standing leg (the one moved less) still follows
 const STAND_LEG_FREEDOM = 0.25;
+const CARRY_STICK_T = 0.15;     // real s: a stick held longer than this before R1 went down is ignored until let go
 // LEGS on the ground: extra balance help, so moving the legs alone (R1 + sticks)
 // doesn't knock you over - falling over is what L1 is for
 const LEGS_HELP = 2.0;
@@ -497,6 +498,26 @@ export class BodyController {
       this.glide = { vx: v.x, vz: v.z, t: 0 };
     }
     this.prevMoveStickRaw = moveStick;
+    // A stick already held when R1 goes down (facing in MOVE, a header in L1)
+    // gives way to the other stick until it's let go: it lifted that leg too, so the leg
+    // you DID push became the standing leg (25% of its stick) and "wouldn't
+    // raise" for ~0.5 s (user: "still occasionally… won't raise my leg").
+    // R1 + stick pressed together (within CARRY_STICK_T) still counts; running
+    // into R1 (a glide) is left as it was.
+    {
+      this.stickHeld ??= { L: 0, R: 0 }; this.stickCarried ??= { L: false, R: false };
+      const phys = { L: layer === 'body' ? Math.hypot(s.rx, s.ry) : Math.hypot(s.lx, s.ly), R: layer === 'body' ? Math.hypot(s.lx, s.ly) : Math.hypot(s.rx, s.ry) };
+      for (const leg of ['L', 'R']) {
+        if (layer === 'legs' && this.layer !== 'legs' && !this.glide && phys[leg] > 0.2 && this.stickHeld[leg] > CARRY_STICK_T) this.stickCarried[leg] = true;
+        if (phys[leg] < 0.2 || layer !== 'legs') this.stickCarried[leg] = false;
+        this.stickHeld[leg] = phys[leg] > 0.2 ? this.stickHeld[leg] + this.realDt(dt) : 0;
+      }
+      // (only when the other stick is pushed too - on its own, a held stick (moving
+      // left, then R1 with it still left) is that leg's command as usual)
+      const C = this.stickCarried;
+      if (layer === 'legs' && C.L && !C.R && phys.R > 0.2) s = { ...s, lx: 0, ly: 0 };
+      else if (layer === 'legs' && C.R && !C.L && phys.L > 0.2) s = { ...s, rx: 0, ry: 0 };
+    }
     if (layer === 'walk' || this.inJump) this.glide = null;
     // Running on with L1: the lean stick works like MOVE's (screen directions),
     // so "stick the way you're running" = lean that way whichever way you face.
