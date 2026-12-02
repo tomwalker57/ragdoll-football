@@ -9,6 +9,7 @@ import { ATTRIBUTES } from './attributes.js';
 import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS, OLD_LEVEL_ORDER } from './deliveries.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
+import { Defender } from './defender.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -114,6 +115,7 @@ let venue;   // { stadium, training } groups (scenery.js)
 // ---------- ball ----------
 const ball = new Ball(RAPIER, world, scene);
 const keeper = new Keeper(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
+const defender = new Defender(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });   // (levels 11+)
 const sound = new Sound();
 const ach = new Achievements();
 let instant = null;   // instant replay after a goal: { start, goalAt, t, quiet } waiting, then + rp playing
@@ -150,6 +152,7 @@ function ballToFeet() {
   deliveries.attempt = null; // free play: goals always count
   launchIn = -1; sv.skip = 2;
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
+  defender.setup(null);
   instant = null;
   newSequence(); // (a saved replay starts from here at the earliest)
   seqWaiting = false; seqFeet = true;
@@ -165,6 +168,7 @@ function crossIn(delay = 0) {
   player.reset(at);
   controller.reset();
   keeper.reset();
+  defender.setup(deliveries.situation.defender, settings.difficulty);   // (levels 11+: a defender)
   controller.heading = at.yaw ?? 0;
   movement.momentum = 0; movement.amp = 0;
   deliveries.clear();
@@ -246,13 +250,15 @@ function starMiss(c, g) {
   if (c.air && t.feetY < AIR_FOOT_Y - 0.05) return 'a foot was on the grass';   // (feetY is the soles: foot body - 0.05)
   if (c.slide && !t.slide) return 'not sliding or diving';
   if (c.oneTouch && g.touches > 1) return `${g.touches} touches`;
+  if (c.minTouches && g.touches < c.minTouches) return 'first time - take a touch first';
+  if (c.noDefender && g.defended) return 'the defender got a touch';
   if (c.kmh && g.kmh < c.kmh) return `${Math.round(g.kmh)} km/h`;
   return '';
 }
 const starMet = (c, g) => !!c && !starMiss(c, g);
 function starsFor(at) {
   const [a, b] = deliveries.situation.stars ?? [];
-  const g = { touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6 };
+  const g = { touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6, defended: !!at?.defended };
   const A = starMet(a, g), B = A && starMet(b, g);
   return { n: 1 + (A ? 1 : 0) + (B ? 1 : 0), A, B: starMet(b, g), kmh: g.kmh, whyA: a ? starMiss(a, g) : '', whyB: b ? starMiss(b, g) : '' };
 }
@@ -308,7 +314,9 @@ function levelStep(dt) {
   if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
   const at = deliveries.attempt;
   if (!at || levelResult || at.done) {
-    if (resultIn > 0 && (resultIn -= dt) <= 0) showResult();
+    // (an instant replay coming: the result waits for it - it flashed up, went
+    // away for the replay and came back, user: "a bit disjointed")
+    if (resultIn > 0 && !instant && (resultIn -= dt) <= 0) showResult();
     return;
   }
   if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
@@ -324,6 +332,7 @@ function levelScored(n, got) {
   saveProgress();
   if (progress.stars.every((x) => x > 0)) earn('allLevels');
   earn({ 'Overhead kick': 'overhead', 'Jumping header': 'jumpingHeader', 'Scissor kick': 'scissor', 'Flying volley': 'flyingVolley' }[SITUATIONS[n - 1].name]);
+  if (SITUATIONS[n - 1].name === 'Take a touch' && got.n >= 2) earn('skinned');
   if (isHard()) earn('hardLevel');
   if (got.n === 3) earn('threeStars');
   if (progress.stars.every((x) => x === 3)) earn('allStars');
@@ -331,7 +340,11 @@ function levelScored(n, got) {
 }
 function missWhy(at) {
   return at?.late ? 'Too late - it has to go in first time'
-    : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
+    : at?.saved ? 'Saved by the keeper'
+    : at?.defended === 'blocked' ? (at.touched ? 'Blocked by the defender' : 'The defender got there first')
+    : at?.defended === 'tackled' ? 'The defender won the ball'
+    : at?.defended === 'headed' ? 'The defender headed it away'
+    : at && !at.touched ? 'Missed it' : 'No goal';
 }
 function showResult() {
   const at = deliveries.attempt, n = levelNo();
@@ -360,7 +373,7 @@ function showSuddenResult(at, n) {
     if (n >= 3 && isHard()) earn('hardHatTrick');
     if (n === SITUATIONS.length) { earn('perfectRun'); sudden.over = true; }
     levelResult = { scored: true, stars: 0,
-      title: n === SITUATIONS.length ? 'ALL TEN! SUDDEN DEATH BEATEN' : `${n} IN A ROW`,
+      title: n === SITUATIONS.length ? `ALL ${SITUATIONS.length}! SUDDEN DEATH BEATEN` : `${n} IN A ROW`,
       sub: n === SITUATIONS.length ? `you scored every level first time · ${DIFFICULTIES[d].name}` : `GOAL! next: level ${n + 1}, ${SITUATIONS[n].name} · best ${progress.sudden[d]}` };
   } else {
     sudden.over = true;
@@ -401,7 +414,8 @@ hints.deliveries = deliveries;
 
 // ---------- replays (replay.js): every goal is saved ----------
 // (object 0 must be the pelvis - the TV camera follows it)
-const replayObjects = [...Object.values(player.parts).map((p) => p.mesh), ball.mesh, ...keeper.meshes];
+// (the defender's last: older replays without him still play - see watchReplay)
+const replayObjects = [...Object.values(player.parts).map((p) => p.mesh), ball.mesh, ...keeper.meshes, ...defender.meshes];
 const BALL_INDEX = Object.keys(player.parts).length;
 const recorder = new Recorder(replayObjects, camera);
 const REPLAY_LEAD = 0.8;    // s before the ball is played in
@@ -513,7 +527,7 @@ function makeClip(start, end) {
   const clip = recorder.clip(frames + back);
   const data = clip.data.subarray(0, (clip.frames - back) * recorder.stride).slice();
   return { data, meta: { date: new Date().toISOString(), frames: clip.frames - back, stride: recorder.stride, objects: replayObjects.length,
-    ballIndex: BALL_INDEX, keeperOn: keeper.on, goalZ: GOAL_Z } };
+    ballIndex: BALL_INDEX, keeperOn: keeper.on, defenderOn: defender.on, goalZ: GOAL_Z } };
 }
 // ---------- WARM-UP (warmup.js): guided training on the training ground ----------
 const warmCone = makeCone(scene), warmHurdle = makeHurdle(scene);
@@ -535,6 +549,7 @@ function startWarmup(i = 0) {
   player.reset(); controller.reset(); keeper.reset();
   controller.heading = 0; movement.momentum = 0; movement.amp = 0;
   keeper.setLevel(0);           // (no keeper, and all the help, in training)
+  defender.setup(null);
   deliveries.easy = true;
   warm.start(i);
 }
@@ -702,12 +717,15 @@ function openReplays() { gameMode = 'replays'; replayDelArm = null; refreshRepla
 async function watchReplay(meta, makeVideo, data = null, back = 'replays') {
   data ??= await loadReplay(meta.id);
   replayBack = back;
-  if (!data || meta.objects !== replayObjects.length) { showToast("Can't play that one", 'it was saved by an older version'); return; }
-  replayPlayer = new ReplayPlayer({ meta, data }, replayObjects, camera);
+  // (saved before the defender existed: the same objects minus his)
+  const objs = meta.objects === replayObjects.length ? replayObjects : meta.objects === replayObjects.length - defender.meshes.length ? replayObjects.slice(0, meta.objects) : null;
+  if (!data || !objs) { showToast("Can't play that one", 'it was saved by an older version'); return; }
+  replayPlayer = new ReplayPlayer({ meta, data }, objs, camera);
   gameMode = 'replay';
   markersVis = deliveries.markers.map((m) => m.visible);
   deliveries.showMarkers(false);
   for (const m of keeper.meshes) m.visible = meta.keeperOn;
+  for (const m of defender.meshes) m.visible = !!meta.defenderOn;
   if (makeVideo) makeReplayVideo();
 }
 let replayBack = 'replays';   // where ○ goes from watching (My Replays or Records)
@@ -716,6 +734,8 @@ function stopWatching() {
   replayPlayer = null;
   if (markersVis) deliveries.markers.forEach((m, i) => { m.visible = markersVis[i]; });
   for (const m of keeper.meshes) m.visible = keeper.on;
+  for (const m of defender.meshes) m.visible = defender.on;
+  if (defender.on) defender.pose(false);   // (his meshes were posed by the replay)
 }
 function makeReplayVideo() {
   if (!videoType()) { showToast("Can't make videos here", 'this browser has no video recorder'); return; }
@@ -932,10 +952,16 @@ function physicsStep(s) {
   player.applyPose();
   keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
   keeper.step(STEP);
+  const dat = deliveries.attempt;
+  const dl = deliveries.live;   // (he reads the pass until it arrives, then goes for the ball itself)
+  defender.step(STEP, { t: dat ? dat.t : -1, touched: !!dat?.touched, aim: dl && dl.t < dl.T ? dl.target : null });
   const hear = !simulating && sound.ready;
   if (hear) soundBefore();
   world.step();
   if (hear) soundAfter();
+  // (the defender blocked / won it: the result panel says so, and it costs a star where a level asks)
+  if (defender.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
+  if (dat && defender.won && !dat.defended) dat.defended = defender.won;
   controller.postStep(); // (air kicks: keep the trunk steady)
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
@@ -1146,7 +1172,7 @@ function drawHud(s, dt) {
   starNextEl.style.display = ns >= 0 ? '' : 'none';
   if (ns >= 0) setText(starNextEl, ns === 3 ? 'all three stars ✓' : `${'★'.repeat(ns + 1)} next: ${nextStar(SITUATIONS[progress.level - 1], ns)}`);
   setText(menuStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3} · pick any level you've unlocked`);
-  setText(menuSuddenEl, sbest ? `best: ${sbest} in a row (${DIFFICULTIES[settings.difficulty].name}) · miss once and you're out` : "levels 1-10, one go each - miss and you're out");
+  setText(menuSuddenEl, sbest ? `best: ${sbest} in a row (${DIFFICULTIES[settings.difficulty].name}) · miss once and you're out` : `every level in order, one go each - miss and you're out`);
   // the LEVELS page
   levelselEl.classList.toggle('off', gameMode !== 'levelsel');
   document.body.classList.toggle('levelsel', gameMode === 'levelsel');
@@ -1247,7 +1273,19 @@ const CAM_AUTO_WIDE = 5;      // m: a ball played in from at least this far to t
 let camYawNow = 0, camAuto = 0, camAutoSide = null;
 const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, and how fast it comes back
 let kickRushK = 0;
-
+const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
+let inputRush = 0, prevIn = null;
+function inputActivity(s, dt) {
+  const p = prevIn;
+  if (p) {
+    const tr = (a, b) => (a > 0.3 && b <= 0.3) || (a < 0.15 && b >= 0.3);   // a trigger pressed or let go
+    const press = (s.jump && !p.jump) || (s.legs && !p.legs) || (s.body && !p.body) || tr(s.l2, p.l2) || tr(s.r2, p.r2);
+    const flick = Math.max(Math.hypot(s.lx - p.lx, s.ly - p.ly), Math.hypot(s.rx - p.rx, s.ry - p.ry)) / Math.max(dt, 1e-3) > FLICK_RATE;
+    if (press || flick) inputRush = INPUT_RUSH;
+  }
+  prevIn = { jump: s.jump, legs: s.legs, body: s.body, l2: s.l2, r2: s.r2, lx: s.lx, ly: s.ly, rx: s.rx, ry: s.ry };
+  inputRush = Math.max(0, inputRush - dt);
+}
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
   // slower game speed = fewer physics steps per real second (x automatic
@@ -1255,12 +1293,18 @@ function frame() {
   // (a kick being struck lifts the slow-mo for that moment - the leg's whip
   // takes ~0.1 s of game time, which deep slow-mo stretched to ~0.5 s real:
   // a quick press has to be a quick kick, user)
-  kickRushK = controller.kickRush ? Math.min(1, kickRushK + dt * RUSH_IN) : Math.max(0, kickRushK - dt * RUSH_OUT);
+  // (user: "a bit of lag when I'm in the air and flipping and quickly pressing
+  // lots of buttons": any fresh press / quick flick of a stick also lifts most
+  // of the slow-mo for a moment - INPUT_RUSH_K, not all: it's still there to
+  // help you time things)
+  const rushTo = controller.kickRush ? 1 : inputRush > 0 ? INPUT_RUSH_K : 0;
+  kickRushK = rushTo > kickRushK ? Math.min(rushTo, kickRushK + dt * RUSH_IN) : Math.max(rushTo, kickRushK - dt * RUSH_OUT);
   const slow = THREE.MathUtils.lerp(deliveries.slowmo, 1, kickRushK);
   acc += dt * gameSpeed() * slow;
   controller.timeScale = gameSpeed() * slow;
 
   const s = input.read();
+  inputActivity(s, dt);
   // (replays: the free camera takes the sticks as they are - screen-relative)
   if (gameMode === 'replay' && replayPlayer) replayPlayer.steer(s, dt);
   // Camera orbit: hold R3 and move the right stick to swing the camera round
@@ -1483,7 +1527,7 @@ function blankInput() {
 }
 window.game = {
   camera, scene, camView: null,
-  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS,
+  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS, defender,
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },

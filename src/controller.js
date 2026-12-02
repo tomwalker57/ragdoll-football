@@ -124,6 +124,8 @@ const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its s
 const KNEE_CLEAR_AIR_HOLD = 0.06; // s: in the air the clearance may hold a firing knee back at most this long
 const PLANTED_HEAD = 1.3;       // m: the planted-foot rule only applies standing (head above this)
 const LEGS_RUSH_RATE = 2;     // stick units / real s: an R1 leg moving this fast lifts the slow-mo too (kickRush)...
+const LEGS_RUSH_MAX = 1.0;    // ...or until the pushed leg's foot is LEGS_RUSH_FOOT_UP high, at most this long (real s)
+const LEGS_RUSH_FOOT_UP = 0.4; // m
 const LEGS_RUSH_HOLD = 0.45;  // ...for this long (real s) after - the whole raise (~0.1 s game), not just while the stick moves
 const KICK_RUSH = 0.12;         // s of game time after a kick fires that slow-mo lifts for (main.js, kickRush)
 const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to straight without scraping, it stays folded
@@ -415,6 +417,7 @@ export class BodyController {
     const t = Math.min(1, (dt * 14) / Math.max(0.3, this.timeScale ?? 1));
     this.lastDt = dt;
     if (this.legRush > 0) this.legRush -= this.realDt(dt);   // (real time: see kickRush)
+    if (this.legRushMax > 0) this.legRushMax -= this.realDt(dt);
     // MOVE ('walk') is the default; hold R1 for LEGS, L1 for BODY. L1 wins if
     // both are held, so you can set a leg with R1 and then lean / spin with L1.
     // (a LEGS kick under way - trigger squeezed with R1, or its strike still
@@ -1603,7 +1606,10 @@ export class BodyController {
           pitch: clamp(this.airSpin.pitch + da.y * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
           roll: clamp(this.airSpin.roll + da.x * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
         };
-        P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt));
+        // (it answers the stick in near-real time: at 50% game speed it took twice
+        // as long to pick up a new push - user: "lag in the air when flipping and
+        // quickly pressing lots of buttons". The rates themselves are unchanged.)
+        P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1))));
       } else if (layer === 'walk' && this.inJump && !this.airMoved) {
         // (not after moving in the air: the rotation you built keeps going)
         // No L1 = no rotation: a plain (running) jump just keeps you upright,
@@ -2455,7 +2461,17 @@ export class BodyController {
     // out took ~4x as long in real time - "incredibly unresponsive", user)
     // (it used to last only while the stick moved, ~0.18 s real: the rest of the
     // raise played in deep slow-mo - near the ball 'it takes like a second', user)
-    if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) { this.legRush = LEGS_RUSH_HOLD; return true; }
+    if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) { this.legRush = LEGS_RUSH_HOLD; this.legRushMax = LEGS_RUSH_MAX; return true; }
+    // (...and on until the pushed leg's foot is really up - a stick pressed a
+    // moment before / after R1 took ~0.2 s of game time to lift, longer than the
+    // fixed hold, and the end of it played in slow-mo: user "quick press of R1
+    // and right stick right are sometimes still slow")
+    if (this.layer === 'legs' && this.legRushMax > 0) {
+      for (const leg of ['L', 'R']) {
+        const sw = this.legSwing?.[leg];
+        if (sw?.fresh && sw.mag > 0.5 && this.player.parts['foot' + leg].body.translation().y < LEGS_RUSH_FOOT_UP) return true;
+      }
+    }
     if (this.layer === 'legs' && this.legRush > 0) return true;
     // (user: "sometimes reactions are still slow to my button presses" - near the
     // ball the slow-mo stretched a header flick and a jump's take-off to ~1 s real;

@@ -239,25 +239,34 @@ export function playerParts(k = PLAYER_KIT) {
 export const KEEPER_KIT = { shirt: 0xc9e83a, trim: 0x1d1d1d, shorts: 0x1d1d1d, socks: 0xc9e83a, boots: 0xf2f2f2, bootAccent: 0x2a5bd7, skin: 0xc68642, hair: 0x111111, glove: 0xf4f4f4, gloveAccent: 0x2a5bd7, number: 1 };
 
 // Body group: origin = the torso capsule's centre (hips ~ at 0, he faces +Z)
-export function keeperBody(k = KEEPER_KIT) {
-  const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.7), shorts = fabric(k.shorts, 0.8), socks = fabric(k.socks, 0.85), trim = fabric(k.trim, 0.7);
+// One leg (origin = the hip, the boot ~0.93 m down -Y, toes towards +Z):
+// thigh with quad + kneecap, shorts leg, sock with calf, boot
+export function kitLeg(k = KEEPER_KIT) {
+  const skin = skinMat(k.skin), shorts = fabric(k.shorts, 0.8), socks = fabric(k.socks, 0.85);
+  const leg = new THREE.Group();
+  leg.add(mesh(limb(0.058, 0.09, -0.52, -0.05, 0.016, 0.62), skin));
+  const quad = mesh(new THREE.SphereGeometry(0.068, 14, 10), skin, 0, -0.33, 0.026);
+  quad.scale.set(0.95, 1.8, 0.75); leg.add(quad);
+  leg.add(mesh(new THREE.SphereGeometry(0.047, 12, 10), skin, 0, -0.5, 0.014));
+  leg.add(mesh(limb(0.05, 0.054, -0.62, -0.46), skin));
+  leg.add(mesh(limb(0.092, 0.1, -0.3, -0.02), shorts));
+  leg.add(mesh(limb(0.038, 0.056, -0.93, -0.55, 0.016, 0.66), socks));
+  const calf = mesh(new THREE.SphereGeometry(0.046, 12, 10), socks, 0, -0.68, -0.018);
+  calf.scale.set(0.95, 1.7, 0.85); leg.add(calf);
+  const b = boot(k.boots, k.bootAccent);
+  b.rotation.y = Math.PI; // toes towards +Z
+  b.position.set(0, -0.93, 0.03);
+  leg.add(b);
+  return leg;
+}
+
+// noLegs: the defender's legs are separate objects (they splay out to block)
+export function keeperBody(k = KEEPER_KIT, noLegs = false) {
+  const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.7), shorts = fabric(k.shorts, 0.8), trim = fabric(k.trim, 0.7);
   const g = new THREE.Group();
-  // legs: a slight ready stance, feet apart (thigh with quad + kneecap, sock with calf)
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.add(mesh(limb(0.058, 0.09, -0.52, -0.05, 0.016, 0.62), skin));
-    const quad = mesh(new THREE.SphereGeometry(0.068, 14, 10), skin, 0, -0.33, 0.026);
-    quad.scale.set(0.95, 1.8, 0.75); leg.add(quad);
-    leg.add(mesh(new THREE.SphereGeometry(0.047, 12, 10), skin, 0, -0.5, 0.014));
-    leg.add(mesh(limb(0.05, 0.054, -0.62, -0.46), skin));
-    leg.add(mesh(limb(0.092, 0.1, -0.3, -0.02), shorts));
-    leg.add(mesh(limb(0.038, 0.056, -0.93, -0.55, 0.016, 0.66), socks));
-    const calf = mesh(new THREE.SphereGeometry(0.046, 12, 10), socks, 0, -0.68, -0.018);
-    calf.scale.set(0.95, 1.7, 0.85); leg.add(calf);
-    const b = boot(k.boots, k.bootAccent);
-    b.rotation.y = Math.PI; // toes towards +Z
-    b.position.set(0, -0.93, 0.03);
-    leg.add(b);
+  // legs: a slight ready stance, feet apart
+  for (const s of noLegs ? [] : [-1, 1]) {
+    const leg = kitLeg(k);
     leg.position.x = s * 0.11;
     leg.rotation.z = s * 0.11; // feet apart, ready to move
     g.add(leg);
@@ -318,5 +327,23 @@ export function keeperArm(k = KEEPER_KIT) {
   g.add(thumb);
   const stripe = mesh(new THREE.BoxGeometry(0.15, 0.022, 0.045), accent, 0, 0.38, -0.022);
   g.add(stripe);
+  return g;
+}
+
+// ---------- the defender (kinematic, see defender.js): an original kit, short sleeves ----------
+export const DEFENDER_KIT = { shirt: 0xb3262e, trim: 0xffffff, shorts: 0xffffff, socks: 0xb3262e, boots: 0x1b1b1b, bootAccent: 0xffd23a, skin: 0x8d5524, hair: 0x1a1a1a, number: 5 };
+// Arm group like keeperArm (origin = the capsule's centre, shoulder at -0.33,
+// hand at +0.31) but a short sleeve, bare forearm and a hand
+export function defenderArm(k = DEFENDER_KIT) {
+  const shirt = fabric(k.shirt, 0.7), skin = skinMat(k.skin);
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.SphereGeometry(0.066, 16, 12), shirt, 0, -0.33, 0));
+  g.add(mesh(limb(0.066, 0.058, -0.32, -0.12), shirt));                     // sleeve
+  g.add(mesh(limb(0.042, 0.052, -0.2, 0.0, 0.006, 0.4), skin));             // upper arm
+  g.add(mesh(new THREE.SphereGeometry(0.042, 12, 10), skin, 0, -0.01, 0));  // elbow
+  g.add(mesh(limb(0.032, 0.042, -0.02, 0.24, 0.006, 0.3), skin));           // forearm
+  const hand = handGroup(skin, 1.05);
+  hand.rotation.z = Math.PI; hand.position.y = 0.3;
+  g.add(hand);
   return g;
 }

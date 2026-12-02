@@ -77,6 +77,40 @@ export const SITUATIONS = [
     player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 1.0, z: -6 }, T: 1.25,
     stars: [{ part: 'foot', noBounce: true, air: true, text: 'a volley, feet off the grass' }, { kmh: 60, text: '60 km/h or more' }],
   },
+  // ---- 11-15: a defender (defender.js, user: "a defender who could challenge
+  // you for the ball and try to block your shots"). ground = rolled along the
+  // grass; window = s after the arrival to score in (default SCORE_WINDOW);
+  // defender: { mode, at, to, go, gap, range, speed, acc, react, reach } ----
+  {
+    name: 'Beat the block', desc: 'rolled across the edge of the box, a defender steps across to block - hit it first time, hard, past him',
+    player: { x: -1, z: 4 }, start: { x: 9, y: BALL_R, z: 2 }, target: { x: 0.2, y: BALL_R, z: 3 }, T: 1.6, ground: true,
+    defender: { mode: 'block', at: { x: -0.3, z: -1.5 }, gap: 4.5, range: 2.5, speed: 3, react: 0.3, reach: 0.9 },
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 70, text: '70 km/h or more' }],
+  },
+  {
+    name: 'Take a touch', desc: 'played to your feet, a defender charges out - first time and he blocks it: take a touch past him, then shoot',
+    player: { x: 0, z: 3.2 }, start: { x: -7, y: BALL_R, z: 7 }, target: { x: 0.3, y: BALL_R, z: 2.4 }, T: 1.8, ground: true, window: 5,
+    defender: { mode: 'press', at: { x: 0.5, z: -3.5 }, go: 0.5, gap: 1.3, speed: 4, acc: 7, react: 0.3, reach: 1.0 },
+    stars: [{ minTouches: 2, noDefender: true, text: 'a touch past him - he never touches it' }, { kmh: 60, text: '60 km/h or more' }],
+  },
+  {
+    name: 'Near post', desc: 'low cross, a defender racing you to it - attack the near post and get there before him',
+    player: { x: 0.5, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 1.2, y: 0.3, z: -6.8 }, T: 1.45,
+    defender: { mode: 'intercept', at: { x: -2.5, z: -8.5 }, to: { x: -0.1, z: -6.5 }, go: 0.2, gap: 1.5, range: 3, speed: 3.4, react: 0.3, reach: 1.0 },
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 40, text: '40 km/h or more' }],
+  },
+  {
+    name: 'Header under pressure', desc: 'cross from the left, a defender jumping with you - get there first and head it before he does',
+    player: { x: -1.2, z: -3.8 }, start: { x: -15, y: 0.3, z: -8.5 }, target: { x: 0.3, y: 2.0, z: -6.2 }, T: 1.3,
+    defender: { mode: 'jump', at: { x: 1.2, z: -6.3 }, gap: 2, range: 2, speed: 3, react: 0.3, reach: 0.9 },
+    stars: [{ part: 'head', air: true, text: 'a header, feet off the grass' }, { kmh: 40, text: '40 km/h or more' }],
+  },
+  {
+    name: 'Volley past him', desc: 'lofted in from behind, a defender closing you down - volley it first time, past him',
+    player: { x: 1.2, z: -1.5 }, start: { x: -10, y: 0.3, z: 8 }, target: { x: 0.3, y: 0.8, z: -4 }, T: 1.8,
+    defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.8, speed: 3.6, react: 0.3, reach: 1.0 },
+    stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
+  },
 ];
 // the order levels used to be in (main.js moves saved stars across by name)
 export const OLD_LEVEL_ORDER = ['Low cross', 'Header', 'Side volley', 'Overhead kick', 'Diving header', 'Knock-down', 'Edge of the box', 'Jumping header', 'Scissor kick', 'Flying volley'];
@@ -96,6 +130,7 @@ const HEADER_KEEP = 0.6;     // easy mode: a header keeps at least this much of 
 const VOLLEY_AIM = 0.4;      // easy mode: a volley's direction is bent this fraction of the way to goal...
 const VOLLEY_PITCH = 0.6;    // ...and its climb this fraction (knee-extension volleys fly up - real ones are kept down by technique)
 const VOLLEY_AIM_HEIGHT = 1.2;
+const ROLL_DRAG = 0.19;      // a ball rolled along the grass slows at about this rate (1/s, measured)
 const GHOST_NEAR = 0.25;     // m: the ghost ball is fully green when part of you is this close to it...
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
 const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
@@ -109,6 +144,17 @@ const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.
 function launchVelocity(dp, T) {
   const k = BALL_DRAG, f = (1 - Math.exp(-k * T)) / k;
   return { x: dp.x / f, y: (dp.y + (G * T) / k) / f - G / k, z: dp.z / f };
+}
+// A ball rolled along the grass (it slows a bit faster than in the air)
+function rollVelocity(dp, T) {
+  const f = (1 - Math.exp(-ROLL_DRAG * T)) / ROLL_DRAG;
+  return { x: dp.x / f, y: 0, z: dp.z / f };
+}
+// where a delivery should be t s after it was played in (in the air or rolled)
+function posAt(d, t) {
+  if (!d.ground) return flightPos(d.p0, d.v0, t);
+  const e = (1 - Math.exp(-ROLL_DRAG * t)) / ROLL_DRAG;
+  return { x: d.p0.x + d.v0.x * e, y: BALL_R, z: d.p0.z + d.v0.z * e };
 }
 // Ball position t seconds after launch (same model)
 function flightPos(p0, v0, t) {
@@ -178,12 +224,17 @@ export class Deliveries {
   launch() {
     const sit = this.situation;
     const target = { ...sit.target }, p0 = { ...sit.start };
-    const v0 = launchVelocity({ x: target.x - p0.x, y: target.y - p0.y, z: target.z - p0.z }, sit.T);
+    const ground = !!sit.ground;
+    const dp = { x: target.x - p0.x, y: target.y - p0.y, z: target.z - p0.z };
+    const v0 = ground ? rollVelocity(dp, sit.T) : launchVelocity(dp, sit.T);
     this.ball.place(p0.x, p0.y, p0.z, v0);
-    this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false };
+    // (rolled: already rolling, not skidding - a skid would lose pace)
+    if (ground) this.ball.body.setAngvel({ x: v0.z / BALL_R, y: 0, z: -v0.x / BALL_R }, true);
+    this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false, ground };
     // the goal only counts if it's in within SCORE_WINDOW s of the ball's arrival
-    // (first time finishes - no controlling it and walking it in)
-    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false, touches: 0 };
+    // (first time finishes - no controlling it and walking it in; some levels
+    // give longer, `window`: take a touch first)
+    this.attempt = { t: 0, deadline: sit.T + (sit.window ?? SCORE_WINDOW), expired: false, scored: false, touches: 0 };
 
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)
@@ -193,8 +244,10 @@ export class Deliveries {
     let pos = { ...p0 }, vel = { ...v0 };
     const dt = 1 / 60, k = BALL_DRAG;
     for (let t = 0, bounces = 0; t <= sit.T + 4 && bounces <= LINE_BOUNCES; t += dt) {
+      if (ground) pos = posAt(this.live, t);
       pts.push(new THREE.Vector3(pos.x, pos.y, pos.z));
       this.path.push({ t, x: pos.x, y: pos.y, z: pos.z });
+      if (ground) { if (t > sit.T + 1.2) break; continue; }
       vel = { x: vel.x * Math.exp(-k * dt), y: vel.y * Math.exp(-k * dt) - G * dt, z: vel.z * Math.exp(-k * dt) };
       pos = { x: pos.x + vel.x * dt, y: pos.y + vel.y * dt, z: pos.z + vel.z * dt };
       if (pos.y < BALL_R && vel.y < 0) {
@@ -259,7 +312,11 @@ export class Deliveries {
       const sp = this.ball.speed;
       if (!d.touched) {
         let touch = false;
-        if (!d.bounced) {
+        if (d.ground) {
+          // (rolled: off its line along the grass = touched)
+          const p = posAt(d, d.t);
+          if (Math.hypot(b.x - p.x, b.z - p.z) > TOUCH_TOLERANCE * 1.5 || b.y > BALL_R + 0.15) touch = true;
+        } else if (!d.bounced) {
           const p = flightPos(d.p0, d.v0, d.t);
           if (b.y < BALL_R + 0.02 && Math.hypot(b.x - p.x, b.z - p.z) < TOUCH_TOLERANCE * 2) {
             d.bounced = true; // hit the grass (a knock-down is meant to): keep going (line stays)
