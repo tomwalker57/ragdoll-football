@@ -233,6 +233,7 @@ const WARMUP_KEY = 'ragdollFootball.warmupDone';
 let menuSel = localStorage.getItem(WARMUP_KEY) ? 1 : 0;   // new players start on the WARM-UP
 let levelResult = null;    // levels: { scored, title, sub } once an attempt is over
 let resultIn = -1;
+let resultAfterInstant = false;   // (an instant replay held the result back: show it the moment the replay ends)
 let freeGoalAt = -1, freeStill = 0;
 let lastMode = null;       // the mode the menu was opened from
 // Stars for a goal: 1, 2 with the level's first requirement, 3 with both.
@@ -284,7 +285,7 @@ const starReqs = (sit) =>(sit.stars ? `★★ ${sit.stars[0].text} · ★★★ 
 // put a level's ball in (levels and sudden death)
 function playLevel(n, toast = true) {
   deliveries.index = n - 1;
-  levelResult = null; resultIn = -1;
+  levelResult = null; resultIn = -1; resultAfterInstant = false;
   applyDifficulty(); ball.mesh.visible = true;   // (after the warm-up: no keeper / help there)
   crossIn(LEVEL_READY);
   const sit = deliveries.situation;
@@ -316,7 +317,11 @@ function levelStep(dt) {
   if (!at || levelResult || at.done) {
     // (an instant replay coming: the result waits for it - it flashed up, went
     // away for the replay and came back, user: "a bit disjointed")
-    if (resultIn > 0 && !instant && (resultIn -= dt) <= 0) showResult();
+    // (...and once it's over the result comes up straight away - the rest of
+    // the countdown after the replay was a pointless ~1 s pause, user)
+    if (resultIn > 0 && instant) resultAfterInstant = true;
+    else if (resultIn > 0 && resultAfterInstant) { resultAfterInstant = false; resultIn = -1; showResult(); }
+    else if (resultIn > 0 && !instant && (resultIn -= dt) <= 0) showResult();
     return;
   }
   if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }

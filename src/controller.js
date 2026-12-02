@@ -114,6 +114,7 @@ const SIDE_RISE = 0.3;        // rad: a full side volley's leg rises this much a
 const SWIVEL_YAW = 0.7;       // rad the hips turn with a full side volley (right leg: he turns left)
 const SWIVEL_LEAN = 0.35;     // rad the body leans away from a full side volley
 const SWIVEL_RETURN = 3;      // 1/s: how quickly the swivel eases back afterwards
+const SWIVEL_BACK_RATE = 1.2;  // rad/s: once both feet are down and the legs are free, he turns back from a side volley's swivel to the facing you had
 const SIDE_KNEE_AT = 0.5;    // side volley: the knee whips straight this far through the sweep
 const LATCH_RECENT = 0.25;   // real s: a leg stick let go this recently before a trigger press still sets where the kick starts
 const THROUGH_AIR_HIP = 0.6; // in the air the drive is softer (less reaction on the trunk)
@@ -373,7 +374,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.swivelBack = 0; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -409,11 +410,25 @@ export class BodyController {
     // (the turn is kept: you end up facing the way the volley turned you -
     // turning back on one foot with the leg still out toppled him)
     if (this.kickSwivel && !this.kickSwivel.fresh) {
-      if (this.kickSwivel.yaw) { this.heading += this.kickSwivel.yaw; this.kickSwivel.yaw = 0; }
+      if (this.kickSwivel.yaw) { this.heading += this.kickSwivel.yaw; this.swivelBack = (this.swivelBack ?? 0) + this.kickSwivel.yaw; this.kickSwivel.yaw = 0; }
       this.kickSwivel.lean *= Math.max(0, 1 - SWIVEL_RETURN * dt);
       if (Math.abs(this.kickSwivel.lean) < 0.01) this.kickSwivel = null;
     }
     if (this.kickSwivel) this.kickSwivel.fresh = false;
+    // ...but only while that leg is still up / out: once the legs are free and
+    // he's on the grass he turns back to the way you had him facing (user: "he's
+    // started sometimes turning to the right even when I don't touch the right
+    // stick" - every side volley left him ~40 deg round). Pointing the right
+    // stick (MOVE) chooses a new facing instead.
+    if (this.swivelBack) {
+      const legsBusy = (s.legs && (Math.hypot(s.lx, s.ly) > 0.3 || Math.hypot(s.rx, s.ry) > 0.3)) || s.l2 > 0.1 || s.r2 > 0.1
+        || this.kickSwivel || ['L', 'R'].some((l) => this.snap?.[l]?.time > 0);
+      if (!s.legs && !s.body && Math.hypot(s.rx, s.ry) > 0.5) this.swivelBack = 0;
+      else if (!legsBusy && !P.airborne && !this.inJump && !this.down && !this.dive && !this.slide && P.groundedFeet().length === 2) {
+        const d = Math.sign(this.swivelBack) * Math.min(Math.abs(this.swivelBack), SWIVEL_BACK_RATE * dt);
+        this.heading -= d; this.swivelBack -= d;
+      }
+    }
     // how quickly pose targets follow the sticks - in REAL time, so at a slow
     // game speed / slow-mo the legs still answer the stick promptly
     // (timeScale = game seconds per real second, set by main.js)
