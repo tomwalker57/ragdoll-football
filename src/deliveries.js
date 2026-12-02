@@ -23,6 +23,18 @@ export const SITUATIONS = [
   // part head / foot (or shin), air = both feet off the grass, noBounce = it
   // hadn't bounced, slide = sliding / diving, oneTouch = your only touch, kmh =
   // shot speed.
+  // (user: "there should probably be one or two easy levels at the start" - two
+  // rolled balls, plenty of time, before the first cross)
+  {
+    name: 'Tap-in', desc: 'rolled gently across the six-yard box - get to it and put it in',
+    player: { x: -0.8, z: -4.5 }, start: { x: 7, y: BALL_R, z: -7 }, target: { x: 0.3, y: BALL_R, z: -6.2 }, T: 1.9, ground: true,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 30, text: '30 km/h or more' }],
+  },
+  {
+    name: 'Penalty spot', desc: 'rolled across to the penalty spot - pick your corner',
+    player: { x: 0, z: 0.8 }, start: { x: -7, y: BALL_R, z: 1.5 }, target: { x: 0, y: BALL_R, z: -0.2 }, T: 2.0, ground: true, window: 4,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 60, text: '60 km/h or more' }],
+  },
   {
     name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,

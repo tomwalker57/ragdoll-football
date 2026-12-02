@@ -320,7 +320,21 @@ function levelStep(dt) {
     return;
   }
   if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
-  if (at.expired) { at.done = true; resultIn = 0.3; } // (at.t stops counting once expired)
+  if (at.expired) { at.done = true; resultIn = 0.3; return; } // (at.t stops counting once expired)
+  // (user: sudden death needs a quicker restart) - a go that's clearly over ends
+  // there: the defender has cleared it, the keeper saved it, or it's gone wide /
+  // over - no waiting out the clock
+  const dead = deadReason(at);
+  at.deadFor = dead ? (at.deadFor ?? 0) + dt : 0;
+  if (at.deadFor > DEAD_WAIT) { at.done = true; at.why = dead; resultIn = 0.3; }
+}
+const DEAD_WAIT = 0.7;   // s a go has been clearly over before it ends
+function deadReason(at) {
+  if (at.defended === 'tackled' || at.defended === 'headed') return at.defended;
+  if (at.saved) return 'saved';
+  const b = ball.pos;
+  if (b.z < GOAL_Z - 0.3 && goalCooldown === 0 && (Math.abs(b.x) > GOAL_HALF_W || b.y > GOAL_H)) return b.y > GOAL_H && Math.abs(b.x) < GOAL_HALF_W + 1 ? 'over' : 'wide';
+  return '';
 }
 const isHard = () => settings.difficulty === DIFFICULTIES.length - 1;
 // a goal in a level (also in sudden death): unlock the next, keep the best stars
@@ -344,6 +358,8 @@ function missWhy(at) {
     : at?.defended === 'blocked' ? (at.touched ? 'Blocked by the defender' : 'The defender got there first')
     : at?.defended === 'tackled' ? 'The defender won the ball'
     : at?.defended === 'headed' ? 'The defender headed it away'
+    : at?.why === 'wide' && at.touched ? 'Wide'
+    : at?.why === 'over' && at.touched ? 'Over the bar'
     : at && !at.touched ? 'Missed it' : 'No goal';
 }
 function showResult() {
@@ -535,6 +551,7 @@ const warm = new WarmUp({
   player, controller, ball, deliveries, raw: null,
   goals: () => goals,
   touchPart: () => ballTouchesPlayer(),
+  cue: () => cueState,
   showCone: (at) => { warmCone.position.set(at.x, 0, at.z); warmCone.visible = true; },
   hideCone: () => { warmCone.visible = false; },
   showHurdle: (at, h) => warmHurdle.show(at, h),
@@ -1130,7 +1147,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '↓ pick · ← play · → ball');
   } else if (gameMode === 'sudden') {
     setText(deliveryEl, `${sudden.level}. ${SITUATIONS[sudden.level - 1].name}`);
-    setText(deliveryKeyEl, 'one go');
+    setText(deliveryKeyEl, 'one go · □ restart');
   } else {
     setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
     setText(deliveryKeyEl, canNext() ? '□ again · ○ next' : '□ go again');
@@ -1243,7 +1260,7 @@ function drawHud(s, dt) {
     setText(levelT, lr.title); setText(levelS, lr.sub);
     if (levelRowsShown !== (lr.html ?? '')) { levelRowsShown = lr.html ?? ''; levelRows.innerHTML = levelRowsShown; }
     setText(levelK, gameMode === 'sudden'
-      ? (sudden.over ? '□ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
+      ? (sudden.over ? 'X / □ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
       : (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay · Options → LEVELS for the list');
   }
   setText(easyEl, DIFFICULTIES[settings.difficulty].name);
@@ -1279,6 +1296,8 @@ const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, an
 let kickRushK = 0;
 const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
 let inputRush = 0, prevIn = null;
+const STRIKE_SPEED_LIFT = 0.5;   // of the way from the game speed to 100% while striking
+let strikeK = 0;
 function inputActivity(s, dt) {
   const p = prevIn;
   if (p) {
@@ -1304,8 +1323,12 @@ function frame() {
   const rushTo = controller.kickRush ? 1 : inputRush > 0 ? INPUT_RUSH_K : 0;
   kickRushK = rushTo > kickRushK ? Math.min(rushTo, kickRushK + dt * RUSH_IN) : Math.max(rushTo, kickRushK - dt * RUSH_OUT);
   const slow = THREE.MathUtils.lerp(deliveries.slowmo, 1, kickRushK);
-  acc += dt * gameSpeed() * slow;
-  controller.timeScale = gameSpeed() * slow;
+  // (while a kick is being struck the game speed itself comes up part of the way too:
+  // STRIKE_SPEED_LIFT - at 50% speed a 0.2 s sweep was 0.4 s real at best)
+  strikeK = controller.strikeRush ? Math.min(1, strikeK + dt * RUSH_IN) : Math.max(0, strikeK - dt * RUSH_OUT * 2);
+  const speedNow = THREE.MathUtils.lerp(gameSpeed(), 1, STRIKE_SPEED_LIFT * strikeK);
+  acc += dt * speedNow * slow;
+  controller.timeScale = speedNow * slow;
 
   const s = input.read();
   inputActivity(s, dt);
@@ -1421,7 +1444,10 @@ function frame() {
     // one go at each: ○ / → on to the next after a goal, □ from the top once out
     if (s.pressed.dUp) saveLastReplay();
     if (levelResult && levelResult.scored && !sudden.over && (s.pressed.ballFeet || s.pressed.dRight)) { sudden.level++; playLevel(sudden.level); }
-    else if (sudden.over && levelResult && s.pressed.cross) startSudden();
+    // (user: "needs a quicker way to restart") □ starts again from level 1 any
+    // time except straight after a goal; once out, X does too
+    else if (s.pressed.cross && (sudden.over || !levelResult)) startSudden();
+    else if (sudden.over && levelResult && s.pressed.confirm) startSudden();
   } else {
     if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in

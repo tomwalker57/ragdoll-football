@@ -22,8 +22,10 @@
 import * as THREE from 'three';
 import { keeperBody, kitLeg, defenderArm, DEFENDER_KIT } from './looks.js';
 
-// his own group: member 4, meets only world members (ball, grass, goal) - not the ragdoll
-const GROUP_DEFENDER = (0x0004 << 16) | 0x0001;
+// (user: "it would be funny if he knocks you over") a world member, so he meets the
+// ball AND your ragdoll - he's kinematic, so running / sliding into you shoves you over.
+// (+ member 4 to tell him apart; filter: world + ragdoll)
+const GROUP_DEFENDER = ((0x0001 | 0x0004) << 16) | 0x0003;
 const G = 9.81;
 const STAND_Y = 0.97;        // torso capsule centre standing (boots on the grass)
 const TORSO_HALF = 0.45, TORSO_R = 0.21, HEAD_UP = 0.85, HEAD_R = 0.12;
@@ -68,6 +70,7 @@ const SLIDE_AFTER = 0.6;     // ...once he's been closing you down this long (s,
 const SLIDE_BLOCK_EXTRA = 1.2;   // m beyond his standing reach a shot can be slid at...
 const SLIDE_GET_DOWN = 0.2;  // ...if it gets to him later than this (s)
 const SLIDE_TOE_R = 0.45;    // m: a slowish ball this close to his sliding boot - won
+const KICK_ANIM = 0.45, KICK_HIT_AT = 0.12;   // s: his clearing kick, and when the boot meets the ball
 
 // difficulty: reaction added (s) and speed multiplier (easy / medium / hard)
 export const DEFENDER_LEVELS = [
@@ -124,7 +127,7 @@ export class Defender {
       x: at.x, z: at.z, vx: 0, vz: 0, y: 0, vy: 0, yaw: 0,
       lunge: 0, lungeSide: 1, lungeT: 0, shift: 0, spread: 0,
       beaten: 0, wasBeaten: false, shotSeen: 0, near: 0, cool: 0, jumped: false, still: 0,
-      phase: 0, close: 0, slide: null, slideCool: 0, slideWait: 0,
+      phase: 0, close: 0, slide: null, slideCool: 0, slideWait: 0, kick: null,
     };
     this.hist = [];
     this.touched = false;    // he's had a touch of the ball this attempt
@@ -163,6 +166,7 @@ export class Defender {
     s.slideCool = Math.max(0, s.slideCool - dt);
     s.cool = Math.max(0, s.cool - dt);
     if (going && ctx.touched) s.close += dt;
+    if (s.kick) this.kickStep(dt);
     if (s.slide) { this.slideStep(dt); this.pose(false); return; }
 
     // ---- where he wants to be ----
@@ -270,7 +274,7 @@ export class Defender {
     const nearFoot = Math.min(...feet.map((f) => Math.hypot(b.x - f.x, b.z - f.z)), bd);
     const slow = this.ball.speed < TACKLE_MAX_SPEED;
     s.near = live && !turned && slow && b.y < 0.9 && nearFoot < TACKLE_R ? s.near + dt : 0;
-    if (s.near >= TACKLE_TIME + d.react && s.cool <= 0) this.clear('tackled');
+    if (s.near >= TACKLE_TIME + d.react && s.cool <= 0 && !s.kick) this.startKick();
     if (live && !ctx.touched && s.cool <= 0 && (c.mode === 'jump' || c.mode === 'intercept')) {
       const h = this.headPos();
       if (Math.hypot(b.x - h.x, b.y - h.y, b.z - h.z) < HEADER_R) this.clear('headed');
@@ -314,6 +318,34 @@ export class Defender {
     return clamp(1 - (sl.t - SLIDE_GO - SLIDE_DOWN) / SLIDE_UP, 0, 1);
   }
 
+  // (user: "could kick the ball away himself") a tackle is a kick: the leg nearer
+  // the ball draws back, swings through and the ball goes when the boot gets there
+  startKick() {
+    const s = this.s, b = this.ball.pos;
+    const right = { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) };
+    s.kick = { t: 0, sd: Math.sign((b.x - s.x) * right.x + (b.z - s.z) * right.z) || 1, hit: false };
+  }
+  kickStep(dt) {
+    const k = this.s.kick, b = this.ball.pos;
+    k.t += dt;
+    if (!k.hit && k.t >= KICK_HIT_AT + 0.05) {   // (half-way through the swing)
+      k.hit = true;
+      // (still there? the boot reaches ~1 m)
+      if (Math.hypot(b.x - this.s.x, b.z - this.s.z) < 1.15 && b.y < 0.8) this.clear('tackled');
+    }
+    if (k.t > KICK_ANIM) this.s.kick = null;
+  }
+  // the kicking leg's thigh (- = forward) and knee for the kick so far
+  kickPose() {
+    const k = this.s.kick;
+    if (!k) return null;
+    // draw back (knee folds) -> swing through (knee whips straight) -> back down
+    const STRIKE = 0.1;
+    if (k.t < KICK_HIT_AT) { const u = k.t / KICK_HIT_AT; return { sd: k.sd, thigh: 0.5 * u, knee: 1.3 * u }; }
+    if (k.t < KICK_HIT_AT + STRIKE) { const u = (k.t - KICK_HIT_AT) / STRIKE; return { sd: k.sd, thigh: lerp(0.5, -1.1, u), knee: lerp(1.3, 0.15, u) }; }
+    const u = clamp((k.t - KICK_HIT_AT - STRIKE) / (KICK_ANIM - KICK_HIT_AT - STRIKE), 0, 1);
+    return { sd: k.sd, thigh: lerp(-1.1, 0, u), knee: 0.15 + 0.1 * u };
+  }
   // poke / head it away: away from goal and out to the side
   clear(how) {
     const s = this.s, b = this.ball.pos;
@@ -386,6 +418,8 @@ export class Defender {
       let thighX = -THIGH_SWING * run * fwd * sw - 0.35 * air;          // (- = forward)
       let thighZ = sd * out + 0.3 * run * side * sw;
       let knee = 0.1 + 0.15 * s.spread + KNEE_FOLD * run * Math.max(0, cw * (fwd < -0.3 ? -1 : 1)) * Math.max(Math.abs(fwd), 0.4) + 0.6 * air;
+      const kp = this.kickPose();
+      if (kp && kp.sd === sd) { thighX = kp.thigh; knee = kp.knee; thighZ = sd * 0.1; }
       if (a > 0) {
         const lead = sd > 0;
         thighX = lerp(thighX, lead ? -1.3 : -0.45, a);

@@ -108,6 +108,20 @@ export const STEPS = [
   { part: 'BALL WORK', layer: 'body', title: 'Header', coach: 'I\'ll cross one in - attack it with your head.',
     how: 'Get under the ball, hold L1 and flick the right stick up as it arrives.',
     ball: 'Header', check(v, c) { return c.touchPart() === 'head'; } },
+  { part: 'BALL WORK', layer: 'legs', title: 'Timing ring', coach: 'Hold a trigger as the ball comes and watch the ring on its flight. It shrinks - let go the moment it turns green.',
+    how: 'White ring = in reach, shrinking to your moment. Green = let go now. Red = out of reach - move or set your leg (R1 + stick out).',
+    ball: 'Side volley', check(v, c) {
+      const held = Math.max(c.raw?.l2 ?? 0, c.raw?.r2 ?? 0) > 0.1;
+      if (held) v.cue = c.cue();
+      else if (v.was && v.cue) {   // just let go: how did it look a step ago?
+        const q = v.cue, w = 0.025;
+        v.msg = !q.reach ? 'Out of reach - get closer first' : q.now ? 'Spot on!' : q.left > w ? `Early by ${q.left.toFixed(2)} s` : 'A touch late';
+        v.msgT = 2.5; v.green = q.now; v.cue = null;
+      }
+      v.was = held;
+      const p = c.touchPart();
+      return !!v.green && !!p && /^(foot|shin)/.test(p);
+    } },
   { part: 'BALL WORK', layer: 'walk', title: 'Volley', coach: 'Waist high this time - hit it before it lands.',
     how: 'Line up beside it, hold R2 and let go as it arrives. (R1 + stick out for a side volley.)',
     ball: 'Side volley', check(v, c) { const p = c.touchPart(); return !!p && /^(foot|shin)/.test(p) && !c.deliveries.live?.bounced; } },

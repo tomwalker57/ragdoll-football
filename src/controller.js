@@ -78,15 +78,16 @@ const FOOT_ROLL_PAST = 0.05;  // ...until the weight is this far past the toes /
 const STUD_GRIP = 0.85;      // L1 on the ground: fraction of a planted foot's sliding taken out each step (studs in the grass)
 const LEAN_COMMIT = 0.75;     // past this much stick the weight-over-feet help lets go too
 // Air control in BODY mode (right stick)
-const AIR_FLIP_RATE = 4.0; // rad/s forward/back rotation at full stick (rate control:
+const AIR_FLIP_RATE = 3.6; // rad/s forward/back rotation at full stick (rate control:
                             // half stick ~ a diving header, full + tuck ~ a flip)
-const AIR_ROLL_RATE = 4.0;  // rad/s roll at full stick
+const AIR_ROLL_RATE = 3.6;  // rad/s roll at full stick (4 -> 3.6, user: L1 in the air a touch too aggressive)
 const AIR_TWIST_RATE = 3.0; // rad/s twist in the air from the MOVE right stick (vertical axis)
 const AIR_UPRIGHT = 0;     // 1/s: without L1 a jump doesn't rotate you - but it doesn't right you either (your job)
 const AIR_TUCK_BOOST = 1.2;// tucking (right stick forward) spins you up to 120% faster, either way round (0.8 with the old ~1 s jumps)
                            // (was 1.3: a tucked flip came round ~1.5 times - nearly a double)
 const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
-const AIR_FLIP_MAX = 7.6;   // rad/s cap (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
+const FLIP_POWER_MIN = 0.6;   // the air spin cap at no jump power (x AIR_FLIP_MAX; full power = all of it)
+const AIR_FLIP_MAX = 7.0;   // rad/s cap (7.6 -> 7, user: flips a little too easy) (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
 const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
 const RUN_JUMP_ARMS = 1.7;  // rad: both arms thrown up and forward on a running take-off
@@ -251,7 +252,8 @@ const GET_UP_PUSH_RATE = 2.4; // rad/s: the chest rising on the arms (first stag
 const TILT_HELP_FROM = 0.45; // rad of torso tilt where the balance help starts fading...
 const TILT_HELP_FADE = 0.5;  // ...over this much more tilt...
 const TILT_HELP_MIN = 0;   // (was 0.1: a weak tug while already falling looked like a rescue attempt)
-const LEGS_TILT_HELP_MIN = 0.6; // R1 on the ground: the help never fades below this
+const LEGS_TILT_HELP_MIN = 0.6; // R1 on the ground: the help never fades below this...
+const BIG_TILT_FROM = 0.6, BIG_TILT_GONE = 0.95;   // ...until he's tipped this far (rad), then it lets him go
 const FALL_YAW_FROM = 0.55; // hips' up-vector height (cos tilt): the facing hold fades out from ~33 deg tilt to nothing at ~57 deg  // ...down to this fraction (beyond ~55 deg you're going over)
 const LAND_LOOSE_TILT = 0.2;  // landing tilted more than this...
 const LAND_RUN_LEAN = 0.4;    // rad of forward lean that's normal when landing at running speed
@@ -1603,9 +1605,12 @@ export class BodyController {
         const ref = this.airStickRef ?? { x: 0, y: 0 };
         const cs = curveStick(s.rx, s.ry); // (gentle for small pushes, like the ground lean)
         const da = { x: cs.x - ref.x, y: cs.y - ref.y };
+        // (user: "a front or backflip should only really be possible from a really good
+        // jump with the right form"): the spin cap grows with the jump's power
+        const flipMax = AIR_FLIP_MAX * (FLIP_POWER_MIN + (1 - FLIP_POWER_MIN) * clamp(this.jumpPower ?? 1, 0, 1) ** 2);
         const target = {
-          pitch: clamp(this.airSpin.pitch + da.y * AIR_FLIP_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
-          roll: clamp(this.airSpin.roll + da.x * AIR_ROLL_RATE * A.airControl * tuck, -AIR_FLIP_MAX, AIR_FLIP_MAX),
+          pitch: clamp(this.airSpin.pitch + da.y * AIR_FLIP_RATE * A.airControl * tuck, -flipMax, flipMax),
+          roll: clamp(this.airSpin.roll + da.x * AIR_ROLL_RATE * A.airControl * tuck, -flipMax, flipMax),
         };
         // (it answers the stick in near-real time: at 50% game speed it took twice
         // as long to pick up a new push - user: "lag in the air when flipping and
@@ -1821,7 +1826,11 @@ export class BodyController {
       if (upperOnly && !(this.snap?.[leg]?.time > 0)) { P.jointBoost['knee' + leg] = UPPER_ONLY_LEGS; P.jointBoost['hip' + leg] = UPPER_ONLY_LEGS; }
     }
     if (upperOnly && P.groundedFeet().length) this.movement.supportHips(dt, UPPER_ONLY_HIPS);
-    const tiltHelp = clamp(1 - (tilt - TILT_HELP_FROM) / TILT_HELP_FADE, legsGround || upperOnly ? LEGS_TILT_HELP_MIN : TILT_HELP_MIN, 1) * (this.landLoose > 0 ? LAND_LOOSE_HELP : 1);
+    // (...but only up to a point - user: "sometimes it looks like he should definitely
+    // fall over and he self corrects… I'd rather the player had to manually lean back
+    // in": past BIG_TILT_FROM that floor fades away, gone by BIG_TILT_GONE)
+    const legsFloor = LEGS_TILT_HELP_MIN * clamp(1 - (tilt - BIG_TILT_FROM) / (BIG_TILT_GONE - BIG_TILT_FROM), 0, 1);
+    const tiltHelp = clamp(1 - (tilt - TILT_HELP_FROM) / TILT_HELP_FADE, legsGround || upperOnly ? legsFloor : TILT_HELP_MIN, 1) * (this.landLoose > 0 ? LAND_LOOSE_HELP : 1);
     const ownMove = this.getUp > 0 || this.slide || this.dive || this.down;
     // going over in BODY (a committed lean, a dive): the header stick gets
     // quicker and stronger for the next step (see the header code)
@@ -2460,8 +2469,16 @@ export class BodyController {
     return { lead, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
   }
 
+  // a kick being struck, through its whole sweep (user: scissor / flying volleys
+  // 'quite consistently delayed': the lift ended after KICK_RUSH, ~0.12 s, but a leg
+  // swinging up from hanging takes the follow-through's 0.16-0.3 s - the rest of it
+  // played in slow-mo, up to ~0.8 s real at 50% speed)
+  get strikeRush() {
+    for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < Math.max(KICK_RUSH, (s.through?.dur ?? 0) + 0.03)) return true;
+    return false;
+  }
   get kickRush() {
-    for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
+    if (this.strikeRush) return true;
     // (and an R1 leg being moved quickly: in slow-mo a fast push to get the leg
     // out took ~4x as long in real time - "incredibly unresponsive", user)
     // (it used to last only while the stick moved, ~0.18 s real: the rest of the
