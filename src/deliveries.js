@@ -18,53 +18,61 @@ const G = 9.81;
 // played from. target: where (and how high) it arrives - you have to move
 // there (the ghost ball shows it). T: seconds in the air.
 export const SITUATIONS = [
-  // (easiest first)
+  // (easiest first) stars (user): 1 = score it; 2 = score it with stars[0]; 3 =
+  // with stars[0] AND stars[1]. Judged on the scoring touch (main.js starsFor):
+  // part head / foot (or shin), air = both feet off the grass, noBounce = it
+  // hadn't bounced, slide = sliding / diving, oneTouch = your only touch, kmh =
+  // shot speed.
   {
     name: 'Low cross', desc: 'low across the six-yard box - run on and slide or dive onto it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.15, z: -10 }, target: { x: 0, y: 0.3, z: -6.5 }, T: 1.45,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { slide: true, text: 'sliding or diving' }],
   },
   {
     name: 'Header', desc: 'cross from the right wing - step across and meet it at head height',
     player: { x: 1, z: -5 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: 0, y: 1.65, z: -6 }, T: 1.5,
+    stars: [{ part: 'head', text: 'a header' }, { air: true, text: 'feet off the grass' }],
   },
   {
     name: 'Side volley', desc: 'cross from the left wing, waist high - open your hip to it',
     player: { x: -0.5, z: -4.8 }, start: { x: -15, y: 0.3, z: -8 }, target: { x: 0.5, y: 0.8, z: -6 }, T: 1.65,
+    stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 50, text: '50 km/h or more' }],
   },
   {
     name: 'Overhead kick', desc: 'back to goal, the ball drops towards you - over your head into the net',
     player: { x: 0, z: -6.2, yaw: Math.PI }, start: { x: 3, y: 0.3, z: 10 }, target: { x: 0.3, y: 1.35, z: -5.2 }, T: 1.9,
+    stars: [{ part: 'foot', noBounce: true, text: 'kicked before it bounces' }, { air: true, text: 'feet off the grass' }],
   },
   {
     name: 'Diving header', desc: 'chest-high across the six-yard box - lean (L1) then jump (X) to dive at it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.4, z: -10 }, target: { x: 0, y: 1.0, z: -6.5 }, T: 1.45,
+    stars: [{ part: 'head', air: true, text: 'a header, feet off the grass' }, { kmh: 35, text: '35 km/h or more' }],
   },
   {
     name: 'Knock-down', desc: 'headed down to bounce in front of you - half-volley it',
     player: { x: 0, z: 0 }, start: { x: -0.7, y: 3.2, z: -6 }, target: { x: -1, y: BALL_R, z: -2.5 }, T: 1.3,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 60, text: '60 km/h or more' }],
   },
   {
     name: 'Edge of the box', desc: 'cleared out to the edge of the box, dropping - volley it back first time',
     player: { x: 1.5, z: 1.5 }, start: { x: -2, y: 0.3, z: -9 }, target: { x: 0, y: 0.7, z: -0.5 }, T: 1.7,
+    stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
   },
-  // (the last three are high, flat crosses with a rule (user: "too easy to
-  // cheat by waiting for the bounce"): your FIRST touch must be with that part
-  // of you, with both feet off the grass, before the ball has bounced - else
-  // the goal doesn't count. Checked in main.js, judgeTouch.)
+  // (the last three are high, flat crosses)
   {
     name: 'Jumping header', desc: 'high, flat cross from the left - jump (X) and head it in the air, before it bounces',
     player: { x: -1, z: -4.5 }, start: { x: -15, y: 0.3, z: -9 }, target: { x: 0.5, y: 2.15, z: -6.5 }, T: 1.35,
-    rule: { part: 'head', air: true, noBounce: true, text: 'head it with your feet off the grass, before it bounces' },
+    stars: [{ part: 'head', noBounce: true, text: 'a header before it bounces' }, { air: true, text: 'feet off the grass' }],
   },
   {
     name: 'Scissor kick', desc: 'flat cross from the right, chest high - feet off the grass, scissor it before it bounces',
     player: { x: -1.5, z: -4.5 }, start: { x: 14, y: 0.3, z: -9.5 }, target: { x: 0, y: 1.35, z: -6 }, T: 1.2, // (user: flatter - was 1.5)
-    rule: { part: 'foot', air: true, noBounce: true, text: 'kick it with both feet off the grass, before it bounces' },
+    stars: [{ part: 'foot', noBounce: true, text: 'kicked before it bounces' }, { air: true, text: 'feet off the grass' }],
   },
   {
     name: 'Flying volley', desc: 'driven across from the left at hip height - jump and volley it before it bounces',
     player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 1.0, z: -6 }, T: 1.25,
-    rule: { part: 'foot', air: true, noBounce: true, text: 'volley it with both feet off the grass, before it bounces' },
+    stars: [{ part: 'foot', noBounce: true, air: true, text: 'a volley, feet off the grass' }, { kmh: 60, text: '60 km/h or more' }],
   },
 ];
 
@@ -158,7 +166,7 @@ export class Deliveries {
     this.live = { p0, v0, T: sit.T, target, t: 0, touched: false, headed: false };
     // the goal only counts if it's in within SCORE_WINDOW s of the ball's arrival
     // (first time finishes - no controlling it and walking it in)
-    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false, rule: sit.rule ?? null };
+    this.attempt = { t: 0, deadline: sit.T + SCORE_WINDOW, expired: false, scored: false, touches: 0 };
 
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)

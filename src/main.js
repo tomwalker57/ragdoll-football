@@ -132,9 +132,8 @@ function checkGoal(dt) {
     // (a delivery that drifts in without touching you doesn't count)
     if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
-    if (at?.ruleFail) { at.disallowed = true; if (!simulating) showToast(`No goal: ${at.ruleFail.toLowerCase()}`, `${at.rule.text} - ← to try again`); return; }
     goals++;
-    if (at) at.scored = true;
+    if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
     if (!simulating) { showToast('GOAL!', `${goals} scored`); sound.cheer(); }
     queueInstantReplay();
@@ -183,7 +182,6 @@ function launchNow() {
   lastAttempt = deliveries.attempt;
   clipStart = recorder.count; seqWaiting = false;
   shots++;
-  if (gameMode === 'levels') { run().tries[progress.level - 1]++; saveProgress(); }
 }
 
 // ---------- game modes: LEVELS (score each delivery to unlock the next) and FREE PLAY ----------
@@ -191,34 +189,74 @@ const LEVELS_KEY = 'ragdollFootball.levels';
 const LEVEL_READY = 0.45;  // s (game time) between being put on your spot and the ball being played in (was 1.2 + a camera swing: user plays a level ~10 times, cut the wait)
 const RESULT_DELAY = 0.9;  // s after the goal / the end of the attempt before the result shows
 const FREE_RETURN = { far: 14, still: 1.5, afterGoal: 1.5 }; // free play: when the ball comes back to your feet
-let progress = { unlocked: 1, level: 1, bestRun: 0 };
+let progress = { unlocked: 1, level: 1 };
 try { progress = { ...progress, ...JSON.parse(localStorage.getItem(LEVELS_KEY) || '{}') }; } catch { /* fresh start */ }
+// Stars (user): each level's best - 1 = scored, 2 = scored with its first
+// requirement, 3 = with both (SITUATIONS[].stars). (Older saves: every level
+// below the unlocked one had been scored = 1 star.)
+if (!Array.isArray(progress.stars)) progress.stars = SITUATIONS.map((_, i) => (i < progress.unlocked - 1 || (progress.allDone && i === SITUATIONS.length - 1) ? 1 : 0));
+progress.sudden ??= [0, 0, 0];   // best sudden-death score (levels scored in a row) per difficulty
+delete progress.run; delete progress.bestRun;   // (the old first-time star runs)
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
-let gameMode = 'menu';     // 'menu' | 'levels' | 'free'
-const MENU = ['warmup', 'levels', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
+let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'free' | ...
+const MENU = ['warmup', 'levels', 'sudden', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
+const inPlay = () => inLevels() || gameMode === 'free';
+// Sudden death (user): levels 1-10 in order, one go each - miss and it's over;
+// the score is how many you scored in a row
+let sudden = { level: 1, over: false };
+const levelNo = () => (gameMode === 'sudden' ? sudden.level : progress.level);
+let levelSel = 0;          // the LEVELS page: the highlighted level
 const WARMUP_KEY = 'ragdollFootball.warmupDone';
 let menuSel = localStorage.getItem(WARMUP_KEY) ? 1 : 0;   // new players start on the WARM-UP
 let levelResult = null;    // levels: { scored, title, sub } once an attempt is over
 let resultIn = -1;
 let freeGoalAt = -1, freeStill = 0;
 let lastMode = null;       // the mode the menu was opened from
-// Stars (user): a level scored at the first try of the run earns a star - the
-// goal is a 10-star run. A run starts on level 1 (again once level 1 has been
-// scored in it, so retrying a missed level 1 can't win its star back).
-const run = () => (progress.run ??= { stars: SITUATIONS.map(() => 0), tries: SITUATIONS.map(() => 0), won: SITUATIONS.map(() => 0) });
-const runStars = () => run().stars.reduce((a, b) => a + b, 0);
-function newRun() { progress.run = null; run(); saveProgress(); }
+// Stars for a goal: 1, 2 with the level's first requirement, 3 with both.
+// Judged on the scoring touch (lastTouch) and the shot off it.
+function starMet(c, g) {
+  const t = g.touch;
+  if (!c || !t) return false;
+  if (c.part === 'head' && t.part !== 'head') return false;
+  if (c.part === 'foot' && !/^(foot|shin)/.test(t.part)) return false;
+  if (c.noBounce && t.bounced) return false;
+  if (c.air && t.feetY < AIR_FOOT_Y - 0.05) return false;   // (feetY is the soles: foot body - 0.05)
+  if (c.slide && !t.slide) return false;
+  if (c.oneTouch && g.touches > 1) return false;
+  if (c.kmh && g.kmh < c.kmh) return false;
+  return true;
+}
+function starsFor(at) {
+  const [a, b] = deliveries.situation.stars ?? [];
+  const g = { touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6 };
+  const A = starMet(a, g), B = A && starMet(b, g);
+  return { n: 1 + (A ? 1 : 0) + (B ? 1 : 0), A, B: starMet(b, g), kmh: g.kmh };
+}
+const starText = (n, of = 3) => '★'.repeat(n) + '☆'.repeat(of - n);
+const starHtml = (n, of = 3) => '★'.repeat(n) + `<i>${'☆'.repeat(of - n)}</i>`;
+const starReqs = (sit) => (sit.stars ? `★★ ${sit.stars[0].text} · ★★★ + ${sit.stars[1].text}` : '');
 
-function startLevel(n) {
-  n = Math.max(1, Math.min(SITUATIONS.length, n));
-  // (back to level 1 once it's been scored, or after going on past it = a new run)
-  if (n === 1 && (run().won?.[0] || run().tries.slice(1).some((x) => x > 0))) newRun();
-  progress.level = n; saveProgress();
+// put a level's ball in (levels and sudden death)
+function playLevel(n, toast = true) {
   deliveries.index = n - 1;
   levelResult = null; resultIn = -1;
   applyDifficulty(); ball.mesh.visible = true;   // (after the warm-up: no keeper / help there)
   crossIn(LEVEL_READY);
-  if (!simulating) showToast(`Level ${n}: ${deliveries.situation.name}`, deliveries.situation.desc);
+  const sit = deliveries.situation;
+  if (!simulating && toast) showToast(`${gameMode === 'sudden' ? 'SUDDEN DEATH · ' : ''}Level ${n}: ${sit.name}`, `${sit.desc}${gameMode === 'levels' ? ` · ${starReqs(sit)}` : ''}`, 2200);
+}
+function startLevel(n) {
+  gameMode = 'levels';
+  n = Math.max(1, Math.min(SITUATIONS.length, n));
+  progress.level = n; saveProgress();
+  playLevel(n);
+}
+function startSudden() {
+  gameMode = 'sudden';
+  sudden = { level: 1, over: false };
+  playLevel(1);
 }
 function startFree() {
   gameMode = 'free';
@@ -236,41 +274,60 @@ function levelStep(dt) {
     if (resultIn > 0 && (resultIn -= dt) <= 0) showResult();
     return;
   }
-  if (at.scored || at.disallowed) { at.done = true; resultIn = RESULT_DELAY; return; }
+  if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
   if (at.expired) { at.done = true; resultIn = 0.3; } // (at.t stops counting once expired)
 }
+const isHard = () => settings.difficulty === DIFFICULTIES.length - 1;
+// a goal in a level (also in sudden death): unlock the next, keep the best stars
+function levelScored(n, got) {
+  const was = progress.stars[n - 1] || 0;
+  progress.stars[n - 1] = Math.max(was, got.n);
+  progress.unlocked = Math.max(progress.unlocked, Math.min(SITUATIONS.length, n + 1));
+  if (n === SITUATIONS.length) progress.allDone = true;
+  saveProgress();
+  if (progress.stars.every((x) => x > 0)) earn('allLevels');
+  earn({ 4: 'overhead', 8: 'jumpingHeader', 9: 'scissor', 10: 'flyingVolley' }[n]);
+  if (isHard()) earn('hardLevel');
+  if (got.n === 3) earn('threeStars');
+  if (progress.stars.every((x) => x === 3)) earn('allStars');
+  return was;
+}
+function missWhy(at) {
+  return at?.late ? 'Too late - it has to go in first time'
+    : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
+}
 function showResult() {
-  const at = deliveries.attempt, n = progress.level;
+  const at = deliveries.attempt, n = levelNo();
+  const sit = SITUATIONS[n - 1];
+  if (gameMode === 'sudden') return showSuddenResult(at, n);
   if (at?.scored) {
-    progress.unlocked = Math.max(progress.unlocked, Math.min(SITUATIONS.length, n + 1));
-    if (n === SITUATIONS.length) progress.allDone = true;
-    const first = run().tries[n - 1] === 1;
-    (run().won ??= SITUATIONS.map(() => 0))[n - 1] = 1;
-    if (first) run().stars[n - 1] = 1;
-    const hard = settings.difficulty === DIFFICULTIES.length - 1;
-    if (first && hard) (run().hardStars ??= SITUATIONS.map(() => 0))[n - 1] = 1;
-    const st = runStars();
-    progress.bestRun = Math.max(progress.bestRun ?? 0, st);
-    saveProgress();
-    const perfect = n === SITUATIONS.length && st === SITUATIONS.length;
-    // achievements: first-time streaks this run, the hard levels, Hard
-    const inRow = (arr) => { let k = 0; for (let i = n - 1; i >= 0 && arr?.[i]; i--) k++; return k; };
-    const row = inRow(run().stars);
-    if (row >= 3) earn('hatTrick');
-    if (row >= 5) earn('fiveFirst');
-    if (perfect) earn('perfectRun');
-    if (progress.allDone) earn('allLevels');
-    earn({ 4: 'overhead', 8: 'jumpingHeader', 9: 'scissor', 10: 'flyingVolley' }[n]);
-    if (hard) earn('hardLevel');
-    if (inRow(run().hardStars) >= 3) earn('hardHatTrick');
-    levelResult = { scored: true, star: first,
-      title: perfect ? `-STAR RUN!` : n === SITUATIONS.length ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`,
-      sub: first ? `GOAL! ★ first time · ${st} ★ this run` : `GOAL! · no star (try ${run().tries[n - 1]}) · ${st} ★ this run` };
+    const got = at.got ?? { n: 1 };
+    const was = levelScored(n, got);
+    const tick = (ok, c) => `${ok ? '✓' : '✗'} ${c.text}`;
+    levelResult = { scored: true, stars: got.n,
+      title: got.n > was && was > 0 ? `NEW BEST ${starText(got.n)}` : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`,
+      sub: sit.stars ? `GOAL! ${tick(got.A, sit.stars[0])} · ${tick(got.B, sit.stars[1])}${got.kmh > 1 ? ` · ${Math.round(got.kmh)} km/h` : ''} · best ${starText(Math.max(was, got.n))}` : 'GOAL!' };
   } else {
-    const why = at?.late ? 'Too late - first time only'
-      : at?.ruleFail ? `${at.ruleFail} - ${at.rule.text}`
-      : at?.saved ? 'Saved by the keeper' : at && !at.touched ? 'Missed it' : 'No goal';
-    levelResult = { scored: false, title: `LEVEL ${n}`, sub: why };
+    levelResult = { scored: false, title: `LEVEL ${n}`, sub: `${missWhy(at)} · ${starReqs(sit)}` };
+  }
+}
+function showSuddenResult(at, n) {
+  const d = settings.difficulty;
+  if (at?.scored) {
+    levelScored(n, at.got ?? { n: 1 });
+    progress.sudden[d] = Math.max(progress.sudden[d] || 0, n); saveProgress();
+    // achievements: levels in a row
+    if (n >= 3) earn('hatTrick');
+    if (n >= 5) earn('fiveFirst');
+    if (n >= 3 && isHard()) earn('hardHatTrick');
+    if (n === SITUATIONS.length) { earn('perfectRun'); sudden.over = true; }
+    levelResult = { scored: true, stars: 0,
+      title: n === SITUATIONS.length ? 'ALL TEN! SUDDEN DEATH BEATEN' : `${n} IN A ROW`,
+      sub: n === SITUATIONS.length ? `you scored every level first time · ${DIFFICULTIES[d].name}` : `GOAL! next: level ${n + 1}, ${SITUATIONS[n].name} · best ${progress.sudden[d]}` };
+  } else {
+    sudden.over = true;
+    levelResult = { scored: false, stars: 0, title: 'OUT!',
+      sub: `${missWhy(at)} · you scored ${n - 1} in a row · best ${progress.sudden[d] || 0} (${DIFFICULTIES[d].name})` };
   }
 }
 const canNext = () => progress.level < SITUATIONS.length && progress.unlocked > progress.level;
@@ -324,7 +381,8 @@ function trackShot() {
       // a new touch: what it was (records), and it may become a shot (stats)
       shotMax = 0;
       const q = player.parts.torso.body.rotation();
-      lastTouch = { part, ballY: b.y, air: b.y > 0.25 && !deliveries.live?.bounced,
+      if (deliveries.attempt) deliveries.attempt.touches++;
+      lastTouch = { part, ballY: b.y, air: b.y > 0.25 && !deliveries.live?.bounced, bounced: !!deliveries.live?.bounced,
         feetY: Math.min(player.parts.footL.body.translation().y, player.parts.footR.body.translation().y) - 0.05,
         slide: !!(controller.slide || controller.dive), upside: 1 - 2 * (q.x * q.x + q.z * q.z) < -0.2 };
       if (counting()) stats.bump('touches');
@@ -333,6 +391,15 @@ function trackShot() {
     sinceTouch = 0; shotFrom = Math.hypot(b.x, b.z - GOAL_Z);
   }
   shotMax = Math.max(shotMax, ball.speed);
+  // the crossbar (achievements): a ball off you bouncing off the bar
+  const bv = ball.body.linvel();
+  if (curShot && !curShot.bar && sinceTouch < 4 && prevBallV && Math.abs(b.z - GOAL_Z) < 0.35 && Math.abs(b.y - GOAL_H) < 0.3
+    && Math.abs(b.x) < GOAL_HALF_W + 0.1 && Math.hypot(bv.x - prevBallV.x, bv.y - prevBallV.y, bv.z - prevBallV.z) > 2) {
+    curShot.bar = true;
+    earn('crossbar');
+    if (shotFrom >= CROSSBAR_CHALLENGE) earn('crossbarChallenge');
+  }
+  prevBallV = { x: bv.x, y: bv.y, z: bv.z };
   // stats: a touch that sends the ball goalwards is a shot; one that reaches
   // the goal mouth (or the keeper saves) is on target
   if (curShot && counting()) {
@@ -342,8 +409,9 @@ function trackShot() {
     if (curShot.counted && !curShot.onTarget && b.z < GOAL_Z + 0.15 && b.z > GOAL_Z - 1 && Math.abs(b.x) < GOAL_HALF_W && b.y < GOAL_H) shotOnTarget();
   }
 }
-let lastTouch = null, curShot = null;
-const counting = () => (!simulating || window.game?.statsInSim) && (gameMode === 'levels' || gameMode === 'free');
+let lastTouch = null, curShot = null, prevBallV = null;
+const CROSSBAR_CHALLENGE = 16.5;   // m out (the edge of the box) for the crossbar challenge
+const counting = () => (!simulating || window.game?.statsInSim) && inPlay();
 function shotOnTarget() {
   if (!curShot || !counting()) return;
   if (!curShot.counted) { curShot.counted = true; stats.bump('shots'); }
@@ -459,12 +527,12 @@ const INSTANT_AFTER = 1.2;   // s of game time after the goal it goes on for
 // to just after it goes in - at 100% the shot is over in a blink)
 const INSTANT_SLOW = 0.45, INSTANT_SLOW_FROM = 1.1, INSTANT_SLOW_TO = 0.5;   // speed, s before / after the goal
 function queueInstantReplay() {
-  if (simulating || settings.instant === false || (gameMode !== 'levels' && gameMode !== 'free')) return;
+  if (simulating || settings.instant === false || !inPlay()) return;
   instant = { start: Math.max(clipStart, recorder.count - INSTANT_BEFORE * REPLAY_FPS), goalAt: recorder.count, t: 0, quiet: 0 };
 }
 function instantWait(s, dt) {
   if (!instant || instant.rp) return;
-  if (gameMode !== 'levels' && gameMode !== 'free') { instant = null; return; }
+  if (!inPlay()) { instant = null; return; }
   instant.t += dt;
   const v = player.parts.pelvis.body.linvel();
   const busy = Math.hypot(s.lx, s.ly) > 0.2 || Math.hypot(s.rx, s.ry) > 0.2 || s.l2 > 0.1 || s.r2 > 0.1 || s.jump || s.body || s.legs || Math.hypot(v.x, v.y, v.z) > 0.8;
@@ -522,7 +590,7 @@ function goalForReplay() { lastResult = 'GOAL'; }
 // it's the one before.
 function saveLastReplay() {
   if (simulating) return;
-  if (gameMode !== 'levels' && gameMode !== 'free') return;
+  if (!inPlay()) return;
   // (waiting for a ball to be played in, or the ball only just came back to
   // your feet: you mean the go before. Once a ball is played in it's this one)
   const fresh = seqWaiting || (seqFeet && recorder.count - clipStart < REPLAY_FRESH * REPLAY_FPS);
@@ -541,7 +609,7 @@ function saveLastReplay() {
     .then(() => { keptCount++; showToast('Replay saved', 'Options → REPLAYS to watch it or make a video'); earn('director'); })
     .catch((e) => { console.warn('replay not saved', e); showToast("Couldn't save it", 'the browser refused to store it'); });
 }
-const seqTitle = () => gameMode === 'levels' ? `Level ${progress.level}: ${deliveries.situation.name}`
+const seqTitle = () => inLevels() ? `Level ${levelNo()}: ${deliveries.situation.name}${gameMode === 'sudden' ? ' (sudden death)' : ''}`
   : deliveries.attempt ? `Free play: ${deliveries.situation.name}` : 'Free play';
 function seqResult() {
   const at = deliveries.attempt;
@@ -724,19 +792,8 @@ function ballTouchesPlayer() {
   }
   return hit;
 }
-// Levels with a rule (jumping header, scissor kick, flying volley): the first
-// touch has to be the right one - that part of you, both feet off the grass,
-// before the ball has bounced - or a goal from it doesn't count
-const AIR_FOOT_Y = 0.15; // m: both feet at least this high = in the air
-function judgeTouch(at, part) {
-  const r = at.rule;
-  if (!r) return;
-  const feet = Math.min(player.parts.footL.body.translation().y, player.parts.footR.body.translation().y);
-  if (r.noBounce && deliveries.live?.bounced) at.ruleFail = 'It bounced first';
-  else if (r.part === 'head' && part !== 'head') at.ruleFail = 'Not a header';
-  else if (r.part === 'foot' && !/^(foot|shin)/.test(part)) at.ruleFail = 'Not with your foot';
-  else if (r.air && feet < AIR_FOOT_Y) at.ruleFail = 'Feet on the grass';
-}
+// (stars: 'feet off the grass' = both feet at least this high at the touch)
+const AIR_FOOT_Y = 0.15; // m
 
 // ---------- sounds from the physics: what the ball hit, footsteps, thuds ----------
 // (velocities before the step; after it a sudden change = an impact, and where
@@ -795,7 +852,7 @@ function physicsStep(s) {
   controller.postStep(); // (air kicks: keep the trunk steady)
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
-    if (part) { deliveries.attempt.touched = true; judgeTouch(deliveries.attempt, part); if (counting()) stats.bump('touched'); }
+    if (part) { deliveries.attempt.touched = true; if (counting()) stats.bump('touched'); }
   }
   trackShot();
   checkGoal(STEP);
@@ -810,7 +867,7 @@ function physicsStep(s) {
     if (counting()) { stats.bump('saved'); shotOnTarget(); }
     if (!simulating) { showToast('SAVED!', `the keeper got to it (${keeper.saves})`); sound.ooh(); }
   }
-  if (gameMode === 'levels') levelStep(STEP);
+  if (inLevels()) levelStep(STEP);
   else if (gameMode === 'free') freePlayStep(STEP);
   else if (gameMode === 'warmup') {
     if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
@@ -897,7 +954,9 @@ const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
 const [levelStar, levelT, levelS, levelK] = levelEl.children;
 const starsEl = document.getElementById('stars'), starRowEl = document.getElementById('starRow'), bestRunEl = document.getElementById('bestRun'), menuStarsEl = document.getElementById('menuStars');
-let starsShown = '';
+let starsShown = '', levelselShown = '';
+const menuSuddenEl = document.getElementById('menuSudden');
+const levelselEl = document.getElementById('levelsel'), levelselListEl = document.getElementById('levelselList'), levelselStarsEl = document.getElementById('levelselStars');
 const replaysEl = document.getElementById('replays'), replaysListEl = document.getElementById('replaysList'), replaysCountEl = document.getElementById('replaysCount');
 const replayBarEl = document.getElementById('replayBar'), replayTitleEl = document.getElementById('replayTitle'), replayFillEl = document.getElementById('replayFill'), replayKeysEl = document.getElementById('replayKeys');
 const menuReplaysEl = document.getElementById('menuReplays');
@@ -927,7 +986,8 @@ function drawRecords() {
     const v = S.records[r.key];
     const small = v ? `${esc(v.title)} · ${day(v.date)}${recordMetas[r.key] ? ' · ▶ replay' : ''}` : 'not set yet - score one';
     return `<div class="opt${i === recordSel ? ' sel' : ''}${v ? '' : ' none'}">${esc(r.name)} <b>${v ? esc(r.fmt(v.value)) : '-'}</b><small>${small}</small></div>`;
-  }).join('') + `<div class="opt none" style="opacity:0.8">Best star run <b style="color:#ffd23a">★ ${progress.bestRun ?? 0} / ${SITUATIONS.length}</b><small>levels: a ★ for each scored at the first try</small></div>`;
+  }).join('') + `<div class="opt none" style="opacity:0.8">Level stars <b style="color:#ffd23a">★ ${totalStars()} / ${SITUATIONS.length * 3}</b><small>up to ★★★ on each level</small></div>`
+    + `<div class="opt none" style="opacity:0.8">Sudden death <b style="color:#ffd23a">${DIFFICULTIES.map((d, i) => `${d.name[0]} ${progress.sudden[i] || 0}`).join(' · ')}</b><small>most levels scored in a row - Easy · Medium · Hard</small></div>`;
   const row = (k, v) => `<div class="r"><span>${k}</span><b>${v}</b></div>`;
   const mins = Math.round(S.seconds / 60);
   let html = '<h3>ALL TIME</h3>'
@@ -948,9 +1008,12 @@ function drawHud(s, dt) {
   if (gameMode === 'free') {
     setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
     setText(deliveryKeyEl, '↓ pick · ← play · → ball');
+  } else if (gameMode === 'sudden') {
+    setText(deliveryEl, `${sudden.level}. ${SITUATIONS[sudden.level - 1].name}`);
+    setText(deliveryKeyEl, 'one go');
   } else {
     setText(deliveryEl, `${progress.level}. ${SITUATIONS[progress.level - 1].name}`);
-    setText(deliveryKeyEl, canNext() ? '← again · → next' : '← go again');
+    setText(deliveryKeyEl, canNext() ? '□ again · ○ next' : '□ go again');
   }
   // records + stats
   recordsEl.classList.toggle('off', gameMode !== 'records');
@@ -976,11 +1039,33 @@ function drawHud(s, dt) {
   }
   setText(menuSettingsEl, `${DIFFICULTIES[settings.difficulty].name} · speed ${Math.round(gameSpeed() * 100)}%`);
   // stars this run (a ★ for each level scored at the first try)
-  starRowEl.style.display = gameMode === 'free' ? 'none' : '';
-  const sk = run().stars.join('');
-  if (sk !== starsShown) { starsShown = sk; starsEl.innerHTML = run().stars.map((x) => (x ? '★' : '<i>☆</i>')).join(''); }
-  setText(bestRunEl, `best ★ ${progress.bestRun ?? 0}`);
-  setText(menuStarsEl, `this run ${runStars()} ★ · best ${progress.bestRun ?? 0}/${SITUATIONS.length}`);
+  // levels: this level's best stars; sudden death: how far you've got
+  starRowEl.style.display = inLevels() ? '' : 'none';
+  const sbest = progress.sudden[settings.difficulty] || 0;
+  const sk = gameMode === 'sudden' ? `s${sudden.level}|${sudden.over}` : `l${progress.level}|${progress.stars[progress.level - 1]}`;
+  if (sk !== starsShown) {
+    starsShown = sk;
+    starsEl.innerHTML = gameMode === 'sudden' ? `SUDDEN DEATH · ${sudden.level - 1} in a row` : starHtml(progress.stars[progress.level - 1] || 0);
+  }
+  setText(bestRunEl, gameMode === 'sudden' ? `best ${sbest}` : `★ ${totalStars()} / ${SITUATIONS.length * 3}`);
+  setText(menuStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3} · pick any level you've unlocked`);
+  setText(menuSuddenEl, sbest ? `best: ${sbest} in a row (${DIFFICULTIES[settings.difficulty].name}) · miss once and you're out` : "levels 1-10, one go each - miss and you're out");
+  // the LEVELS page
+  levelselEl.classList.toggle('off', gameMode !== 'levelsel');
+  document.body.classList.toggle('levelsel', gameMode === 'levelsel');
+  if (gameMode === 'levelsel') {
+    const key = `${levelSel}|${progress.stars.join('')}|${progress.unlocked}`;
+    if (key !== levelselShown) {
+      levelselShown = key;
+      setText(levelselStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3}`);
+      levelselListEl.innerHTML = SITUATIONS.map((sit, i) => {
+        const open = i < progress.unlocked, st = progress.stars[i] || 0;
+        const small = open ? `${esc(sit.desc)}<br>★ score it · ${esc(starReqs(sit))}` : `🔒 score level ${i} to unlock it`;
+        return `<div class="opt${i === levelSel ? ' sel' : ''}${open ? '' : ' locked'}">${i + 1}. ${esc(sit.name)} <b>${open ? starHtml(st) : '🔒'}</b><small>${small}</small></div>`;
+      }).join('');
+      levelselListEl.children[levelSel]?.scrollIntoView({ block: 'nearest' });
+    }
+  } else levelselShown = '';
   // replays: the list, and the bar while watching
   document.body.classList.toggle('replaying', gameMode === 'replay' || !!instant?.rp);
   replaysEl.classList.toggle('off', gameMode !== 'replays');
@@ -1024,12 +1109,16 @@ function drawHud(s, dt) {
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
-  const lr = gameMode === 'levels' ? levelResult : null;
+  const lr = inLevels() ? levelResult : null;
   levelEl.classList.toggle('off', !lr);
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
-    setText(levelStar, lr.star ? '★' : ''); setText(levelT, lr.title); setText(levelS, lr.sub);
-    setText(levelK, (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay');
+    const sh = lr.stars ? starHtml(lr.stars) : '';
+    if (levelStar.innerHTML !== sh) levelStar.innerHTML = sh;
+    setText(levelT, lr.title); setText(levelS, lr.sub);
+    setText(levelK, gameMode === 'sudden'
+      ? (sudden.over ? '□ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
+      : (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay · Options → LEVELS for the list');
   }
   setText(easyEl, DIFFICULTIES[settings.difficulty].name);
   hud.classList.toggle('hidden', !controlsShown[gameMode === 'warmup' ? 'warmup' : 'play']);
@@ -1113,8 +1202,8 @@ function frame() {
   showAchievements(dt);
   // Options: the menu (levels / free play / replays)
   const inReplays = gameMode === 'replays' || gameMode === 'replay';
-  stats.tick(dt, gameMode === 'levels' || gameMode === 'free');
-  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto' && gameMode !== 'achievements') {
+  stats.tick(dt, inPlay());
+  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto' && gameMode !== 'achievements' && gameMode !== 'levelsel') {
     if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = Math.max(0, MENU.indexOf(lastMode)); }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
@@ -1125,8 +1214,19 @@ function frame() {
       sound.select();
       const opt = MENU[menuSel];
       if (opt === 'warmup') startWarmup();
-      else if (opt === 'levels') { gameMode = 'levels'; startLevel(progress.level); } else if (opt === 'free') startFree();
+      else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
+      else if (opt === 'sudden') startSudden();
+      else if (opt === 'free') startFree();
       else if (opt === 'replays') openReplays(); else if (opt === 'records') openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
+    }
+    Object.assign(s, blankInput());
+  } else if (gameMode === 'levelsel') {
+    // the LEVELS page: every level, locked or not, with its stars - pick one
+    if (s.pressed.reset || s.pressed.ballFeet) { gameMode = 'menu'; sound.blip(false); }
+    if (s.pressed.dUp || s.pressed.dDown) { levelSel = Math.max(0, Math.min(SITUATIONS.length - 1, levelSel + (s.pressed.dDown ? 1 : -1))); sound.blip(s.pressed.dUp); }
+    if (s.pressed.confirm || s.pressed.cross) {
+      if (levelSel < progress.unlocked) { sound.select(); startLevel(levelSel + 1); }
+      else showToast(`Level ${levelSel + 1} locked`, `score level ${levelSel} to unlock it`);
     }
     Object.assign(s, blankInput());
   } else if (gameMode === 'achievements') {
@@ -1170,6 +1270,11 @@ function frame() {
     if (s.pressed.cross) startLevel(progress.level);                              // □ play this level again
     if (s.pressed.ballFeet || s.pressed.dRight) goNext();                         // ○ / → next level
     if (s.pressed.dLeft && progress.level > 1) startLevel(progress.level - 1);    // ← previous level
+  } else if (gameMode === 'sudden') {
+    // one go at each: ○ / → on to the next after a goal, □ from the top once out
+    if (s.pressed.dUp) saveLastReplay();
+    if (levelResult && levelResult.scored && !sudden.over && (s.pressed.ballFeet || s.pressed.dRight)) { sudden.level++; playLevel(sudden.level); }
+    else if (sudden.over && levelResult && s.pressed.cross) startSudden();
   } else {
     if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in
@@ -1187,7 +1292,7 @@ function frame() {
   if (venue.training.visible !== training) { venue.training.visible = training; venue.stadium.visible = !training; }
   if (sound.crowdOn === training) sound.setCrowd(!training);   // (no crowd at the training ground)
   // (the warm-up's cone + ring and hurdle stayed up after going to the LEVELS - user)
-  if ((gameMode === 'levels' || gameMode === 'free') && (warmCone.visible || warmHurdle.visible)) { warmCone.visible = false; warmHurdle.visible = false; }
+  if (inPlay() && (warmCone.visible || warmHurdle.visible)) { warmCone.visible = false; warmHurdle.visible = false; }
 
   if (simulating || window.game?.paused || gameMode === 'replay' || instant?.rp) acc = 0; // paused: physics frozen, camera still follows
   while (acc >= STEP) {
@@ -1283,7 +1388,8 @@ window.game = {
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
-  progress, startLevel, startFree, get levelResult() { return levelResult; }, warm, startWarmup, venue,
+  progress, startLevel, startFree, startSudden, frame, // (frame: one real frame by hand - tests in a hidden pane)
+   get sudden() { return sudden; }, get levelResult() { return levelResult; }, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },

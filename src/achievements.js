@@ -6,16 +6,18 @@ const KEY = 'ragdollFootball.achievements';
 export const ACHIEVEMENTS = [
   // levels
   { key: 'firstGoal', name: 'Off the mark', desc: 'Score your first goal' },
-  { key: 'hatTrick', name: 'Hat-trick', desc: 'Score three levels in a row first time (one run)' },
-  { key: 'fiveFirst', name: 'On fire', desc: 'Score five levels in a row first time (one run)' },
-  { key: 'perfectRun', name: 'Ten out of ten', desc: 'A 10-star run: every level first time' },
+  { key: 'hatTrick', name: 'Hat-trick', desc: 'Sudden death: score three levels in a row' },
+  { key: 'fiveFirst', name: 'On fire', desc: 'Sudden death: score five levels in a row' },
+  { key: 'perfectRun', name: 'Ten out of ten', desc: 'Sudden death: score all ten, one go each' },
   { key: 'allLevels', name: 'Full set', desc: 'Score all 10 levels' },
+  { key: 'threeStars', name: 'Three-star finish', desc: 'Get ★★★ on a level' },
+  { key: 'allStars', name: 'Star player', desc: 'Get ★★★ on every level (30 stars)' },
   { key: 'overhead', name: 'Upside down', desc: 'Score level 4, the overhead kick' },
   { key: 'jumpingHeader', name: 'Leap of faith', desc: 'Score level 8, the jumping header' },
   { key: 'scissor', name: 'Scissors', desc: 'Score level 9, the scissor kick' },
   { key: 'flyingVolley', name: 'Take off', desc: 'Score level 10, the flying volley' },
   { key: 'hardLevel', name: 'No stabilisers', desc: 'Score a level on Hard' },
-  { key: 'hardHatTrick', name: 'Proper footballer', desc: 'Score three levels in a row first time on Hard' },
+  { key: 'hardHatTrick', name: 'Proper footballer', desc: 'Sudden death on Hard: score three levels in a row' },
   // how you scored
   { key: 'header', name: 'Head first', desc: 'Score a header' },
   { key: 'volley', name: 'Sweet volley', desc: 'Score a volley (foot, ball in the air, no bounce)' },
@@ -25,6 +27,8 @@ export const ACHIEVEMENTS = [
   { key: 'sliding', name: 'Get in there', desc: 'Score with a sliding or diving touch' },
   { key: 'upsideDown', name: 'Showboat', desc: 'Score with your last touch made upside down' },
   { key: 'streak5', name: 'In the zone', desc: 'Score five balls played in, in a row' },
+  { key: 'crossbar', name: 'Ping!', desc: 'Hit the crossbar' },
+  { key: 'crossbarChallenge', name: 'Crossbar challenge', desc: 'Hit the crossbar from the edge of the box (16.5 m) or further' },
   // the rest
   { key: 'warmup', name: 'Warmed up', desc: 'Finish the warm-up' },
   { key: 'director', name: 'Director', desc: 'Save a replay' },

@@ -153,6 +153,20 @@
     .stars { color: #ffd23a; letter-spacing: 1px; font-size: 14px; }
     .stars i { font-style: normal; color: rgba(255,255,255,0.3); }
     #level .star { font-size: 34px; color: #ffd23a; line-height: 1; }
+    #level .star i { font-style: normal; color: rgba(255,255,255,0.3); }
+    /* the LEVELS page: every level, its stars, the selected one's requirements */
+    #levelsel { top: 50%; transform: translate(-50%, -50%); width: min(600px, 94vw); max-height: 96vh; overflow-y: auto; box-sizing: border-box; padding: 12px 20px; }
+    #levelsel h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: 0.08em; }
+    #levelsel h1 small { font-size: 14px; color: #ffd23a; letter-spacing: 0; }
+    #levelsel .opt { font-size: 15px; font-weight: 700; padding: 4px 12px; margin: 2px 0; border-radius: 9px; opacity: 0.6; text-align: left; }
+    #levelsel .opt b { float: right; color: #ffd23a; letter-spacing: 1px; }
+    #levelsel .opt b i { font-style: normal; color: rgba(255,255,255,0.3); }
+    #levelsel .opt small { display: none; font-size: 12px; font-weight: 600; opacity: 0.85; }
+    #levelsel .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    #levelsel .opt.sel small { display: block; }
+    #levelsel .opt.locked { opacity: 0.3; }
+    #levelsel .opt.locked.sel { opacity: 0.75; background: rgba(255,255,255,0.08); outline-color: rgba(255,255,255,0.4); }
+    body.levelsel #hud, body.levelsel #mode, body.levelsel #hint, body.levelsel #level { display: none; }
   </style>
 </head>
 <body>
@@ -194,12 +208,18 @@
   <div id="menu" class="panel">
     <h1>RAGDOLL FOOTBALL</h1>
     <div class="opt sel" data-opt="0">WARM-UP<small>training: learn the moves, step by step</small></div>
-    <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">score first time for a ★ · go for a 10-star run</small></div>
-    <div class="opt" data-opt="2">FREE PLAY<small>ball at your feet · any delivery with D-pad ←</small></div>
-    <div class="opt" data-opt="3">MY REPLAYS<small id="menuReplays">D-pad ↑ saves the last go as a replay</small></div>
-    <div class="opt" data-opt="4">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
-    <div class="opt" data-opt="5">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
+    <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">up to ★★★ a level · pick any level you've unlocked</small></div>
+    <div class="opt" data-opt="2">SUDDEN DEATH<small id="menuSudden">levels 1-10, one go each - miss and you're out</small></div>
+    <div class="opt" data-opt="3">FREE PLAY<small>ball at your feet · any delivery with D-pad ←</small></div>
+    <div class="opt" data-opt="4">MY REPLAYS<small id="menuReplays">D-pad ↑ saves the last go as a replay</small></div>
+    <div class="opt" data-opt="5">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
+    <div class="opt" data-opt="6">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
+  </div>
+  <div id="levelsel" class="panel off">
+    <h1>LEVELS <small id="levelselStars"></small></h1>
+    <div id="levelselList"></div>
+    <div class="small" style="margin-top:8px;opacity:0.75">↑↓ choose · X play · ○ back</div>
   </div>
   <div id="settings" class="panel off">
     <h1>SETTINGS</h1>
@@ -254,6 +274,7 @@
         <p><b>Options</b> the menu</p>
         <h3>D-PAD (game controls)</h3>
         <p><b>Levels</b> □ play again · ○ next level · ←→ previous / next level · ↑ save replay</p>
+        <p><b>Sudden death</b> ○ next level · □ start again from level 1 (once you're out) · ↑ save replay</p>
         <p><b>Free play</b> ← play the delivery in · ↓ pick the delivery · → ball at your feet · ↑ save replay</p>
         <p><b>Warm-up</b> → skip · ← start again · ↑ back one</p>
         <h3>REPLAYS</h3>
@@ -262,7 +283,7 @@
         <h3>TIPS</h3>
         <p>A straight planted leg can't swing - bend the knee (trigger) first, then swing.</p>
         <p>Volleys: get beside the ball, not under it. Headers: time the L1 flick to the ball arriving.</p>
-        <p>Levels 8-10 need the right part of you, feet off the grass, before the ball bounces.</p>
+        <p>Levels: score for ★, then go back for ★★ and ★★★ - each level says what it wants (a header, feet off the grass, a volley before it bounces, a hard shot…). Options → LEVELS lists them all.</p>
         <p>Easy / Medium difficulty draw the ball's flight and slow time as it arrives.</p>
       </div>
     </div>
