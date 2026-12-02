@@ -16,7 +16,7 @@ const G = 9.81;
 // z = towards the goal is negative (goal line at z = -11, spawn / penalty spot
 // at 0). player: where you're put, facing the goal. start: where the ball is
 // played from. target: where (and how high) it arrives - you have to move
-// there (the ghost ball shows it). T: seconds in the air.
+// there (the spot on the grass shows it). T: seconds in the air.
 export const SITUATIONS = [
   // (easiest first) stars (user): 1 = score it; 2 = score it with stars[0]; 3 =
   // with stars[0] AND stars[1]. Judged on the scoring touch (main.js starsFor):
@@ -143,7 +143,7 @@ const VOLLEY_AIM = 0.4;      // easy mode: a volley's direction is bent this fra
 const VOLLEY_PITCH = 0.6;    // ...and its climb this fraction (knee-extension volleys fly up - real ones are kept down by technique)
 const VOLLEY_AIM_HEIGHT = 1.2;
 const ROLL_DRAG = 0.19;      // a ball rolled along the grass slows at about this rate (1/s, measured)
-const GHOST_NEAR = 0.25;     // m: the ghost ball is fully green when part of you is this close to it...
+const GHOST_NEAR = 0.25;     // m: the arrival spot is fully green when part of you is this close to it...
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
 const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
 const CUE_REACH = 0.4;      // m: the ball passing this close to where the kick's foot will be = in reach
@@ -197,18 +197,13 @@ export class Deliveries {
       color: 0xfff27a, dashSize: 0.25, gapSize: 0.15, transparent: true, opacity: 0.9,
     }));
     this.line.renderOrder = 10;
-    // a see-through "ghost ball" where the ball will be when it reaches you -
-    // it turns green as part of you gets close to it (you're in the right spot)
-    this.meetMat = new THREE.MeshBasicMaterial({ color: GHOST_FAR_COLOR, transparent: true, opacity: 0.55, depthWrite: false });
-    this.meet = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 20, 14), this.meetMat);
-    this.meet.renderOrder = 11;
-    // ...with a spot on the grass under it and a thin stalk down to it, so
-    // you can see how far away (in depth) it really is
+    // a spot on the grass under where the ball will reach you - it turns green
+    // as part of you gets close to that point (you're in the right spot). (The
+    // see-through "ghost ball" up there and its stalk went - user: the release
+    // cue ring does that job better.)
     this.spotMat = new THREE.MeshBasicMaterial({ color: GHOST_FAR_COLOR, transparent: true, opacity: 0.5, depthWrite: false });
     this.spot = new THREE.Mesh(new THREE.CircleGeometry(0.22, 28), this.spotMat);
     this.spot.rotation.x = -Math.PI / 2;
-    this.stalkGeo = new THREE.BufferGeometry();
-    this.stalk = new THREE.Line(this.stalkGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
     this.land = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.24, 32),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
     this.land.rotation.x = -Math.PI / 2;
@@ -219,7 +214,8 @@ export class Deliveries {
     this.cue.renderOrder = 12;
     this.cueDot = new THREE.Mesh(new THREE.SphereGeometry(BALL_R * 0.5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false }));
     this.cueDot.renderOrder = 12;
-    this.markers = [this.line, this.meet, this.land, this.spot, this.stalk];
+    this.markers = [this.line, this.land, this.spot];
+    this.meetAt = new THREE.Vector3();
     for (const m of this.markers) { m.visible = false; scene.add(m); }
     for (const m of [this.cue, this.cueDot]) { m.visible = false; scene.add(m); }
   }
@@ -277,11 +273,8 @@ export class Deliveries {
     this.lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
     this.line.geometry = this.lineGeo;
     this.line.computeLineDistances();
-    this.meet.position.set(target.x, target.y, target.z);
+    this.meetAt.set(target.x, target.y, target.z);
     this.spot.position.set(target.x, 0.012, target.z);
-    this.stalkGeo.dispose();
-    this.stalkGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(target.x, 0.012, target.z), new THREE.Vector3(target.x, target.y - BALL_R, target.z)]);
-    this.stalk.geometry = this.stalkGeo;
     if (landPt) this.land.position.set(landPt.x, 0.01, landPt.z);
     this.showMarkers(this.easy);
     this.land.visible = !!landPt && this.easy;
@@ -295,11 +288,11 @@ export class Deliveries {
     this.cue.visible = false; this.cueDot.visible = false;
   }
 
-  // Ghost ball colour: yellow, turning green as the nearest part of you
+  // Arrival spot colour: yellow, turning green as the nearest part of you
   // (head, feet, shins, chest...) gets close to where the ball will arrive
   updateGhost() {
-    if (!this.meet.visible) return;
-    const g = this.meet.position;
+    if (!this.spot.visible) return;
+    const g = this.meetAt;
     let near = Infinity;
     for (const [name, part] of Object.entries(this.player.parts)) {
       if (name.includes('Arm')) continue; // (hands don't count)
@@ -307,9 +300,8 @@ export class Deliveries {
       near = Math.min(near, Math.hypot(p.x - g.x, p.y - g.y, p.z - g.z) - part.reach - BALL_R);
     }
     const k = Math.min(1, Math.max(0, (GHOST_FAR - near) / (GHOST_FAR - GHOST_NEAR)));
-    this.meetMat.color.copy(GHOST_FAR_COLOR).lerp(GHOST_NEAR_COLOR, k);
-    this.spotMat.color.copy(this.meetMat.color);
-    this.meetMat.opacity = 0.55 + 0.3 * k;
+    this.spotMat.color.copy(GHOST_FAR_COLOR).lerp(GHOST_NEAR_COLOR, k);
+    this.spotMat.opacity = 0.5 + 0.3 * k;
   }
 
   // Call every physics step (dt = simulated seconds)
