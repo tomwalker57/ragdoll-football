@@ -2491,7 +2491,10 @@ export class BodyController {
   // swinging up from hanging takes the follow-through's 0.16-0.3 s - the rest of it
   // played in slow-mo, up to ~0.8 s real at 50% speed)
   get strikeRush() {
-    for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < Math.max(KICK_RUSH, (s.through?.dur ?? 0) + 0.03)) return true;
+    // (back to KICK_RUSH only - user: lifting it for the whole follow-through,
+    // with the game speed too, made time lurch faster on every release; the
+    // real delay was a bug, see the catch-all in step)
+    for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
     return false;
   }
   get kickRush() {

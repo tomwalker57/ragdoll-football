@@ -1296,8 +1296,6 @@ const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, an
 let kickRushK = 0;
 const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
 let inputRush = 0, prevIn = null;
-const STRIKE_SPEED_LIFT = 1;     // of the way from the game speed to 100% while striking (user: no delays - a strike plays at full speed; was 0.5)
-let strikeK = 0;
 function inputActivity(s, dt) {
   const p = prevIn;
   if (p) {
@@ -1320,20 +1318,15 @@ function frame() {
   // lots of buttons": any fresh press / quick flick of a stick also lifts most
   // of the slow-mo for a moment - INPUT_RUSH_K, not all: it's still there to
   // help you time things)
-  // (input first: the frame a trigger is let go already runs at full speed -
-  // the controller only knows about the kick after this frame's physics)
   const s = input.read();
-  const letGo = !!prevIn && [['l2'], ['r2']].some(([k]) => prevIn[k] > 0.15 && s[k] < Math.min(0.3, prevIn[k] * 0.5));
   inputActivity(s, dt);
-  const kicking = controller.kickRush || letGo;
+  const kicking = controller.kickRush;
   const rushTo = kicking ? 1 : inputRush > 0 ? INPUT_RUSH_K : 0;
-  // (a kick lifts it at once - easing in over ~0.04 s was more delay)
-  kickRushK = kicking ? 1 : rushTo > kickRushK ? Math.min(rushTo, kickRushK + dt * RUSH_IN) : Math.max(rushTo, kickRushK - dt * RUSH_OUT);
+  kickRushK = rushTo > kickRushK ? Math.min(rushTo, kickRushK + dt * RUSH_IN) : Math.max(rushTo, kickRushK - dt * RUSH_OUT);
   const slow = THREE.MathUtils.lerp(deliveries.slowmo, 1, kickRushK);
-  // (while a kick is being struck the game speed comes up to 100% too:
-  // STRIKE_SPEED_LIFT - at 50% speed a 0.2 s sweep was 0.4 s real)
-  strikeK = controller.strikeRush || letGo ? 1 : Math.max(0, strikeK - dt * RUSH_OUT * 2);
-  const speedNow = THREE.MathUtils.lerp(gameSpeed(), 1, STRIKE_SPEED_LIFT * strikeK);
+  // (the game speed itself is never lifted for a kick - user: time lurching faster
+  // on every R2 release felt weird; game speed and ball speed stay as set)
+  const speedNow = gameSpeed();
   acc += dt * speedNow * slow;
   controller.timeScale = speedNow * slow;
 
