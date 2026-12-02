@@ -167,6 +167,19 @@
     #levelsel .opt.locked { opacity: 0.3; }
     #levelsel .opt.locked.sel { opacity: 0.75; background: rgba(255,255,255,0.08); outline-color: rgba(255,255,255,0.4); }
     body.levelsel #hud, body.levelsel #mode, body.levelsel #hint, body.levelsel #level { display: none; }
+    /* star rows (result panel, LEVELS page, status card): what each star needs, ticked when done */
+    .req { display: flex; gap: 10px; align-items: baseline; text-align: left; font-size: 14px; font-weight: 700; padding: 3px 10px; margin: 3px 0; border-radius: 7px; background: rgba(255,255,255,0.06); }
+    .req .rs { color: rgba(255,255,255,0.3); min-width: 42px; letter-spacing: 1px; }
+    .req .tk { margin-left: auto; padding-left: 10px; font-weight: 800; color: rgba(255,255,255,0.4); white-space: nowrap; }
+    .req.ok { background: rgba(76,191,99,0.35); } .req.ok .rs { color: #ffd23a; } .req.ok .tk { color: #7dff9a; }
+    .req.had { background: rgba(255,210,58,0.12); } .req.had .rs { color: #ffd23a; } .req.had .tk { color: #ffd23a; }
+    .req.no { opacity: 0.75; }
+    #level .rows { min-width: 340px; margin: 0 0 8px; }
+    #levelsel .opt .rows { margin-top: 4px; }
+    #levelsel .opt.full { color: #7dff9a; }
+    #levelsel .opt .tag { font-size: 11px; font-weight: 800; margin-left: 8px; padding: 1px 6px; border-radius: 5px; background: rgba(76,191,99,0.35); color: #7dff9a; letter-spacing: 0.04em; }
+    #levelsel .opt .tag.part { background: rgba(255,210,58,0.18); color: #ffd23a; }
+    #starNext { font-size: 11.5px; opacity: 0.85; }
   </style>
 </head>
 <body>
@@ -175,6 +188,7 @@
       <div class="title">RAGDOLL FOOTBALL <span id="pad"></span></div>
       <div class="setting"><span><b id="delivery">Level 1</b></span><span class="key" id="deliveryKey">← go</span></div>
       <div class="setting" id="starRow"><span id="stars" class="stars"></span><span class="key" id="bestRun">best ★ 0</span></div>
+      <div class="setting" id="starNext"></div>
       <div class="setting"><span>Goals <b id="goals">0</b> · <b id="easy">Easy</b> <span id="speed">50%</span></span><span class="key">↑ save replay</span></div>
       <div class="setting"><span>△ get up · R3 camera</span><span class="key">Options menu</span></div>
     </div>
@@ -304,7 +318,7 @@
     <div class="track"><div id="replayFill"></div></div>
     <div id="replayKeys"></div>
   </div>
-  <div id="level" class="panel off"><div class="star"></div><div class="t"></div><div class="s"></div><div class="k"></div></div>
+  <div id="level" class="panel off"><div class="star"></div><div class="t"></div><div class="s"></div><div class="rows"></div><div class="k"></div></div>
   <div id="mode">MOVE</div>
   <div id="toast"></div>
   <div id="hint"></div>

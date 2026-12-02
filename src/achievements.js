@@ -27,6 +27,7 @@ export const ACHIEVEMENTS = [
   { key: 'sliding', name: 'Get in there', desc: 'Score with a sliding or diving touch' },
   { key: 'upsideDown', name: 'Showboat', desc: 'Score with your last touch made upside down' },
   { key: 'streak5', name: 'In the zone', desc: 'Score five balls played in, in a row' },
+  { key: 'handOfGod', name: 'Hand of God', desc: 'Score with a handball (the ball goes in off your hand or arm)' },
   { key: 'crossbar', name: 'Ping!', desc: 'Hit the crossbar' },
   { key: 'crossbarChallenge', name: 'Crossbar challenge', desc: 'Hit the crossbar from the edge of the box (16.5 m) or further' },
   // the rest

@@ -123,7 +123,8 @@ const KNEE_CLEAR_AHEAD = 0.1; // s of the thigh's swing looked ahead when checki
 const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its speed × this (it overshot ~0.2 rad)
 const KNEE_CLEAR_AIR_HOLD = 0.06; // s: in the air the clearance may hold a firing knee back at most this long
 const PLANTED_HEAD = 1.3;       // m: the planted-foot rule only applies standing (head above this)
-const LEGS_RUSH_RATE = 2;     // stick units / real s: an R1 leg moving this fast lifts the slow-mo too (kickRush)
+const LEGS_RUSH_RATE = 2;     // stick units / real s: an R1 leg moving this fast lifts the slow-mo too (kickRush)...
+const LEGS_RUSH_HOLD = 0.45;  // ...for this long (real s) after - the whole raise (~0.1 s game), not just while the stick moves
 const KICK_RUSH = 0.12;         // s of game time after a kick fires that slow-mo lifts for (main.js, kickRush)
 const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to straight without scraping, it stays folded
 const KICK_WHIP_HIP = 6, KICK_WHIP_HIP_TIME = 0.12; // hip held firmer (×) for this long once the knee whips (ground kicks)
@@ -413,6 +414,7 @@ export class BodyController {
     // (timeScale = game seconds per real second, set by main.js)
     const t = Math.min(1, (dt * 14) / Math.max(0.3, this.timeScale ?? 1));
     this.lastDt = dt;
+    if (this.legRush > 0) this.legRush -= this.realDt(dt);   // (real time: see kickRush)
     // MOVE ('walk') is the default; hold R1 for LEGS, L1 for BODY. L1 wins if
     // both are held, so you can set a leg with R1 and then lean / spin with L1.
     // (a LEGS kick under way - trigger squeezed with R1, or its strike still
@@ -2273,17 +2275,18 @@ export class BodyController {
       // (once a live swing, it stays one for the whole strike)
       // (only a stick that's still pushed - letting go of the stick as you kick
       // is not a swing: the kick then carries on through from where the leg was)
-      // (user: the follow-through's angle is the stick's - stick still held at the\r
-      // release = the thigh follows it for the whole strike, swung or held still;\r
-      // only with the stick let go does the kick carry on through by itself)\r
-      const live = !snap.swing && sw?.fresh && (snap.live ? sw.mag > 0.5 : snap.held && snap.elapsed - snap.windup < 0.05);
+      // (user, later: "letting go of R2 should be the complete motion through the
+      // kick… the follow-through should happen automatically and in the right
+      // direction" - so a stick held still at the release gets the automatic
+      // follow-through too; only a stick being SWUNG as you let go drives it)
+      const live = !snap.swing && sw?.fresh && (snap.live ? sw.mag > 0.5 : snap.held && snap.elapsed - snap.windup < 0.05 && sw.rate > VOLLEY_SWING_RATE);
       const th = snap.through;
       let prog = 1;
       if (live) {
         // (swinging the stick as you let go: the knee waits for the thigh to come
         // round, as in the automatic side volley - fired at once it flicked the
         // foot out the way the leg pointed, not the way you swung it)
-        if (snap.elapsed - snap.windup < 0.05 && sw.rate > VOLLEY_SWING_RATE) snap.liveMoving = true;
+        snap.liveMoving = true;
         snap.live = true;
         if (snap.liveMoving && th) prog = clamp((snap.elapsed - snap.windup) / th.dur, 0, 1);
         hip.x = sw.tx; hip.z = sw.tz; hip.y = snap.y;
@@ -2419,7 +2422,10 @@ export class BodyController {
     for (const s of Object.values(this.snap ?? {})) if (s && s.time > 0 && s.elapsed - s.windup < KICK_RUSH) return true;
     // (and an R1 leg being moved quickly: in slow-mo a fast push to get the leg
     // out took ~4x as long in real time - "incredibly unresponsive", user)
-    if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) return true;
+    // (it used to last only while the stick moved, ~0.18 s real: the rest of the
+    // raise played in deep slow-mo - near the ball 'it takes like a second', user)
+    if (this.layer === 'legs') for (const sw of Object.values(this.legSwing ?? {})) if (sw?.fresh && sw.rate > LEGS_RUSH_RATE) { this.legRush = LEGS_RUSH_HOLD; return true; }
+    if (this.layer === 'legs' && this.legRush > 0) return true;
     return false;
   }
 

@@ -127,6 +127,8 @@ function checkGoal(dt) {
   if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
     goalCooldown = 3;
     pendingSave = 0; // (he touched it but it still went in)
+    // (user: an achievement for scoring with a handball - it went in off your hand)
+    if (handAgo < 3) { earn('handOfGod'); if (!simulating) setTimeout(() => showToast('HAND OF GOD!', "the referee didn't see a thing"), 900); }
     const at = deliveries.attempt;
     if (at?.scored) return;
     // (a delivery that drifts in without touching you doesn't count)
@@ -236,7 +238,21 @@ function starsFor(at) {
 }
 const starText = (n, of = 3) => '★'.repeat(n) + '☆'.repeat(of - n);
 const starHtml = (n, of = 3) => '★'.repeat(n) + `<i>${'☆'.repeat(of - n)}</i>`;
-const starReqs = (sit) => (sit.stars ? `★★ ${sit.stars[0].text} · ★★★ + ${sit.stars[1].text}` : '');
+// (user: "hard to see what's going on with the stars and which are complete"):
+// the three stars as rows - what each needs, ticked when done. now = this
+// attempt's {n} (the result panel: ✓ this time / ✓ before / ✗), else just the best.
+function starRows(sit, best = 0, now = null) {
+  const rows = [['★', 'Score it'], ['★★', sit.stars?.[0]?.text], ['★★★', sit.stars && `+ ${sit.stars[1].text}`]];
+  return rows.filter((r) => r[1]).map(([s, text], i) => {
+    const k = i + 1, did = !!now && now.n >= k, had = best >= k;
+    const cls = did ? 'ok' : had ? 'had' : 'no';
+    const tk = now ? (did ? '✓' : had ? '✓ before' : '✗') : had ? '✓' : '';
+    return `<div class="req ${cls}"><span class="rs">${s}</span><span>${esc(text)}</span><span class="tk">${tk}</span></div>`;
+  }).join('');
+}
+// the next star to go for on a level ('' once it has all three)
+const nextStar = (sit, best) => (best >= 3 ? '' : best === 0 ? 'score it' : best === 1 ? sit.stars?.[0]?.text : `${sit.stars?.[0]?.text} + ${sit.stars?.[1]?.text}`);
+const starReqs = (sit) =>(sit.stars ? `★★ ${sit.stars[0].text} · ★★★ + ${sit.stars[1].text}` : '');
 
 // put a level's ball in (levels and sudden death)
 function playLevel(n, toast = true) {
@@ -302,13 +318,14 @@ function showResult() {
   if (gameMode === 'sudden') return showSuddenResult(at, n);
   if (at?.scored) {
     const got = at.got ?? { n: 1 };
-    const was = levelScored(n, got);
-    const tick = (ok, c) => `${ok ? '✓' : '✗'} ${c.text}`;
+    const was = levelScored(n, got), best = Math.max(was, got.n);
     levelResult = { scored: true, stars: got.n,
-      title: got.n > was && was > 0 ? `NEW BEST ${starText(got.n)}` : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : `LEVEL ${n} COMPLETE`,
-      sub: sit.stars ? `GOAL! ${tick(got.A, sit.stars[0])} · ${tick(got.B, sit.stars[1])}${got.kmh > 1 ? ` · ${Math.round(got.kmh)} km/h` : ''} · best ${starText(Math.max(was, got.n))}` : 'GOAL!' };
+      title: got.n > was && was > 0 ? 'NEW BEST!' : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : 'GOAL!',
+      sub: `${got.kmh > 1 ? `${Math.round(got.kmh)} km/h · ` : ''}${best === 3 ? 'all three stars on this level ✓' : `next: ${'★'.repeat(best + 1)} ${nextStar(sit, best)}`}`,
+      html: starRows(sit, best, got) };
   } else {
-    levelResult = { scored: false, title: `LEVEL ${n}`, sub: `${missWhy(at)} · ${starReqs(sit)}` };
+    const best = progress.stars[n - 1] || 0;
+    levelResult = { scored: false, title: `LEVEL ${n}`, sub: missWhy(at), html: starRows(sit, best, { n: 0 }) };
   }
 }
 function showSuddenResult(at, n) {
@@ -374,8 +391,11 @@ function trackShot() {
   // (a new touch resets it - the speed that counts is the one off your last
   // touch; the steps the boot stays on the ball are the same touch)
   const b = ball.pos, pp = player.pelvisPos;
-  sinceTouch += STEP;
-  const part = Math.hypot(b.x - pp.x, b.y - 1, b.z - pp.z) < 1.8 && ballTouchesPlayer();
+  sinceTouch += STEP; handAgo += STEP;
+  const near = Math.hypot(b.x - pp.x, b.y - 1, b.z - pp.z) < 1.8;
+  const part = near && ballTouchesPlayer();
+  // (Hand of God: the ball's last touch off you was a hand / arm - those never count as touches)
+  if (part) handAgo = 99; else if (near && ballTouchesArm()) handAgo = 0;
   if (part) {
     if (sinceTouch > 0.3) {
       // a new touch: what it was (records), and it may become a shot (stats)
@@ -409,7 +429,7 @@ function trackShot() {
     if (curShot.counted && !curShot.onTarget && b.z < GOAL_Z + 0.15 && b.z > GOAL_Z - 1 && Math.abs(b.x) < GOAL_HALF_W && b.y < GOAL_H) shotOnTarget();
   }
 }
-let lastTouch = null, curShot = null, prevBallV = null;
+let lastTouch = null, curShot = null, prevBallV = null, handAgo = 99;
 const CROSSBAR_CHALLENGE = 16.5;   // m out (the edge of the box) for the crossbar challenge
 const counting = () => (!simulating || window.game?.statsInSim) && inPlay();
 function shotOnTarget() {
@@ -778,6 +798,15 @@ const isArm = (part) => /Arm/.test(part);
 // (the top of the chest - neck, collar - counts as the head: a ball that came
 // off his neck said "Not a header" - user: make a header a bit wider)
 const HEADER_REACH = 0.4; // m from the head's centre to the ball's centre (touching the head = ~0.23)
+// any arm / hand touching the ball right now (Hand of God - arms never count as a touch)
+function ballTouchesArm() {
+  let hit = false;
+  world.contactPairsWith(ball.collider, (other) => {
+    if (hit || !playerColliders.has(other.handle) || !isArm(playerColliders.get(other.handle))) return;
+    world.contactPair(ball.collider, other, (m) => { if (m.numSolverContacts() > 0) hit = true; });
+  });
+  return hit;
+}
 function ballTouchesPlayer() {
   let hit = null;
   world.contactPairsWith(ball.collider, (other) => {
@@ -952,10 +981,11 @@ const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
-const [levelStar, levelT, levelS, levelK] = levelEl.children;
+const [levelStar, levelT, levelS, levelRows, levelK] = levelEl.children;
+let levelRowsShown = null;
 const starsEl = document.getElementById('stars'), starRowEl = document.getElementById('starRow'), bestRunEl = document.getElementById('bestRun'), menuStarsEl = document.getElementById('menuStars');
 let starsShown = '', levelselShown = '';
-const menuSuddenEl = document.getElementById('menuSudden');
+const menuSuddenEl = document.getElementById('menuSudden'), starNextEl = document.getElementById('starNext');
 const levelselEl = document.getElementById('levelsel'), levelselListEl = document.getElementById('levelselList'), levelselStarsEl = document.getElementById('levelselStars');
 const replaysEl = document.getElementById('replays'), replaysListEl = document.getElementById('replaysList'), replaysCountEl = document.getElementById('replaysCount');
 const replayBarEl = document.getElementById('replayBar'), replayTitleEl = document.getElementById('replayTitle'), replayFillEl = document.getElementById('replayFill'), replayKeysEl = document.getElementById('replayKeys');
@@ -1048,6 +1078,10 @@ function drawHud(s, dt) {
     starsEl.innerHTML = gameMode === 'sudden' ? `SUDDEN DEATH · ${sudden.level - 1} in a row` : starHtml(progress.stars[progress.level - 1] || 0);
   }
   setText(bestRunEl, gameMode === 'sudden' ? `best ${sbest}` : `★ ${totalStars()} / ${SITUATIONS.length * 3}`);
+  // (levels: the next star to go for on this one, so you know what you're playing for)
+  const ns = gameMode === 'levels' ? progress.stars[progress.level - 1] || 0 : -1;
+  starNextEl.style.display = ns >= 0 ? '' : 'none';
+  if (ns >= 0) setText(starNextEl, ns === 3 ? 'all three stars ✓' : `${'★'.repeat(ns + 1)} next: ${nextStar(SITUATIONS[progress.level - 1], ns)}`);
   setText(menuStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3} · pick any level you've unlocked`);
   setText(menuSuddenEl, sbest ? `best: ${sbest} in a row (${DIFFICULTIES[settings.difficulty].name}) · miss once and you're out` : "levels 1-10, one go each - miss and you're out");
   // the LEVELS page
@@ -1060,8 +1094,9 @@ function drawHud(s, dt) {
       setText(levelselStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3}`);
       levelselListEl.innerHTML = SITUATIONS.map((sit, i) => {
         const open = i < progress.unlocked, st = progress.stars[i] || 0;
-        const small = open ? `${esc(sit.desc)}<br>★ score it · ${esc(starReqs(sit))}` : `🔒 score level ${i} to unlock it`;
-        return `<div class="opt${i === levelSel ? ' sel' : ''}${open ? '' : ' locked'}">${i + 1}. ${esc(sit.name)} <b>${open ? starHtml(st) : '🔒'}</b><small>${small}</small></div>`;
+        const small = open ? `${esc(sit.desc)}<div class="rows">${starRows(sit, st)}</div>` : `score level ${i} to unlock it`;
+        const tag = !open ? '' : st === 3 ? '<span class="tag">COMPLETE</span>' : st ? `<span class="tag part">${st} / 3</span>` : '';
+        return `<div class="opt${i === levelSel ? ' sel' : ''}${open ? '' : ' locked'}${st === 3 ? ' full' : ''}">${i + 1}. ${esc(sit.name)}${tag} <b>${open ? starHtml(st) : '🔒'}</b><small>${small}</small></div>`;
       }).join('');
       levelselListEl.children[levelSel]?.scrollIntoView({ block: 'nearest' });
     }
@@ -1116,6 +1151,7 @@ function drawHud(s, dt) {
     const sh = lr.stars ? starHtml(lr.stars) : '';
     if (levelStar.innerHTML !== sh) levelStar.innerHTML = sh;
     setText(levelT, lr.title); setText(levelS, lr.sub);
+    if (levelRowsShown !== (lr.html ?? '')) { levelRowsShown = lr.html ?? ''; levelRows.innerHTML = levelRowsShown; }
     setText(levelK, gameMode === 'sudden'
       ? (sudden.over ? '□ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
       : (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay · Options → LEVELS for the list');
