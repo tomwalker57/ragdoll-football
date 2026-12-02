@@ -108,7 +108,7 @@ export const SITUATIONS = [
   {
     name: 'Volley past him', desc: 'lofted in from behind, a defender closing you down - volley it first time, past him',
     player: { x: 1.2, z: -1.5 }, start: { x: -10, y: 0.3, z: 8 }, target: { x: 0.3, y: 0.8, z: -4 }, T: 1.8,
-    defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.8, speed: 3.6, react: 0.3, reach: 1.0 },
+    defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.5, speed: 3.6, react: 0.3, reach: 1.0 },
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
   },
 ];

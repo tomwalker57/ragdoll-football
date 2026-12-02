@@ -48,6 +48,26 @@ const HEADER_R = 0.45;       // m from his head: an untouched cross this close i
 const BLOCK_REACT = 0.12;    // s: sticking a leg out at a shot is a reflex (moving into position takes `react`)
 const LEAD = 0.3;            // s: he leads a moving ball by this much
 const STILL_SPEED = 2.5, STILL_TIME = 0.7;   // pressing: a ball slower than this for this long - he goes in for it
+// closing down (user: "should close you down a bit"): after your touch his gap
+// to the ball shrinks at CLOSE_RATE m/s to CLOSE_MIN (and his range grows with it)
+const CLOSE_RATE = 1.4, CLOSE_MIN = 1.0;
+// running (user: "limbs that move like you do"): stride phase per metre, thigh
+// swing, knee fold, arm swing, bob and lean at full jog (RUN_FULL m/s)
+const GAIT = 2.3, RUN_FULL = 4, THIGH_SWING = 0.6, KNEE_FOLD = 1.15, ARM_SWING = 0.6, BOB = 0.035, RUN_LEAN = 0.15;
+const KNEE_Y = 0.47, SHIN_LEN = 0.46;
+// slides (user: "sliding tackles or sliding blocks"): feet first along the grass
+const SLIDE_GO = 0.45;       // s skidding along...
+const SLIDE_DOWN = 0.45;     // ...lying there...
+const SLIDE_UP = 0.5;        // ...getting up
+const SLIDE_Y = 0.36, SLIDE_BACK = 1.05;   // body height / lean back while down
+const SLIDE_MAX = 4.5;       // m/s at most (it slows to 30% by the end of the skid)
+const SLIDE_COOL = 1.2;      // s after getting up before another
+const SLIDE_LOOK = 0.35;     // s: a slide tackle goes for where the ball will be
+const SLIDE_TACKLE_R = 2.2;  // m: a ball you're taking away from him this close - he slides in...
+const SLIDE_AFTER = 0.6;     // ...once he's been closing you down this long (s, + reaction)
+const SLIDE_BLOCK_EXTRA = 1.2;   // m beyond his standing reach a shot can be slid at...
+const SLIDE_GET_DOWN = 0.2;  // ...if it gets to him later than this (s)
+const SLIDE_TOE_R = 0.45;    // m: a slowish ball this close to his sliding boot - won
 
 // difficulty: reaction added (s) and speed multiplier (easy / medium / hard)
 export const DEFENDER_LEVELS = [
@@ -79,8 +99,9 @@ export class Defender {
     this.bodyMesh = keeperBody(DEFENDER_KIT, true);
     this.legMeshes = [kitLeg(DEFENDER_KIT), kitLeg(DEFENDER_KIT)];
     this.armMeshes = [defenderArm(), defenderArm()];
-    this.meshes = [this.bodyMesh, ...this.legMeshes, ...this.armMeshes];
-    for (const m of this.meshes) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
+    for (const m of [this.bodyMesh, ...this.legMeshes, ...this.armMeshes]) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
+    // (replays: the shins last - children of the legs, their knee bend is recorded as a local turn)
+    this.meshes = [this.bodyMesh, ...this.legMeshes, ...this.armMeshes, ...this.legMeshes.map((l) => l.userData.shin)];
     this.cfg = null;
     this.setup(null);
   }
@@ -103,6 +124,7 @@ export class Defender {
       x: at.x, z: at.z, vx: 0, vz: 0, y: 0, vy: 0, yaw: 0,
       lunge: 0, lungeSide: 1, lungeT: 0, shift: 0, spread: 0,
       beaten: 0, wasBeaten: false, shotSeen: 0, near: 0, cool: 0, jumped: false, still: 0,
+      phase: 0, close: 0, slide: null, slideCool: 0, slideWait: 0,
     };
     this.hist = [];
     this.touched = false;    // he's had a touch of the ball this attempt
@@ -138,6 +160,10 @@ export class Defender {
     if (past && !s.wasBeaten) s.beaten = BEATEN_TIME;
     s.wasBeaten = past;
     if (s.beaten > 0) s.beaten -= dt;
+    s.slideCool = Math.max(0, s.slideCool - dt);
+    s.cool = Math.max(0, s.cool - dt);
+    if (going && ctx.touched) s.close += dt;
+    if (s.slide) { this.slideStep(dt); this.pose(false); return; }
 
     // ---- where he wants to be ----
     let tx = c.at.x, tz = c.at.z, mode = c.mode ?? 'block';
@@ -157,9 +183,10 @@ export class Defender {
       const n = norm(goalC.x - sb.x, goalC.z - sb.z);
       // (pressing: a ball sitting still at your feet - he steps in to take it)
       s.still = mode === 'press' && this.ball.speed < STILL_SPEED ? s.still + dt : 0;
-      const gap = s.still > STILL_TIME + d.react ? 0.35 : c.gap ?? 2;
+      const closing = c.close === false ? 0 : CLOSE_RATE * s.close;
+      const gap0 = c.gap ?? 2, gap = s.still > STILL_TIME + d.react ? 0.35 : Math.max(Math.min(gap0, CLOSE_MIN), gap0 - closing);
       tx = sb.x + n.x * gap; tz = sb.z + n.z * gap;
-      const home = mode === 'intercept' ? c.to : c.at, range = c.range ?? (mode === 'press' ? 99 : 2.5);
+      const home = mode === 'intercept' ? c.to : c.at, range = (c.range ?? (mode === 'press' ? 99 : 2.5)) + closing;
       const dx = tx - home.x, dz = tz - home.z, dl = Math.hypot(dx, dz);
       if (dl > range) { tx = home.x + dx / dl * range; tz = home.z + dz / dl * range; }
     }
@@ -173,6 +200,7 @@ export class Defender {
     s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc);
     if (turned) { s.vx *= 1 - Math.min(1, dt * 6); s.vz *= 1 - Math.min(1, dt * 6); }
     s.x += s.vx * dt; s.z += s.vz * dt;
+    s.phase += Math.hypot(s.vx, s.vz) * GAIT * dt;
 
     // ---- face the ball (turning at a limited rate) ----
     const fy = this.faceYaw();
@@ -186,6 +214,8 @@ export class Defender {
 
     // ---- read a shot: the ball coming past him, within reach ----
     const hv = Math.hypot(bv.x, bv.z);
+    const slides = c.slides !== false && ctx.touched && !turned && !s.wasBeaten && s.slideCool <= 0 && s.y <= 0;
+    const reach = (c.reach ?? 1.0) + 0.15;
     let shot = null;
     if (going && !turned && hv > 4 && (ctx.touched || mode !== 'jump')) {
       const rx = s.x - b.x, rz = s.z - b.z;
@@ -193,11 +223,16 @@ export class Defender {
       if (tc > 0 && tc < 0.9) {
         const cx = b.x + bv.x * tc, cz = b.z + bv.z * tc, cy = b.y + bv.y * tc - 0.5 * G * tc * tc;
         const lat = Math.hypot(cx - s.x, cz - s.z);
-        if (lat < (c.reach ?? 1.0) + 0.15 && cy < 2.0) shot = { cx, cz, lat, tc };
+        if (lat < reach + (slides ? SLIDE_BLOCK_EXTRA : 0) && cy < (lat < reach ? 2.0 : 0.8)) shot = { cx, cz, lat, tc };
       }
     }
     s.shotSeen = shot ? s.shotSeen + dt : 0;
-    if (shot && s.shotSeen >= blockReact && s.lungeT <= 0 && shot.lat > 0.25) {
+    // a shot just beyond his reach, low, that he's seen in time: a sliding block
+    if (shot && shot.lat >= reach && s.shotSeen >= blockReact && shot.tc > SLIDE_GET_DOWN) {
+      this.startSlide(shot.cx, shot.cz, shot.lat - 0.7);
+      this.pose(false); return;
+    }
+    if (shot && shot.lat < reach && s.shotSeen >= blockReact && s.lungeT <= 0 && shot.lat > 0.25) {
       const right = { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) };
       s.lungeSide = Math.sign((shot.cx - s.x) * right.x + (shot.cz - s.z) * right.z) || 1;
       s.lungeAim = Math.min(LUNGE_MAX, Math.asin(clamp((shot.lat - HIP_X - LUNGE_SHIFT * 0.5) / LEG_LEN, 0.15, 1)));
@@ -220,8 +255,17 @@ export class Defender {
     }
     if (s.y > 0 || s.vy > 0) { s.vy -= G * dt; s.y = Math.max(0, s.y + s.vy * dt); if (s.y === 0) s.vy = 0; }
 
+    // ---- a sliding tackle: you're taking the ball away from him (a touch to
+    // the side / past him), it's slow and on the grass, and he can get there ----
+    if (slides && live && s.close > SLIDE_AFTER + d.react && this.ball.speed < 7 && b.y < 0.5 && hv > 1.5) {
+      const px = b.x + bv.x * SLIDE_LOOK, pz = b.z + bv.z * SLIDE_LOOK;
+      const now = Math.hypot(b.x - s.x, b.z - s.z), then = Math.hypot(px - s.x, pz - s.z);
+      const escaping = now < SLIDE_TACKLE_R && then > 1.1 && then < SLIDE_TACKLE_R && then > now - 0.2;
+      s.slideWait = escaping ? s.slideWait + dt : 0;
+      if (s.slideWait >= react + 0.1) { this.startSlide(px, pz, then - 0.8); this.pose(false); return; }
+    } else s.slideWait = 0;
+
     // ---- win the ball: a slow ball at his feet, or an untouched cross at his head ----
-    s.cool = Math.max(0, s.cool - dt);
     const feet = this.footPoints();
     const nearFoot = Math.min(...feet.map((f) => Math.hypot(b.x - f.x, b.z - f.z)), bd);
     const slow = this.ball.speed < TACKLE_MAX_SPEED;
@@ -233,6 +277,41 @@ export class Defender {
       else if (c.mode === 'intercept' && b.y < 1.2 && nearFoot < TACKLE_R) this.clear('tackled');
     }
     this.pose(false);
+  }
+
+  // go to ground feet first towards (x, z), covering about `dist` m in the skid
+  startSlide(x, z, dist) {
+    const s = this.s, dir = norm(x - s.x, z - s.z);
+    // (the skid slows to 30%: distance = v * SLIDE_GO * 0.65)
+    const v = clamp(dist / (SLIDE_GO * 0.65), 1.5, SLIDE_MAX);
+    s.slide = { t: 0, dx: dir.x, dz: dir.z, v, yaw: Math.atan2(dir.x, dir.z) };
+    s.lungeT = 0; s.lunge = 0; s.shift = 0; s.slideWait = 0; s.shotSeen = 0;
+  }
+  slideStep(dt) {
+    const s = this.s, sl = s.slide, b = this.ball.pos;
+    sl.t += dt;
+    if (sl.t < SLIDE_GO) {
+      const v = sl.v * (1 - 0.7 * sl.t / SLIDE_GO);
+      s.x += sl.dx * v * dt; s.z += sl.dz * v * dt;
+    }
+    s.vx = 0; s.vz = 0;
+    let dy = sl.yaw - s.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    s.yaw += clamp(dy, -20 * dt, 20 * dt);
+    s.spread = Math.max(0, s.spread - dt * 4);
+    // the sliding boot gets a slowish ball on the grass: his
+    if (sl.t < SLIDE_GO + SLIDE_DOWN && s.cool <= 0 && b.y < 0.5 && this.ball.speed < 9) {
+      const toe = this.legEnds?.[1]?.foot;
+      if (toe && Math.hypot(b.x - toe.x, b.z - toe.z) < SLIDE_TOE_R) this.clear('tackled');
+    }
+    if (sl.t > SLIDE_GO + SLIDE_DOWN + SLIDE_UP) { s.slide = null; s.slideCool = SLIDE_COOL; }
+  }
+  // how far down he is in a slide (0 standing - 1 on the grass)
+  slideAmt() {
+    const sl = this.s.slide;
+    if (!sl) return 0;
+    if (sl.t < 0.12) return sl.t / 0.12;
+    if (sl.t < SLIDE_GO + SLIDE_DOWN) return 1;
+    return clamp(1 - (sl.t - SLIDE_GO - SLIDE_DOWN) / SLIDE_UP, 0, 1);
   }
 
   // poke / head it away: away from goal and out to the side
@@ -273,13 +352,22 @@ export class Defender {
 
   // place bodies + meshes for the current state
   pose(teleport) {
-    const s = this.s;
+    const s = this.s, a = this.slideAmt();
     const qYaw = new THREE.Quaternion().setFromAxisAngle(v3(0, 1, 0), s.yaw);
     const right = v3(1, 0, 0).applyQuaternion(qYaw);
-    const drop = 0.22 * (s.lunge / LUNGE_MAX) + 0.06 * s.spread;   // lower when stretching / set
-    const centre = v3(s.x, STAND_Y + s.y - drop, s.z).addScaledVector(right, s.lungeSide * LUNGE_SHIFT * s.shift);
-    // a slight lean away from a blocking leg (balance)
-    const qBody = new THREE.Quaternion().setFromAxisAngle(v3(0, 0, 1), s.lungeSide * 0.25 * (s.lunge / LUNGE_MAX)).premultiply(qYaw);
+    // running: how fast, and which way relative to where he faces (he often
+    // runs sideways / backwards, facing the ball)
+    const sp = Math.hypot(s.vx, s.vz);
+    const run = clamp(sp / RUN_FULL, 0, 1) * (1 - a);
+    const fwd = sp > 0.05 ? (s.vx * Math.sin(s.yaw) + s.vz * Math.cos(s.yaw)) / sp : 0;
+    const side = sp > 0.05 ? (s.vx * Math.cos(s.yaw) - s.vz * Math.sin(s.yaw)) / sp : 0;
+    const drop = 0.22 * (s.lunge / LUNGE_MAX) + 0.06 * s.spread + 0.04 * run;   // lower when stretching / set / running
+    const standY = STAND_Y + s.y - drop + BOB * run * Math.abs(Math.sin(s.phase));
+    const centre = v3(s.x, lerp(standY, SLIDE_Y, a), s.z).addScaledVector(right, s.lungeSide * LUNGE_SHIFT * s.shift);
+    // leaning into the run, away from a blocking leg (balance), back in a slide
+    const qBody = qYaw.clone()
+      .multiply(qAxis(1, 0, 0, RUN_LEAN * run * fwd - SLIDE_BACK * a))
+      .multiply(qAxis(0, 0, 1, s.lungeSide * 0.25 * (s.lunge / LUNGE_MAX) - 0.08 * run * side));
     const set = (body, pos, q) => {
       if (teleport) { body.setTranslation(pos, true); body.setRotation(q, true); }
       body.setNextKinematicTranslation(pos);
@@ -287,28 +375,46 @@ export class Defender {
     };
     set(this.torso, centre, qBody);
     this.bodyMesh.position.copy(centre); this.bodyMesh.quaternion.copy(qBody);
-    // legs: from the hips, splayed (set) or one stretched out (block)
+    // legs: from the hips - striding, splayed (set), one stretched out (block),
+    // or feet first along the grass (slide: right leg leads, left tucked)
     const splay = STANCE_SPLAY + (SPREAD_SPLAY - STANCE_SPLAY) * s.spread;
+    const air = s.y > 0.05 ? 1 : 0;
     this.legEnds = [-1, 1].map((sd, i) => {
-      const a = sd === s.lungeSide ? Math.max(splay, s.lunge) : splay * (s.lunge > 0.3 ? 0.6 : 1);
-      // (a jumping defender tucks his legs a little)
-      const qLeg = new THREE.Quaternion().setFromAxisAngle(v3(0, 0, 1), sd * a).premultiply(qYaw);
+      const ph = s.phase + (sd > 0 ? 0 : Math.PI);
+      const sw = Math.sin(ph), cw = Math.cos(ph);
+      const out = sd === s.lungeSide ? Math.max(splay, s.lunge) : splay * (s.lunge > 0.3 ? 0.6 : 1);
+      let thighX = -THIGH_SWING * run * fwd * sw - 0.35 * air;          // (- = forward)
+      let thighZ = sd * out + 0.3 * run * side * sw;
+      let knee = 0.1 + 0.15 * s.spread + KNEE_FOLD * run * Math.max(0, cw * (fwd < -0.3 ? -1 : 1)) * Math.max(Math.abs(fwd), 0.4) + 0.6 * air;
+      if (a > 0) {
+        const lead = sd > 0;
+        thighX = lerp(thighX, lead ? -1.3 : -0.45, a);
+        thighZ = lerp(thighZ, sd * 0.12, a);
+        knee = lerp(knee, lead ? 0.05 : 1.6, a);
+      }
+      const qLeg = qYaw.clone().multiply(qAxis(0, 0, 1, thighZ)).multiply(qAxis(1, 0, 0, thighX));
+      const qShin = qLeg.clone().multiply(qAxis(1, 0, 0, knee));
       const hip = v3(sd * HIP_X, HIP_Y, 0).applyQuaternion(qBody).add(centre);
-      const dir = v3(0, -1, 0).applyQuaternion(qLeg);
+      const kneeP = hip.clone().addScaledVector(v3(0, -1, 0).applyQuaternion(qLeg), KNEE_Y);
+      const foot = kneeP.clone().addScaledVector(v3(0, -1, 0).applyQuaternion(qShin), SHIN_LEN);
       // (the foot never below the grass: lift the whole leg if it would be)
-      const foot = hip.clone().addScaledVector(dir, LEG_LEN);
-      if (foot.y < 0.04) hip.y += 0.04 - foot.y, foot.y = 0.04;
-      const mid = hip.clone().addScaledVector(dir, LEG_LEN / 2);
-      set(this.legs[i], mid, qLeg);
+      if (foot.y < 0.04) { const up = 0.04 - foot.y; hip.y += up; kneeP.y += up; foot.y = 0.04; }
+      // (the collider: hip to boot, a straight capsule)
+      const axis = hip.clone().sub(foot);
+      const mid = hip.clone().add(foot).multiplyScalar(0.5);
+      set(this.legs[i], mid, new THREE.Quaternion().setFromUnitVectors(v3(0, 1, 0), axis.normalize()));
       this.legMeshes[i].position.copy(hip); this.legMeshes[i].quaternion.copy(qLeg);
+      this.legMeshes[i].userData.shin.rotation.x = knee;
       return { foot };
     });
-    // arms: hanging, a little out when set, up when jumping
-    const armOut = 0.18 + SPREAD_ARMS * s.spread + (s.y > 0.05 ? 0.6 : 0);
+    // arms: swinging against the legs when running, a little out when set,
+    // up when jumping, out to the side in a slide
+    const armOut = 0.18 + SPREAD_ARMS * s.spread * (1 - a) + 0.6 * air + 0.9 * a;
     this.arms.forEach((arm, i) => {
       const sd = i === 0 ? -1 : 1;
+      const swing = ARM_SWING * run * fwd * Math.sin(s.phase + (sd > 0 ? Math.PI : 0));   // (+ = forward)
       const shoulder = v3(sd * SHOULDER_OUT, SHOULDER_UP, 0).applyQuaternion(qBody).add(centre);
-      const dir = v3(sd * Math.sin(armOut), -Math.cos(armOut), 0.12).normalize().applyQuaternion(qBody);
+      const dir = v3(sd * Math.sin(armOut), -Math.cos(armOut), 0.12).normalize().applyQuaternion(qAxis(1, 0, 0, -swing)).applyQuaternion(qBody);
       const mid = shoulder.clone().addScaledVector(dir, ARM_HALF + ARM_R);
       const q = new THREE.Quaternion().setFromUnitVectors(v3(0, 1, 0), dir);
       set(arm, mid, q);
@@ -318,4 +424,6 @@ export class Defender {
 }
 
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function lerp(a, b, k) { return a + (b - a) * k; }
+function qAxis(x, y, z, ang) { return new THREE.Quaternion().setFromAxisAngle(v3(x, y, z), ang); }
 function norm(x, z) { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l }; }

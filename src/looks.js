@@ -248,15 +248,21 @@ export function kitLeg(k = KEEPER_KIT) {
   const quad = mesh(new THREE.SphereGeometry(0.068, 14, 10), skin, 0, -0.33, 0.026);
   quad.scale.set(0.95, 1.8, 0.75); leg.add(quad);
   leg.add(mesh(new THREE.SphereGeometry(0.047, 12, 10), skin, 0, -0.5, 0.014));
-  leg.add(mesh(limb(0.05, 0.054, -0.62, -0.46), skin));
   leg.add(mesh(limb(0.092, 0.1, -0.3, -0.02), shorts));
-  leg.add(mesh(limb(0.038, 0.056, -0.93, -0.55, 0.016, 0.66), socks));
-  const calf = mesh(new THREE.SphereGeometry(0.046, 12, 10), socks, 0, -0.68, -0.018);
-  calf.scale.set(0.95, 1.7, 0.85); leg.add(calf);
+  // the shin hangs from the knee (KNEE_Y), so it can bend: leg.userData.shin.rotation.x
+  // (+ = heel back). Static legs (the keeper) just leave it straight.
+  const KY = -0.47, shin = new THREE.Group();
+  shin.position.y = KY;
+  shin.add(mesh(limb(0.05, 0.054, -0.62 - KY, -0.46 - KY), skin));
+  shin.add(mesh(limb(0.038, 0.056, -0.93 - KY, -0.55 - KY, 0.016, 0.66), socks));
+  const calf = mesh(new THREE.SphereGeometry(0.046, 12, 10), socks, 0, -0.68 - KY, -0.018);
+  calf.scale.set(0.95, 1.7, 0.85); shin.add(calf);
   const b = boot(k.boots, k.bootAccent);
   b.rotation.y = Math.PI; // toes towards +Z
-  b.position.set(0, -0.93, 0.03);
-  leg.add(b);
+  b.position.set(0, -0.93 - KY, 0.03);
+  shin.add(b);
+  leg.add(shin);
+  leg.userData.shin = shin;
   return leg;
 }
 

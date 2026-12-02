@@ -718,7 +718,8 @@ async function watchReplay(meta, makeVideo, data = null, back = 'replays') {
   data ??= await loadReplay(meta.id);
   replayBack = back;
   // (saved before the defender existed: the same objects minus his)
-  const objs = meta.objects === replayObjects.length ? replayObjects : meta.objects === replayObjects.length - defender.meshes.length ? replayObjects.slice(0, meta.objects) : null;
+  // (objects are only ever added at the end: an older replay is a prefix of today's list)
+  const objs = meta.objects <= replayObjects.length && meta.objects >= replayObjects.length - defender.meshes.length ? replayObjects.slice(0, meta.objects) : null;
   if (!data || !objs) { showToast("Can't play that one", 'it was saved by an older version'); return; }
   replayPlayer = new ReplayPlayer({ meta, data }, objs, camera);
   gameMode = 'replay';
@@ -1254,7 +1255,10 @@ function drawHud(s, dt) {
   for (const sec of sections) { sec.classList.toggle('active', sec.dataset.layer === controller.layer); sec.classList.toggle('want', sec.dataset.layer === want); }
   const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
   if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
-  const hint = gameMode === 'warmup' ? '' : hints.update(s, dt);   // (the warm-up card does the teaching)
+  // (the warm-up card does the teaching; none over the result panel / instant replay - user: "You're down -
+  // press △" showed through the GOAL panel)
+  const hintOff = gameMode === 'warmup' || (inLevels() && levelResult) || instant?.rp;
+  const hint = hintOff ? '' : hints.update(s, dt);
   if (hintEl.textContent !== hint) hintEl.textContent = hint;
 }
 

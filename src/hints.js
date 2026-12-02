@@ -54,7 +54,7 @@ export class Hints {
 
     // Highest priority first
     const rules = [
-      [deliveryTip, `${this.deliveries?.situation.name}: get to the yellow ghost ball and meet it there - it has to go in first time.`],
+      [deliveryTip, `${this.deliveries?.situation.name}: get to the yellow ghost ball and meet it there${this.deliveries?.situation.window ? '' : ' - it has to go in first time'}.`],
       [fallen, "You're down - press △ to get up."],
       [layer === 'body' && this.layerTime.body < LAYER_INTRO,
         'BODY: left stick leans you (running: ↑ dive, ↓ slide). Right stick = header - flick it for power.'],
