@@ -2202,11 +2202,13 @@ export class BodyController {
       // Before, the thigh just froze and only the knee straightened, so a
       // cocked leg never came through.
       let through = null;
+      // (the leg's stick still pushed as you let go: the stick decides the strike's line)
+      const held = swingTo == null && this.legSwing?.[leg]?.fresh && (this.legSwing[leg].raw ?? 0) > 0.5;
       if (swingTo == null) {
         const sgn = leg === 'R' ? 1 : -1;
         // (a quick press chambers first - the strike then starts from the chamber)
         const quick = peak >= SNAP_GENTLE && P.kneeAngle(leg) > CHAMBER_KNEE;
-        const x0 = quick ? Math.min(HIP_SWING_MAX, hip.x + CHAMBER_HIP * 0.5) : hip.x, o0 = sgn * hip.z; // o0: + = out
+        const x0 = quick && !held ? Math.min(HIP_SWING_MAX, hip.x + CHAMBER_HIP * 0.5) : hip.x, o0 = sgn * hip.z; // o0: + = out
         const side = clamp((o0 - 0.35) / 0.5, 0, 1);  // how much of a side-volley shape it is
         const r0 = Math.hypot(Math.max(0, x0), Math.max(0, o0));
         const gentle = peak < SNAP_GENTLE ? 0.5 : 1;
@@ -2238,7 +2240,7 @@ export class BodyController {
       // instead of sweeping it through the plane the leg sits in)
       const untwist = clamp(Math.abs(hip.z) / SNAP_UNTWIST_OUT, 0, 1);
       this.snap[leg] = { time: (swing ? SWING_KICK_TIME : Math.max(SNAP_TIME, (through?.dur ?? 0) + THROUGH_HOLD)) + windup, windup, elapsed: 0, swing, x, y: swing ? 0 : hip.y * (1 - untwist), z, power, through,
-        high: swing ? 0 : high, chamberX: hip.x + CHAMBER_HIP * 0.5, fromGround: !P.airborne && !this.inJump && !(this.jumpTimer > 0), trunk };
+        high: swing ? 0 : high, chamberX: hip.x + (held ? 0 : CHAMBER_HIP * 0.5), held, fromGround: !P.airborne && !this.inJump && !(this.jumpTimer > 0), trunk };
       this.charge[leg] = 0;
       if (this.kneePrev) delete this.kneePrev[leg];
     }
@@ -2271,11 +2273,19 @@ export class BodyController {
       // (once a live swing, it stays one for the whole strike)
       // (only a stick that's still pushed - letting go of the stick as you kick
       // is not a swing: the kick then carries on through from where the leg was)
-      const live = !snap.swing && sw?.fresh && sw.mag > 0.5 && (snap.live || (snap.elapsed - snap.windup < 0.05 && sw.rate > VOLLEY_SWING_RATE));
+      // (user: the follow-through's angle is the stick's - stick still held at the\r
+      // release = the thigh follows it for the whole strike, swung or held still;\r
+      // only with the stick let go does the kick carry on through by itself)\r
+      const live = !snap.swing && sw?.fresh && (snap.live ? sw.mag > 0.5 : snap.held && snap.elapsed - snap.windup < 0.05);
       const th = snap.through;
       let prog = 1;
       if (live) {
+        // (swinging the stick as you let go: the knee waits for the thigh to come
+        // round, as in the automatic side volley - fired at once it flicked the
+        // foot out the way the leg pointed, not the way you swung it)
+        if (snap.elapsed - snap.windup < 0.05 && sw.rate > VOLLEY_SWING_RATE) snap.liveMoving = true;
         snap.live = true;
+        if (snap.liveMoving && th) prog = clamp((snap.elapsed - snap.windup) / th.dur, 0, 1);
         hip.x = sw.tx; hip.z = sw.tz; hip.y = snap.y;
       } else if (th) {
         // follow-through: the thigh target travels from where the leg was to the
@@ -2348,11 +2358,11 @@ export class BodyController {
         snap.lift = Math.min(SCRAPE_LIFT_MAX, (snap.lift ?? 0) + RUN_CLEAR_LIFT * this.lastDt); // (works for follow-through kicks too)
       }
       // (the body may turn a little with a sweeping side volley - see the facing hold)
-      this.kickSweep = th && prog < 1 ? th.side : 0;
+      this.kickSweep = th && prog < 1 && !live ? th.side : 0;
       // Side volley swivel: the hips turn with the leg as it comes round (the
       // power of a real side volley comes from the whole body turning) and the
       // body leans away from it, which lifts the kicking foot higher
-      if (th && !snap.trunk && th.side > 0) {
+      if (th && !snap.trunk && th.side > 0 && !live) {
         const amt = th.side * snap.power;
         this.kickSwivel = { yaw: th.sgn * SWIVEL_YAW * amt * (prog * prog * (3 - 2 * prog)), lean: th.sgn * SWIVEL_LEAN * amt, fresh: true };
       }
@@ -2493,6 +2503,7 @@ export class BodyController {
     // (R1 legs follow the stick quicker, to adjust a volley at the last moment)
     if (swingTo == null && this.layer === 'legs') t = Math.min(1, t * LEGS_QUICK.lerp);
     const sign = leg === 'R' ? 1 : -1;
+    const rawStick = Math.hypot(out, stickY);   // (the thumb's real push, before the latch below)
     if (swingTo == null) trigger = this.volleyTiming(leg, trigger);
     // While the trigger is squeezed the leg stays where you last pushed it:
     // let go of the stick and it doesn't drop back - the kick goes from there.
@@ -2540,9 +2551,15 @@ export class BodyController {
     // (easy-mode swing kicks: the same backswing whatever the charge - reached
     // within ~0.2 s - so the foot always meets the ball the same way; the charge
     // only sets the power. LEGS-mode kicks cock further the longer you hold.)
+    // (user: "the R2 hold shouldn't change the angle of his leg… that should be
+    // entirely decided by the stick": with the leg's stick pushed, the trigger
+    // only bends the knee and charges the kick - no thigh lift / draw-back, no
+    // narrower opening, no twist. A full stick out with R2 used to pull the leg
+    // forward and back in. With the stick left alone R2 still chambers.)
+    const byStick = swingTo == null ? clamp((mag - 0.2) / 0.3, 0, 1) : 0;
     const cock = swingTo != null
       ? (trigger > 0.3 ? SWING_BACKSWING * Math.min(1, charge * 3) : 0)
-      : COCK_HIP * charge * lerp(Math.max(0, -fwd), 1 - Math.max(0, fwd), otherBusy);
+      : COCK_HIP * charge * lerp(Math.max(0, -fwd), 1 - Math.max(0, fwd), otherBusy) * (1 - byStick);
     // (R1 / L1: a plain R2 - stick left alone - chambers the knee up in front,
     // ready to volley a ball coming at you; it used to draw the thigh back as
     // for a ground kick, and the foot whipped through just above the grass.
@@ -2561,15 +2578,15 @@ export class BodyController {
     // (the release step itself still counts as chambered - the strike starts
     // from here, and dropping the thigh on that step lowered the whole kick)
     const trigC = (this.trigPeak?.[leg] ?? 0) > 0.15 ? Math.max(trigger, this.trigPeak[leg]) : trigger;
-    const chamber = swingTo == null ? trigC * (CHAMBER_HIP * (1 - Math.max(0, -fwd)) + CHAMBER_VOLLEY * Math.max(0, 1 - 2 * mag) * (1 - otherBusy)) : 0;
+    const chamber = swingTo == null ? trigC * (CHAMBER_HIP * (1 - Math.max(0, -fwd)) + CHAMBER_VOLLEY * Math.max(0, 1 - 2 * mag) * (1 - otherBusy)) * (1 - byStick) : 0;
     let tx = clamp(STANCE.hipX + pitch - cock + chamber, -1.5, 2.0);
-    let tz = clamp(STANCE.hipZ + abd, -1.1, lerp(1.5, HIP_OUT_BENT_MAX, bent));
+    let tz = clamp(STANCE.hipZ + abd, -1.1, lerp(1.5, HIP_OUT_BENT_MAX, bent * (1 - byStick)));
     const swingMax = HIP_SWING_MAX;
     const swingNow = Math.hypot(tx, Math.max(0, tz));
     if (swingNow > swingMax) { const f = swingMax / swingNow; tx *= f; if (tz > 0) tz *= f; }
     hip.x = lerp(hip.x, tx, t);
     hip.z = lerp(hip.z, sign * tz, t);
-    const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
+    const twist = bent * (HIP_TWIST_OUT * Math.max(0, out) * (1 - byStick) - HIP_TWIST_IN * Math.max(0, -out) + HIP_TWIST_BACK * Math.max(0, -fwd));
     hip.y = lerp(hip.y, sign * twist, t);
 
     // A lifted leg straightens by itself; the trigger bends it. Holding the
@@ -2607,7 +2624,7 @@ export class BodyController {
       const old = this.legSwing[leg]?.rate ?? 0;
       const rate = lerp(old, inst, Math.min(1, realDt / 0.08));
       this.legSwing[leg] = {
-        rate, fresh: true, tx, tz: sign * tz, pitch, mag, gap: Math.hypot(tx - hip.x, sign * tz - hip.z),
+        rate, fresh: true, tx, tz: sign * tz, pitch, mag, raw: rawStick, gap: Math.hypot(tx - hip.x, sign * tz - hip.z),
         boost: 1 + LEGS_FAST_BOOST * clamp(rate / LEGS_FAST_RATE, 0, 1) * mag,
       };
     }
