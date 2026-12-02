@@ -134,7 +134,7 @@ const KNEE_CLEAR_PART = 0.4;    // rad: if the knee can't get this close to stra
 const KICK_WHIP_HIP = 6, KICK_WHIP_HIP_TIME = 0.12; // hip held firmer (×) for this long once the knee whips (ground kicks)
 const THIGH_TO_KNEE = 0.22, SHIN_LEN = 0.4; // (ragdoll leg geometry: thigh centre -> knee, knee -> ankle)
 const CHAMBER_KNEE = -2.1;   // rad: the knee counts as chambered once folded this far
-const CHAMBER_WINDUP = 0.2;// s: a quick press let go before the knee folded chambers this long, then strikes
+const CHAMBER_WINDUP = 0.06; // s: a quick press let go before the knee folded chambers at most this long, then strikes (was 0.2; user: no delays. 0 = no chamber at all cost the flying volley half its pace, 31 -> 17 m/s)
 const VOLLEY_SWING_RATE = 2.5; // stick units / real s: letting go of the trigger while the stick moves this fast = whole-leg volley
 // R1 legs move a bit quicker (user: to adjust volleys): hip + knee this much
 // stronger, and the leg targets follow the stick this much faster
@@ -419,6 +419,7 @@ export class BodyController {
     // (timeScale = game seconds per real second, set by main.js)
     const t = Math.min(1, (dt * 14) / Math.max(0.3, this.timeScale ?? 1));
     this.lastDt = dt;
+    this.stepNo = (this.stepNo ?? 0) + 1;   // (snapKick marks the legs it ran this step - see the catch-all before the assist)
     if (this.legRush > 0) this.legRush -= this.realDt(dt);   // (real time: see kickRush)
     if (this.legRushMax > 0) this.legRushMax -= this.realDt(dt);
     // MOVE ('walk') is the default; hold R1 for LEGS, L1 for BODY. L1 wins if
@@ -1908,6 +1909,21 @@ export class BodyController {
         if (flat) b.setAngvel({ x: w.x * (1 - flat), y: w.y, z: w.z * (1 - flat) }, true);
       }
     }
+    // Catch-all: a kick never waits for the right state (user: "consistently
+    // not releasing until much after I release the button"). Some states (a
+    // jump that ends without really leaving the grass, landings...) never ran
+    // snapKick, so a release in one sat frozen - up to ~0.6 s of game time -
+    // until a state that kicks came round. Any leg with a strike under way or a
+    // trigger just let go that wasn't handled this step is handled here.
+    for (const leg of ['L', 'R']) {
+      if (this.snapRan?.[leg] === this.stepNo) continue;
+      const trig = leg === 'L' ? s.l2 : s.r2, pk = this.trigPeak?.[leg] ?? 0;
+      if (this.snap?.[leg]?.time > 0 || (pk > 0.15 && trig < Math.max(0.08, pk * 0.35))) {
+        P.unlimp ??= {};
+        for (const j of ['hip', 'knee', 'ankle']) P.unlimp[j + leg] = true;
+        this.snapKick(leg, trig, p['hip' + leg]);
+      }
+    }
     P.assist(assistLevel * A.balance, dt, pelvisTilt, torsoTilt, {
       // (+ the side-volley swivel: the hips turn with the sweeping leg)
       heading: this.heading + (this.kickSwivel && !airborne ? this.kickSwivel.yaw : 0),
@@ -2179,6 +2195,7 @@ export class BodyController {
   snapKick(leg, trigger, hip, swingTo = null) {
     const P = this.player, p = P.pose;
     this.snap ??= {}; this.prevTrig ??= {};
+    (this.snapRan ??= {})[leg] = this.stepNo;
     // (a LEGS / BODY snap from the foot you're standing on - the other one up -
     // doesn't fire: that would kick your only support away. With both feet
     // down it does - it used to be cancelled then too, leaving the leg doing
