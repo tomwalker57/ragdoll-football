@@ -1297,6 +1297,7 @@ const CAM_AUTO_YAW = 0.55;    // rad: during a cross the camera swings this far 
 const camOrbit = { yaw: 0, pitch: 0, held: false, moved: false, manual: false };
 const CAM_AUTO_WIDE = 5;      // m: a ball played in from at least this far to the side is a cross from wide
 let camYawNow = 0, camAuto = 0, camAutoSide = null;
+const stickYaw = { lx: null, rx: null };   // camera yaw each stick was pushed at (held = kept)
 const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, and how fast it comes back
 let kickRushK = 0;
 const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
@@ -1355,12 +1356,17 @@ function frame() {
   if (s.cam && !camOrbit.held) camOrbit.moved = false;
   camOrbit.held = s.cam;
   // Sticks stay screen-relative when the camera is swung round: up = into the screen
-  {
-    const a = camYawNow, c = Math.cos(a), sn = Math.sin(a);
-    for (const [x, y] of [['lx', 'ly'], ['rx', 'ry']]) {
-      const vx = s[x], vy = s[y];
-      s[x] = vx * c + vy * sn; s[y] = -vx * sn + vy * c;
-    }
+  // (each stick keeps the camera angle it was pushed at until it's let go -
+  // the camera swinging round for a cross used to bend a held run: "he's
+  // started turning to the right... at the very start after I started moving",
+  // user. Push the stick again and it follows the new view.)
+  for (const [x, y] of [['lx', 'ly'], ['rx', 'ry']]) {
+    const m = Math.hypot(s[x], s[y]);
+    if (m < 0.15) stickYaw[x] = null;
+    else if (stickYaw[x] == null) stickYaw[x] = camYawNow;
+    const a = stickYaw[x] ?? camYawNow, c = Math.cos(a), sn = Math.sin(a);
+    const vx = s[x], vy = s[y];
+    s[x] = vx * c + vy * sn; s[y] = -vx * sn + vy * c;
   }
   // (sound: browsers start audio on a click / key; try a controller press too)
   if (Object.values(s.pressed).some(Boolean)) sound.unlock();
