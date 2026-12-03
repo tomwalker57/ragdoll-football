@@ -300,7 +300,18 @@ export class Deliveries {
     // (first time finishes - no controlling it and walking it in; some levels
     // give longer, `window`: take a touch first)
     this.attempt = { t: 0, deadline: sit.T + (sit.window ?? SCORE_WINDOW), expired: false, scored: false, touches: 0 };
+    this.preview();
+  }
 
+  // draw the selected situation's predicted flight (launch() does it; the
+  // scramble shows it during the crosser's run-up, so you see it coming sooner)
+  preview() {
+    const sit = this.situation;
+    const target = { ...sit.target }, p0 = { ...sit.start };
+    const ground = !!sit.ground;
+    const dp = { x: target.x - p0.x, y: target.y - p0.y, z: target.z - p0.z };
+    const v0 = ground ? rollVelocity(dp, sit.T) : launchVelocity(dp, sit.T);
+    const flight = { p0, v0, T: sit.T, target, ground };
     // draw the predicted flight all the way: through the first landing and on
     // through a couple of bounces (each bounce loses height and some pace)
     const pts = [];
@@ -309,7 +320,7 @@ export class Deliveries {
     let pos = { ...p0 }, vel = { ...v0 };
     const dt = 1 / 60, k = BALL_DRAG;
     for (let t = 0, bounces = 0; t <= sit.T + 4 && bounces <= LINE_BOUNCES; t += dt) {
-      if (ground) pos = posAt(this.live, t);
+      if (ground) pos = posAt(flight, t);
       pts.push(new THREE.Vector3(pos.x, pos.y, pos.z));
       this.path.push({ t, x: pos.x, y: pos.y, z: pos.z });
       if (ground) { if (t > sit.T + 1.2) break; continue; }

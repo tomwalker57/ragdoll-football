@@ -13,6 +13,7 @@ export const WINGER_WINDUP = 0.55;   // s from the winger starting his run-up to
 const GOAL_Z = -11;
 // where the ball goes: near you, kept in and around the box
 const BOX = { x: 7, zMin: -9.6, zMax: -2.5 };
+const MOUTH_CHANCE = 0.55;   // share of balls pulled towards the goal mouth
 
 // Your attackers who put the balls in (user: "attackers further out in more of an
 // early cross position... whichever the ball is nearest to crosses it in next"):
@@ -63,6 +64,13 @@ export function scrambleBall(p, v, ci, r) {
   const prelimT = 1.6;
   let tx = p.x + v.x * vs * prelimT * lead + Math.sin(ang) * d, tz = p.z + v.z * vs * prelimT * lead + Math.cos(ang) * d;
   tx = clamp(tx, -BOX.x, BOX.x); tz = clamp(tz, BOX.zMin, BOX.zMax);
+  // (user: "slightly more bias towards the balls being played closer to the goal...
+  // more fun when the scramble is right in the goal mouth"): over half are pulled
+  // part of the way towards the six-yard box (then still kept reachable, below)
+  if (r() < MOUTH_CHANCE) {
+    const k = u(0.35, 0.8), mx = clamp(tx * 0.5, -2.8, 2.8), mz = u(-9.5, -7.6);
+    tx += (mx - tx) * k; tz += (mz - tz) * k;
+  }
   const dist = Math.hypot(tx - start.x, tz - start.z);
   let y, T, ground = false, desc;
   if (kind === 'loop') { y = u(0.5, 1.8); T = clamp(dist / u(6.5, 8.5), 1.7, 2.2); desc = 'looped in'; }

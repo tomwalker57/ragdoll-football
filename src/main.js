@@ -177,7 +177,7 @@ function ballToFeet() {
 // Set up the selected situation - you're put at its starting spot, facing the
 // goal, and the ball is played in (always exactly the same; see deliveries.js)
 // `delay` s (game time) later: levels give you a moment to get ready.
-let launchIn = -1, lastAttempt = null, camSnap = false;
+let launchIn = -1, lastAttempt = null, camSnap = false, camRedecide = false;
 function crossIn(delay = 0, spot = null) {
   const at = spot ?? deliveries.situation.player;   // (the warm-up volley puts you on the exact spot)
   if (instant?.rp) endInstant(); else instant = null;
@@ -390,21 +390,29 @@ function startScramble() {
   wingers.show(true); wingers.reset();
   { const c = wingers.men[scramble.crosser].home; ball.place(c.x * 0.97, BALL_R, c.z); sv.skip = 2; }
   newSequence(); seqWaiting = true;
-  if (!simulating) showToast('SCRAMBLE', `${SCRAMBLE_TIME} seconds in the box - score as many as you can`, 2000, true);
+  if (!simulating) showToast('SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
 }
-// the next winger runs up: the ball is aimed near where you are now
+// the next ball: aimed near where you are now, its flight line shown straight
+// away (user: 'the line appear earlier... more time to react') - the crosser's
+// run-up starts WINGER_WINDUP before it goes in
 function prepareScrambleBall() {
   const sc = scramble;
-  // (user: "whichever attacker the ball is nearest to could be the one to cross it in next")
-  if (sc.balls > 0) sc.crosser = pickCrosser(ball.pos, sc.crosser, sc.r);
   const pp = player.pelvisPos;
   const sit = scrambleBall({ x: pp.x, z: pp.z }, sc.vel, sc.crosser, sc.r);
   deliveries.custom = sit;
   deliveries.clear(); deliveries.attempt = null;
   holdBall();
-  wingers.runUp(sc.crosser, sit.start, sit.target);
-  sc.prepared = true;
+  deliveries.preview();
+  sc.prepared = true; sc.ranUp = false;
 }
+// who's next, as soon as the last ball's dead (the camera turns to him at once)
+// (user: "whichever attacker the ball is nearest to could be the one to cross it in next")
+function nextScrambleCrosser() {
+  const sc = scramble;
+  sc.crosser = pickCrosser(ball.pos, sc.crosser, sc.r);
+  camRedecide = true;
+}
+const SCRAMBLE_LINE = 1.15;   // s before the ball goes in that its flight line shows
 function launchScramble() {
   const sc = scramble;
   const pp = player.pelvisPos, [d1, d2] = scrambleDefenders({ x: pp.x, z: pp.z }, deliveries.situation);
@@ -428,7 +436,8 @@ function scrambleStep(dt) {
   }
   if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0 || at?.scored) endScramble(); return; }
   if (sc.next >= 0) {
-    if (!sc.prepared && sc.next <= WINGER_WINDUP) prepareScrambleBall();
+    if (!sc.prepared && sc.next <= SCRAMBLE_LINE) prepareScrambleBall();
+    if (sc.prepared && !sc.ranUp && sc.next <= WINGER_WINDUP) { const s = deliveries.situation; wingers.runUp(sc.crosser, s.start, s.target); sc.ranUp = true; }
     if (sc.prepared) holdBall();
     if ((sc.next -= dt) <= 0) { sc.next = -1; sc.prepared = false; launchScramble(); }
     return;
@@ -448,7 +457,30 @@ function scrambleStep(dt) {
     sc.still = ball.speed < 0.5 && away > 2.5 ? sc.still + dt : 0;
     if (sc.dead > 0.3 || sc.still > 1.5 || (away > 7 && sc.age > 3.5)) wait = SCRAMBLE_GAP;
   }
-  if (wait >= 0) { sc.next = wait + WINGER_WINDUP; sc.prepared = false; }
+  if (wait >= 0) { sc.next = Math.max(wait + WINGER_WINDUP, SCRAMBLE_LINE + 0.05); sc.prepared = false; nextScrambleCrosser(); }
+}
+// the scoreboard clock: the minute from 89:00 to the whistle at 90:00, red and
+// ticking in the last 10 s (user: 'the whole point... you're running out of time
+// to score the winner, it should feel dramatic')
+const sclockEl = document.getElementById('sclock'), sclockTimeEl = document.getElementById('sclockTime');
+const sclockGoalsEl = document.getElementById('sclockGoals'), sclockBestEl = document.getElementById('sclockBest'), sclockStateEl = document.getElementById('sclockState');
+let sclockTick = -1;
+function drawScrambleClock() {
+  const on = gameMode === 'scramble' || (MENU_PAGES.includes(gameMode) && lastMode === 'scramble');
+  sclockEl.classList.toggle('off', !on);
+  if (!on) return;
+  const sc = scramble, gone = Math.min(SCRAMBLE_TIME, SCRAMBLE_TIME - sc.time);
+  const secs = Math.floor(gone * 60 / SCRAMBLE_TIME), clock = secs >= 60 ? '90:00' : `89:${String(secs).padStart(2, '0')}`;
+  setText(sclockTimeEl, clock);
+  setText(sclockGoalsEl, String(sc.goals));
+  setText(sclockBestEl, String(Math.max(scrambleBest(), sc.over ? 0 : sc.goals)));
+  const late = !sc.over && sc.started && sc.time <= 10, ft = sc.over || sc.endIn >= 0;
+  setText(sclockStateEl, ft ? 'FULL TIME' : late ? 'LAST SECONDS' : sc.started ? 'LAST MINUTE' : 'GET READY');
+  sclockEl.classList.toggle('late', late && !ft);
+  sclockEl.classList.toggle('ft', ft);
+  // a tick each of the last 10 seconds
+  const left = Math.ceil(sc.time);
+  if (late && !ft && gameMode === 'scramble' && left !== sclockTick && left > 0) { sclockTick = left; sound.tick(left <= 3); }
 }
 // your best scramble on this difficulty (before this one)
 function scrambleBest() { return progress.scramble?.[settings.difficulty] || 0; }
@@ -456,6 +488,7 @@ function endScramble() {
   const sc = scramble, d = settings.difficulty;
   sc.over = true; sc.endIn = -1;
   deliveries.clear();
+  if (!simulating) sound.whistle(true);   // (full time)
   progress.scramble ??= [0, 0, 0];
   const was = progress.scramble[d] || 0;
   if (!simulating) { progress.scramble[d] = Math.max(was, sc.goals); saveProgress(); }
@@ -1330,6 +1363,7 @@ function drawHud(s, dt) {
   setText(padEl, input.padName ? '' : '· press a controller button');
   setText(speedEl, `${Math.round(gameSpeed() * 100)}%`);
   setText(goalsEl, `${goals}`);
+  drawScrambleClock();
   if (gameMode === 'scramble') {
     setText(deliveryEl, `Scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
     setText(deliveryKeyEl, '□ restart');
@@ -1705,7 +1739,15 @@ function frame() {
   // side, and looks partly towards the ball, so you can watch it arrive.
   const pp = player.pelvisPos;
   // (also while the ball waits to be played in: the camera is already in place)
-  const fr = deliveries.framing() ?? (launchIn > 0 ? (() => { const b = deliveries.situation.start; return { ball: new THREE.Vector3(b.x, b.y, b.z), dist: Math.hypot(b.x - pp.x, b.z - pp.z) }; })() : null);
+  const frameOn = (b) => ({ ball: new THREE.Vector3(b.x, b.y, b.z), dist: Math.hypot(b.x - pp.x, b.z - pp.z) });
+  // (scramble: between balls it stays framed - on the next crosser as soon as he's
+  // known, then on his ball - instead of cutting back to the plain view, user)
+  const scrambleNext = gameMode === 'scramble' && !scramble.over && scramble.endIn < 0 && scramble.next >= 0
+    ? (scramble.prepared ? deliveries.situation.start : wingers.men[scramble.crosser].home) : null;
+  // (...and a ball knocked about by the defenders / keeper stays framed until YOU touch it)
+  const scrambleLoose = gameMode === 'scramble' && !scramble.over && scramble.next < 0 && deliveries.attempt && !deliveries.attempt.touched ? ball.pos : null;
+  const fr = deliveries.framing() ?? (launchIn > 0 ? frameOn(deliveries.situation.start) : scrambleNext ? frameOn(scrambleNext) : scrambleLoose ? frameOn(scrambleLoose) : null);
+  if (camRedecide) { camAutoSide = null; camRedecide = false; }
   const want = fr
     ? { back: Math.min(CAM_BACK_MAX, 3.6 + 0.35 * fr.dist), up: Math.min(3.4, 1.9 + 0.1 * fr.dist), side: 1.2, look: 0.3, fov: 70 }
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };

@@ -176,6 +176,38 @@ export class Sound {
     this.noise(t, { type: 'bandpass', freq: 1300, sweepTo: 760, q: 2.5, a: 0.2, peak: 0.22, d: 1.1 });
   }
 
+  // ---------- the referee ----------
+  // a pea whistle: a high tone trilled by the pea (fast wobble) with breath noise;
+  // full time = two short blasts and a long one
+  whistle(full = true) {
+    if (!this.ctx || !this.gate('whistle', 1)) return;
+    const t0 = this.ctx.currentTime;
+    const blasts = full ? [[0, 0.22], [0.36, 0.22], [0.72, 1.0]] : [[0, 0.35]];
+    for (const [at, len] of blasts) {
+      const t = t0 + at;
+      const o = this.ctx.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(2750, t);
+      const lfo = this.ctx.createOscillator(); lfo.frequency.value = 34;
+      const depth = this.ctx.createGain(); depth.gain.value = 140;
+      lfo.connect(depth).connect(o.frequency);
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2800; bp.Q.value = 4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.02);
+      g.gain.setValueAtTime(0.16, t + len - 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(bp).connect(g).connect(this.master);
+      o.start(t); lfo.start(t); o.stop(t + len + 0.05); lfo.stop(t + len + 0.05);
+      this.noise(t, { type: 'bandpass', freq: 3200, q: 1.5, a: 0.02, peak: 0.05, d: len });
+    }
+  }
+
+  // the last seconds ticking away (scramble)
+  tick(last = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.tone(t, { type: 'square', f0: last ? 1320 : 990, peak: 0.05, d: 0.05 });
+  }
+
   // ---------- menus ----------
   blip(up = true) {
     if (!this.gate('blip', 0.04)) return;
