@@ -71,7 +71,12 @@ const SLIDE_AFTER = 0.6;     // ...once he's been closing you down this long (s,
 const SLIDE_BLOCK_EXTRA = 1.2;   // m beyond his standing reach a shot can be slid at...
 const SLIDE_GET_DOWN = 0.2;  // ...if it gets to him later than this (s)
 const SLIDE_TOE_R = 0.45;    // m: a slowish ball this close to his sliding boot - won
-const MATE_GAP = 1.4, MATE_MIN = 0.9;   // m: two defenders (scramble) aim this far apart, and never get closer than this
+const MATE_GAP = 1.0;     // m: two defenders (scramble) aim to stand at least this far apart...
+// ...but they can run into each other (user: 'can the defenders knock into each other? they should'):
+const BUMP_R = 0.5;       // m between them = bodies touching
+const BUMP_E = 0.3;       // how much they bounce off
+const BUMP_HARD = 1.2;    // m/s coming together faster than this knocks them both off balance...
+const BUMP_TIME = 0.6;    // ...for this long (s): no control, leaning away
 const KICK_ANIM = 0.45, KICK_HIT_AT = 0.12;  // s: his clearing kick, and when the boot meets the ball
 
 // difficulty: reaction added (s) and speed multiplier (easy / medium / hard)
@@ -139,7 +144,7 @@ export class Defender {
       x: at.x, z: at.z, vx: 0, vz: 0, y: 0, vy: 0, yaw: 0,
       lunge: 0, lungeSide: 1, lungeT: 0, shift: 0, spread: 0,
       beaten: 0, wasBeaten: false, shotSeen: 0, near: 0, cool: 0, jumped: false, still: 0,
-      phase: 0, close: 0, slide: null, slideCool: 0, slideWait: 0, kick: null,
+      phase: 0, close: 0, slide: null, slideCool: 0, slideWait: 0, kick: null, bump: 0, bumpDir: null,
     };
     this.hist = [];
     this.touched = false;    // he's had a touch of the ball this attempt
@@ -179,6 +184,7 @@ export class Defender {
     s.cool = Math.max(0, s.cool - dt);
     if (going && ctx.touched) s.close += dt;
     if (s.kick) this.kickStep(dt);
+    if (this.mateLead) this.bumpMate();
     if (s.slide) { this.slideStep(dt); this.pose(false); return; }
 
     // ---- where he wants to be ----
@@ -225,7 +231,7 @@ export class Defender {
     // (scramble: "the two defenders end up in the exact same place inside each
     // other") keep a body's width or so away from his team-mate
     const mate = this.mate?.on ? this.mate.s : null;
-    if (mate) {
+    if (mate && !(s.bump > 0)) {
       const mx = tx - mate.x, mz = tz - mate.z, ml = Math.hypot(mx, mz);
       if (ml < MATE_GAP) { const n = ml > 1e-3 ? { x: mx / ml, z: mz / ml } : norm(s.x - mate.x || 1, s.z - mate.z); tx = mate.x + n.x * MATE_GAP; tz = mate.z + n.z * MATE_GAP; }
     }
@@ -239,13 +245,10 @@ export class Defender {
     const want = attackRun && el > 0.15 ? (tcTo > 0 ? Math.min(vmax, Math.max(1.5, el / tcTo)) : vmax) : Math.min(vmax, el * 4);
     const wx = el > 1e-4 ? ex / el * want : 0, wz = el > 1e-4 ? ez / el * want : 0;
     const acc = (c.acc ?? 9) * dt;
-    if (s.y <= 0) { s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc); }
+    if (s.bump > 0) { s.bump -= dt; s.vx *= 1 - Math.min(1, dt * 2.5); s.vz *= 1 - Math.min(1, dt * 2.5); }   // (knocked: stumbling, not running)
+    else if (s.y <= 0) { s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc); }
     if (turned) { s.vx *= 1 - Math.min(1, dt * 6); s.vz *= 1 - Math.min(1, dt * 6); }
     s.x += s.vx * dt; s.z += s.vz * dt;
-    if (mate) {   // (and never inside each other)
-      const mx = s.x - mate.x, mz = s.z - mate.z, ml = Math.hypot(mx, mz);
-      if (ml < MATE_MIN && ml > 1e-3) { s.x = mate.x + mx / ml * MATE_MIN; s.z = mate.z + mz / ml * MATE_MIN; }
-    }
     s.phase += Math.hypot(s.vx, s.vz) * GAIT * dt;
 
     // ---- face the ball (turning at a limited rate) ----
@@ -328,7 +331,33 @@ export class Defender {
     this.pose(false);
   }
 
-  // go to ground feet first towards (x, z), covering about `dist` m in the skid
+  // the two defenders (scramble) collide: pushed apart, bounce off each other, and a
+  // hard knock leaves both stumbling (one of them - mateLead - works it out for both)
+  bumpMate() {
+    const m = this.mate;
+    if (!m?.on) return;
+    const a = this.s, b = m.s;
+    const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz);
+    if (d >= BUMP_R || d < 1e-4 || Math.abs(a.y - b.y) > 0.6) return;
+    const nx = dx / d, nz = dz / d, push = (BUMP_R - d) / 2;
+    a.x += nx * push; a.z += nz * push; b.x -= nx * push; b.z -= nz * push;
+    // a sliding one hits like he's running at his skid speed
+    const av = a.slide ? { x: a.slide.dx * a.slide.v, z: a.slide.dz * a.slide.v } : { x: a.vx, z: a.vz };
+    const bv = b.slide ? { x: b.slide.dx * b.slide.v, z: b.slide.dz * b.slide.v } : { x: b.vx, z: b.vz };
+    const vn = (av.x - bv.x) * nx + (av.z - bv.z) * nz;   // < 0: coming together
+    if (vn >= 0) return;
+    const j = -vn * (1 + BUMP_E) / 2;
+    a.vx += nx * j; a.vz += nz * j; b.vx -= nx * j; b.vz -= nz * j;
+    if (-vn > BUMP_HARD) {
+      for (const [s, sg] of [[a, 1], [b, -1]]) {
+        if (s.slide) continue;   // (the one sliding carries on)
+        s.bump = BUMP_TIME; s.bumpDir = { x: nx * sg, z: nz * sg };
+        s.lungeT = 0;
+      }
+    }
+  }
+
+  // go to ground feet first towards (x, z), covering about dist m in the skid
   startSlide(x, z, dist) {
     const s = this.s, dir = norm(x - s.x, z - s.z);
     // (the skid slows to 30%: distance = v * SLIDE_GO * 0.65)
@@ -441,10 +470,14 @@ export class Defender {
     const drop = 0.22 * (s.lunge / LUNGE_MAX) + 0.06 * s.spread + 0.04 * run;   // lower when stretching / set / running
     const standY = STAND_Y + s.y - drop + BOB * run * Math.abs(Math.sin(s.phase));
     const centre = v3(s.x, lerp(standY, SLIDE_Y, a), s.z).addScaledVector(right, s.lungeSide * LUNGE_SHIFT * s.shift);
+    // (knocked by his team-mate: thrown off balance away from him, recovering)
+    const bk = s.bump > 0 && s.bumpDir ? 0.4 * s.bump / BUMP_TIME : 0;
+    const bf = bk ? bk * (s.bumpDir.x * Math.sin(s.yaw) + s.bumpDir.z * Math.cos(s.yaw)) : 0;
+    const bs = bk ? bk * (s.bumpDir.x * Math.cos(s.yaw) - s.bumpDir.z * Math.sin(s.yaw)) : 0;
     // leaning into the run, away from a blocking leg (balance), back in a slide
     const qBody = qYaw.clone()
-      .multiply(qAxis(1, 0, 0, RUN_LEAN * run * fwd - SLIDE_BACK * a + (s.y > 0.05 && this.cfg?.to && this.cfg.mode === 'jump' ? ATTACK_LEAN : 0)))
-      .multiply(qAxis(0, 0, 1, s.lungeSide * 0.25 * (s.lunge / LUNGE_MAX) - 0.08 * run * side));
+      .multiply(qAxis(1, 0, 0, RUN_LEAN * run * fwd + bf - SLIDE_BACK * a + (s.y > 0.05 && this.cfg?.to && this.cfg.mode === 'jump' ? ATTACK_LEAN : 0)))
+      .multiply(qAxis(0, 0, 1, s.lungeSide * 0.25 * (s.lunge / LUNGE_MAX) - 0.08 * run * side - bs));
     const set = (body, pos, q) => {
       if (teleport) { body.setTranslation(pos, true); body.setRotation(q, true); }
       body.setNextKinematicTranslation(pos);

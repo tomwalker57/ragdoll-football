@@ -42,31 +42,35 @@ export function scrambleBall(p, v, ci, r) {
   const u = (a, b) => a + (b - a) * r();
   const c = CROSSERS[ci], side = c.side || (r() < 0.5 ? -1 : 1);
   let kind, start;
+  // (user: 'super fast... more of a bias towards slowly looping balls that might
+  // stay in play... bit of both'): a good share of high, hanging loops
+  const k = r();
   if (c.role === 'byline') {
-    kind = r() < 0.55 ? 'cross' : r() < 0.55 ? 'driven' : 'cutback';
+    kind = k < 0.4 ? 'loop' : k < 0.7 ? 'cross' : k < 0.82 ? 'driven' : 'cutback';
     start = kind === 'cutback' ? { x: side * u(8.5, 10.5), y: BALL_R, z: u(-10.6, -9.6) } : { x: c.x + u(-1, 0.8) * side, y: 0.3, z: c.z + u(-1.5, 2.5) };
   } else if (c.role === 'early') {
-    kind = r() < 0.6 ? 'early' : 'driven';
+    kind = k < 0.45 ? 'loop' : k < 0.85 ? 'early' : 'driven';
     start = { x: c.x + u(-1, 1.5) * side, y: 0.3, z: c.z + u(-3, 3) };
   } else {
     // (a pass rolled ~17 m along the grass missed its spot by up to 1.7 m - the deep man's other ball is a low drive)
-    kind = r() < 0.65 ? 'lofted' : 'low';
+    kind = k < 0.8 ? 'lofted' : 'low';
     start = { x: c.x + u(-5, 3), y: 0.3, z: c.z + u(-2, 2) };
   }
   // where it lands: near you (led on by your run, now and then), a little off you
   const lead = r() < 0.45 ? u(0.35, 0.9) : 0;
   const sp = Math.hypot(v.x, v.z), vs = sp > 5 ? 5 / sp : 1;
   const ang = u(-1.9, 1.9) + Math.PI, d = u(0.3, 1.8);
-  const prelimT = 1.3;
+  const prelimT = 1.6;
   let tx = p.x + v.x * vs * prelimT * lead + Math.sin(ang) * d, tz = p.z + v.z * vs * prelimT * lead + Math.cos(ang) * d;
   tx = clamp(tx, -BOX.x, BOX.x); tz = clamp(tz, BOX.zMin, BOX.zMax);
   const dist = Math.hypot(tx - start.x, tz - start.z);
   let y, T, ground = false, desc;
-  if (kind === 'cross') { y = u(0.4, 2.0); T = clamp(dist / u(9.5, 12), 1.05, 1.6); desc = 'cross'; }
+  if (kind === 'loop') { y = u(0.5, 1.8); T = clamp(dist / u(6.5, 8.5), 1.7, 2.2); desc = 'looped in'; }
+  else if (kind === 'cross') { y = u(0.4, 2.0); T = clamp(dist / u(9.5, 12), 1.05, 1.6); desc = 'cross'; }
   else if (kind === 'driven') { y = u(0.25, 0.9); T = clamp(dist / u(13.5, 16.5), 0.75, 1.3); desc = 'driven across'; }
   else if (kind === 'cutback') { y = BALL_R; ground = true; T = clamp(dist / u(7, 9.5), 0.9, 1.5); desc = 'cut back'; }
   else if (kind === 'early') { y = u(0.5, 2.1); T = clamp(dist / u(11, 14), 1.2, 1.9); desc = 'early cross'; }
-  else if (kind === 'lofted') { y = u(0.6, 1.9); T = clamp(dist / u(9, 12), 1.45, 2.0); desc = 'lofted in from behind'; }
+  else if (kind === 'lofted') { y = u(0.6, 1.9); T = clamp(dist / u(7.5, 10.5), 1.6, 2.3); desc = 'lofted in from behind'; }
   else { y = u(0.3, 1.0); T = clamp(dist / u(11, 14), 1.1, 1.6); desc = 'driven in from behind'; }
   // ...and never further from you than you can get to in time
   const reach = Math.max(0.6, (T - 0.4) * 3.4), ox = tx - p.x, oz = tz - p.z, ol = Math.hypot(ox, oz);

@@ -121,7 +121,8 @@ const keeper = new Keeper(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GO
 const defender = new Defender(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });   // (levels 11+)
 // (the scramble: a second one, on the goal line - different hair and number so you can tell them apart)
 const defender2 = new Defender(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H }, { ...DEFENDER_KIT, hair: 0xd9b26a, skin: 0xe8b98a, number: 3 });
-defender.mate = defender2; defender2.mate = defender;   // (they keep apart when both are on)
+defender.mate = defender2; defender2.mate = defender;   // (they keep apart when both are on, and can knock into each other)
+defender.mateLead = true;   // (one of them works out their collisions)
 const wingers = new Wingers(scene);   // (the scramble: your wingers put the balls in)
 const sound = new Sound();
 const ach = new Achievements();
@@ -412,6 +413,7 @@ function launchScramble() {
   launchNow();
   sc.balls++; sc.started = true; sc.dead = 0; sc.still = 0; sc.age = 0; sc.inside = false;
 }
+const SCRAMBLE_GAP = 1.0, SCRAMBLE_GAP_GOAL = 2.0;   // s after a dead ball / a goal before the next run-up (was 0.3 / 1.2)
 function scrambleStep(dt) {
   const sc = scramble;
   if (sc.over) return;
@@ -434,7 +436,8 @@ function scrambleStep(dt) {
   // a ball in play: dead once it's in, out, stopped away from you, or gone off away from you
   let wait = -1;
   sc.age += dt;
-  if (at?.scored) wait = 1.2;
+  // (user: 'it can feel a bit relentless'): a breather between balls
+  if (at?.scored) wait = SCRAMBLE_GAP_GOAL;
   else {
     const b = ball.pos, pp = player.pelvisPos, away = Math.hypot(b.x - pp.x, b.z - pp.z);
     // (a cross starts out wide, outside the 'out' lines: it only counts as out once
@@ -443,7 +446,7 @@ function scrambleStep(dt) {
     if (!out) sc.inside = true;
     sc.dead = out && (sc.inside || sc.age > 2.5) ? sc.dead + dt : 0;
     sc.still = ball.speed < 0.5 && away > 2.5 ? sc.still + dt : 0;
-    if (sc.dead > 0.3 || sc.still > 1.2 || (away > 7 && sc.age > 3)) wait = 0.3;
+    if (sc.dead > 0.3 || sc.still > 1.5 || (away > 7 && sc.age > 3.5)) wait = SCRAMBLE_GAP;
   }
   if (wait >= 0) { sc.next = wait + WINGER_WINDUP; sc.prepared = false; }
 }
