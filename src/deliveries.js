@@ -276,7 +276,8 @@ export class Deliveries {
     for (const m of [this.cue, this.cueDot]) { m.visible = false; scene.add(m); }
   }
 
-  get situation() { return SITUATIONS[this.index]; }
+  // (PRACTICE: a generated situation - practice.js - stands in for the list's)
+  get situation() { return this.custom ?? SITUATIONS[this.index]; }
 
   select(delta) {
     this.index = (this.index + delta + SITUATIONS.length) % SITUATIONS.length;
