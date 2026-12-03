@@ -1002,31 +1002,10 @@ function trackKicks() {
   }
 }
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
-// Easy mode (user: "let go of L2 / R2 just as it turns green and that should
-// guarantee a connection"): a trigger let go while the release ring is green
-// is held on for you until the best moment (at most the green window, ~0.05 s
-// game time) - the real window to connect is only ~0.02 s. Late is still late.
-let cueHold = null, cueLegNow = null;
-const prevTrig = { l2: 0, r2: 0 };
-function cueAssist(s) {
-  if (cueHold) {
-    if ((cueHold.left -= STEP) > 0 && deliveries.live && !deliveries.live.touched && (s[cueHold.key] ?? 0) < 0.15) s = { ...s, [cueHold.key]: cueHold.val };
-    else cueHold = null;
-  } else {
-    for (const k of ['l2', 'r2']) {
-      const was = prevTrig[k], v = s[k] ?? 0;
-      if (was > 0.15 && v < 0.08 && cueState?.now && cueState.left > STEP && cueLegNow === (k === 'r2' ? 'R' : 'L')) {
-        cueHold = { key: k, left: cueState.left, val: was };
-        s = { ...s, [k]: was };
-      }
-    }
-  }
-  prevTrig.l2 = cueHold?.key === 'l2' ? 0 : s.l2 ?? 0;   // (raw - a held one doesn't count as pressed again)
-  prevTrig.r2 = cueHold?.key === 'r2' ? 0 : s.r2 ?? 0;
-  return s;
-}
+// (Tried and reverted: holding a release made in the green on until the best
+// moment. User: "no kicks waiting, no delay… they should get the timing right
+// themselves". A kick always fires the moment the trigger is let go.)
 function physicsStep(s) {
-  s = cueAssist(s);
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
   keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
@@ -1053,7 +1032,6 @@ function physicsStep(s) {
   deliveries.step(STEP);
   // easy mode: the release cue for the leg whose trigger is held (see deliveries.updateCue)
   const cueLeg = Math.max(s.l2 ?? 0, s.r2 ?? 0) > 0.1 ? ((s.r2 ?? 0) >= (s.l2 ?? 0) ? 'R' : 'L') : null;
-  cueLegNow = cueLeg;
   cueState = deliveries.updateCue(cueLeg ? controller.strikePlan(cueLeg) : null, camera);
   // replays: 60 frames a second of game time, and save a goal a moment after it
   if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }  // the keeper got a hand to a shot: a save, unless it still goes in shortly
