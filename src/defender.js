@@ -46,7 +46,8 @@ const BEATEN_TIME = 0.7;     // s to turn round once the ball's past him
 const CHASE = 0.75;          // ...then he chases at this fraction of his speed
 const JUMP_LEAD = 0.36;      // s before the ball reaches him that he jumps for a header
 const JUMP_VY = 3.3;         // m/s take-off (head ~2.45 m at the top)
-const HEADER_R = 0.45;       // m from his head: an untouched cross this close is headed away
+const ATTACK_LEAN = 0.3;     // rad: attacking a header he throws his head forward at it
+const HEADER_R = 0.45;      // m from his head: an untouched cross this close is headed away
 const BLOCK_REACT = 0.12;    // s: sticking a leg out at a shot is a reflex (moving into position takes `react`)
 const LEAD = 0.3;            // s: he leads a moving ball by this much
 const STILL_SPEED = 2.5, STILL_TIME = 0.7;   // pressing: a ball slower than this for this long - he goes in for it
@@ -172,7 +173,20 @@ export class Defender {
     // ---- where he wants to be ----
     let tx = c.at.x, tz = c.at.z, mode = c.mode ?? 'block';
     if (mode === 'intercept' && going && !ctx.touched) { tx = c.to.x; tz = c.to.z; }
-    else if (mode === 'jump') { tx = c.at.x; tz = c.at.z; if (ctx.touched) mode = 'block'; }
+    else if (mode === 'jump') {
+      tx = c.at.x; tz = c.at.z;
+      // (user: "attack the ball - go towards it to jump and head it away like I come
+      // in to head it in"): with `to`, he runs in from `at` from `go` s and meets it
+      if (c.to && going && !ctx.touched && !s.jumped) { tx = c.to.x; tz = c.to.z; }
+      if (ctx.touched) mode = 'block';
+    }
+    const attackRun = c.mode === 'jump' && c.to && going && !ctx.touched && !s.jumped;
+    // (attacking: when the ball will be at his spot, flying straight on from here)
+    let tcTo = -1;
+    if (c.mode === 'jump' && c.to && live && !ctx.touched) {
+      const hv0 = Math.hypot(bv.x, bv.z);
+      if (hv0 > 1) tcTo = ((c.to.x - b.x) * bv.x + (c.to.z - b.z) * bv.z) / (hv0 * hv0);
+    }
     if (going && (mode === 'block' || mode === 'press' || (mode === 'intercept' && ctx.touched))) {
       // he reads where the ball is going: a pass not yet touched = where it'll
       // arrive (ctx.aim); after your touch, where it was `react` ago, led on by
@@ -198,10 +212,13 @@ export class Defender {
     const turned = s.beaten > 0;
     const vmax = turned ? 0 : (ctx.touched && s.wasBeaten ? speed * CHASE : speed);
     const ex = tx - s.x, ez = tz - s.z, el = Math.hypot(ex, ez);
-    const want = Math.min(vmax, el * 4);
+    // (attacking a cross he runs through the spot at full speed - no braking - and
+    // in the air he can't steer: he carries his run into the header)
+    // (...timing his run to get to the spot with the ball, as fast as he can at most)
+    const want = attackRun && el > 0.15 ? (tcTo > 0 ? Math.min(vmax, Math.max(1.5, el / tcTo)) : vmax) : Math.min(vmax, el * 4);
     const wx = el > 1e-4 ? ex / el * want : 0, wz = el > 1e-4 ? ez / el * want : 0;
     const acc = (c.acc ?? 9) * dt;
-    s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc);
+    if (s.y <= 0) { s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc); }
     if (turned) { s.vx *= 1 - Math.min(1, dt * 6); s.vz *= 1 - Math.min(1, dt * 6); }
     s.x += s.vx * dt; s.z += s.vz * dt;
     s.phase += Math.hypot(s.vx, s.vz) * GAIT * dt;
@@ -252,7 +269,10 @@ export class Defender {
     }
 
     // ---- jump for a header (an untouched cross coming at his head) ----
-    if (c.mode === 'jump' && live && !ctx.touched && !s.jumped && s.y <= 0) {
+    if (c.mode === 'jump' && c.to && live && !ctx.touched && !s.jumped && s.y <= 0) {
+      // attacking: a full jump timed to be at the top as the ball gets to his spot
+      if (tcTo > 0 && tcTo < JUMP_VY / G + d.react * 0.5) { s.vy = JUMP_VY; s.jumped = true; }
+    } else if (c.mode === 'jump' && live && !ctx.touched && !s.jumped && s.y <= 0) {
       const rx = s.x - b.x, rz = s.z - b.z, tc = hv > 1 ? (rx * bv.x + rz * bv.z) / (hv * hv) : -1;
       const cy = b.y + bv.y * tc - 0.5 * G * tc * tc;
       if (tc > 0 && tc < JUMP_LEAD + d.react * 0.5 && cy > 1.0 && cy < 2.8) { s.vy = JUMP_VY * clamp((cy - 1.0) / 1.2, 0.4, 1); s.jumped = true; }
@@ -398,7 +418,7 @@ export class Defender {
     const centre = v3(s.x, lerp(standY, SLIDE_Y, a), s.z).addScaledVector(right, s.lungeSide * LUNGE_SHIFT * s.shift);
     // leaning into the run, away from a blocking leg (balance), back in a slide
     const qBody = qYaw.clone()
-      .multiply(qAxis(1, 0, 0, RUN_LEAN * run * fwd - SLIDE_BACK * a))
+      .multiply(qAxis(1, 0, 0, RUN_LEAN * run * fwd - SLIDE_BACK * a + (s.y > 0.05 && this.cfg?.to && this.cfg.mode === 'jump' ? ATTACK_LEAN : 0)))
       .multiply(qAxis(0, 0, 1, s.lungeSide * 0.25 * (s.lunge / LUNGE_MAX) - 0.08 * run * side));
     const set = (body, pos, q) => {
       if (teleport) { body.setTranslation(pos, true); body.setRotation(q, true); }

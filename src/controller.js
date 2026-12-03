@@ -88,7 +88,8 @@ const AIR_TUCK_BOOST = 1.2;// tucking (right stick forward) spins you up to 120%
 const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by up to 50%
 const FLIP_POWER_MIN = 0.6;   // the air spin cap at no jump power (x AIR_FLIP_MAX; full power = all of it)
 const AIR_FLIP_MAX = 7.0;   // rad/s cap (7.6 -> 7, user: flips a little too easy) (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
-const AIR_HOLD = 30;        // how firmly the chosen rotation is held (1/s) - strong, so
+const AIR_LETGO_SLOW = 6;    // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
+const AIR_HOLD = 30;       // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
 const RUN_JUMP_ARMS = 1.7;  // rad: both arms thrown up and forward on a running take-off
 const RUN_OUT_TIME = 0.6;    // s of automatic steps after landing a running jump
@@ -374,7 +375,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.swivelBack = 0; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.swivelBack = 0; this.airBodyUsed = false; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -829,7 +830,7 @@ export class BodyController {
         const pl = P.torsoLean(this.heading, 'pelvis');
         if (Math.max(Math.hypot(landBack, lean.right), Math.hypot(pl.back, pl.right)) > LAND_LOOSE_TILT) this.landLoose = AIR_MOVED_LOOSE_TIME;
       }
-      this.airMoved = false;
+      this.airMoved = false; this.airBodyUsed = false;
       this.landSoft = LAND_SOFT_TIME;
       this.airTurned = false;
       this.faceTarget = null; this.wasAirborne = false;
@@ -1642,12 +1643,29 @@ export class BodyController {
         // as long to pick up a new push - user: "lag in the air when flipping and
         // quickly pressing lots of buttons". The rates themselves are unchanged.)
         P.steerSpin(target, this.heading, Math.min(1, AIR_HOLD * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1))));
+        this.airBodyUsed = true;
       } else if (layer === 'walk' && this.inJump && !this.airMoved) {
         // (not after moving in the air: the rotation you built keeps going)
         // No L1 = no rotation: a plain (running) jump just keeps you upright,
         // easing any lean from the run-up out so you land on your feet.
         const lean = P.torsoLean(this.heading);
         P.steerSpin({ pitch: -AIR_UPRIGHT * lean.back, roll: -AIR_UPRIGHT * lean.right }, this.heading, Math.min(1, AIR_HOLD * dt));
+      } else if (this.airBodyUsed) {
+        // L1 let go in the air (user: "if you let go of L1 his momentum should slow
+        // and you're not actively leaning any more - steadier when you're trying to
+        // kick it, overheads easier"): the tumble you built eases off (not a dead
+        // stop) - you stay at roughly the angle you were at
+        // (measured as the whole body's mass-weighted spin: steering by the pelvis's
+        // spin fought the R1 legs, which swing the pelvis about, and spun him faster)
+        const k = Math.min(1, AIR_LETGO_SLOW * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)));
+        let mx = 0, mz = 0, m = 0;
+        for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); mx += w.x * pm; mz += w.z * pm; m += pm; }
+        if (m > 0) P.addSpin(new THREE.Vector3(-k * mx / m, 0, -k * mz / m));
+        // (an air kick holds the trunk at the spin it had when let go - ease that too)
+        for (const leg of ['L', 'R']) {
+          const tr = this.snap?.[leg]?.trunk;
+          if (tr) for (const w of Object.values(tr)) { w.x *= 1 - k; w.z *= 1 - k; }
+        }
       } else if (layer === 'legs' && this.inJump && !this.airMoved) {
         // R1 in the air: the take-off's small forward spin used to keep going
         // and an R1 jumping volley (even R1 held with no stick) tipped onto

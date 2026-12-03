@@ -30,6 +30,13 @@ export const SITUATIONS = [
     player: { x: -0.8, z: -4.5 }, start: { x: 7, y: BALL_R, z: -7 }, target: { x: 0.3, y: BALL_R, z: -6.2 }, T: 1.9, ground: true,
     stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 30, text: '30 km/h or more' }],
   },
+  // (user: "new level batches on a multiple of 5 - a few more levels before the
+  // defender, increasing difficulty": Cut-back, Chest and shoot, Back post volley)
+  {
+    name: 'Cut-back', desc: 'pulled back from the byline along the grass - meet it first time',
+    player: { x: -0.8, z: -1.4 }, start: { x: 8, y: BALL_R, z: -10.3 }, target: { x: 0.3, y: BALL_R, z: -3.3 }, T: 1.6, ground: true,
+    stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 45, text: '45 km/h or more' }],
+  },
   {
     name: 'Penalty spot', desc: 'rolled across to the penalty spot - pick your corner',
     player: { x: 0, z: 0.8 }, start: { x: -7, y: BALL_R, z: 1.5 }, target: { x: 0, y: BALL_R, z: -0.2 }, T: 2.0, ground: true, window: 4,
@@ -56,6 +63,11 @@ export const SITUATIONS = [
     stars: [{ oneTouch: true, text: 'first time - one touch' }, { kmh: 60, text: '60 km/h or more' }],
   },
   {
+    name: 'Chest and shoot', desc: 'looped in at chest height - take it down, then shoot before the defence gets back',
+    player: { x: 0, z: -0.9 }, start: { x: -6, y: 0.3, z: -9 }, target: { x: 0.2, y: 1.3, z: -2.1 }, T: 1.5, window: 5,
+    stars: [{ minTouches: 2, text: 'control it first - two touches or more' }, { kmh: 50, text: '50 km/h or more' }],
+  },
+  {
     name: 'Diving header', desc: 'chest-high across the six-yard box - lean (L1) then jump (X) to dive at it',
     player: { x: 0, z: -2.5 }, start: { x: 13, y: 0.4, z: -10 }, target: { x: 0, y: 1.0, z: -6.5 }, T: 1.45,
     stars: [{ part: 'head', air: true, text: 'a header, feet off the grass' }, { kmh: 35, text: '35 km/h or more' }],
@@ -66,6 +78,11 @@ export const SITUATIONS = [
     name: 'Over the shoulder', desc: 'lofted from behind you, dropping over your shoulder - volley it before it lands',
     player: { x: 0.5, z: -3 }, start: { x: -5, y: 0.3, z: 14 }, target: { x: -0.4, y: 0.7, z: -5.5 }, T: 1.9,
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
+  },
+  {
+    name: 'Back post volley', desc: 'over-hit cross from the right, dropping at the back post at knee height - get across and volley it',
+    player: { x: 1.2, z: -4.2 }, start: { x: 15, y: 0.3, z: -9 }, target: { x: -1.8, y: 0.55, z: -6.5 }, T: 1.5,
+    stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 50, text: '50 km/h or more' }],
   },
   // (user: level 4 was too early for the overhead kick)
   {
@@ -89,7 +106,7 @@ export const SITUATIONS = [
     player: { x: 0.8, z: -4 }, start: { x: -13, y: 0.3, z: -8 }, target: { x: -0.5, y: 1.0, z: -6 }, T: 1.25,
     stars: [{ part: 'foot', noBounce: true, air: true, text: 'a volley, feet off the grass' }, { kmh: 60, text: '60 km/h or more' }],
   },
-  // ---- 11-15: a defender (defender.js, user: "a defender who could challenge
+  // ---- 16-20: a defender (defender.js, user: "a defender who could challenge
   // you for the ball and try to block your shots"). ground = rolled along the
   // grass; window = s after the arrival to score in (default SCORE_WINDOW);
   // defender: { mode, at, to, go, gap, range, speed, acc, react, reach } ----
@@ -123,7 +140,7 @@ export const SITUATIONS = [
     defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.5, speed: 3.6, react: 0.3, reach: 1.0 },
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
   },
-  // ---- 18-22: the hard ones (user: "more difficult to even score, high crosses
+  // ---- 21-25: the hard ones (user: "more difficult to even score, high crosses
   // which you can't cheat, further from goal, defender closer to you"). must =
   // the goal only counts done this way (main.js: else "No goal" and why) ----
   {
@@ -139,9 +156,10 @@ export const SITUATIONS = [
     stars: [{ kmh: 70, text: '70 km/h or more' }, { air: true, text: 'feet off the grass' }],
   },
   {
-    name: 'Marked', desc: 'high cross from the right, a defender right behind you jumping for it - jump early and head it before he does',
+    name: 'Marked', desc: 'high cross from the right, a defender attacking it from the far post - get there first and head it before he does',
     player: { x: 0.8, z: -3.4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: -0.2, y: 2.15, z: -5.6 }, T: 1.35,
-    defender: { mode: 'jump', at: { x: -0.75, z: -5.75 }, gap: 1.2, range: 1.2, speed: 3, react: 0.25, reach: 0.9 },
+    // (he comes in from the far post and attacks it - runs through and jumps, like you)
+    defender: { mode: 'jump', at: { x: -2.8, z: -7.4 }, to: { x: -0.72, z: -5.55 }, go: 0.3, gap: 1.2, range: 1.2, speed: 3.4, react: 0.25, reach: 0.9 },
     must: { part: 'head', noBounce: true, text: 'a header before it bounces' },
     stars: [{ air: true, text: 'feet off the grass' }, { kmh: 40, text: '40 km/h or more' }],
   },

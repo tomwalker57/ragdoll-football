@@ -22,6 +22,7 @@ export const RECORDS = [
   { key: 'leap', name: 'Highest leap', unit: 'm', fmt: (v) => `feet ${v.toFixed(2)} m up`, value: (g) => (g.touch.feetY > 0.15 ? g.touch.feetY : null) },
 ];
 
+const PER_LEVEL = ['kicks', 'kicksHit', 'shots', 'onTarget', 'saved', 'defended', 'noGoal'];
 const blank = () => ({
   since: new Date().toISOString(),
   played: 0,        // balls played in (deliveries)
@@ -36,7 +37,7 @@ const blank = () => ({
   saved: 0,         // keeper saves against you
   streak: 0, bestStreak: 0,            // deliveries scored in a row
   seconds: 0,       // time played (levels + free play), real s
-  byDelivery: {},   // name -> { played, goals }
+  byDelivery: {},   // name -> { played, touched, goals, kicks, kicksHit, shots, onTarget, saved, defended, noGoal (ruled out by a level's must) }
   records: {},      // key -> { value, date, title, sub }
 });
 
@@ -52,7 +53,13 @@ export class Stats {
     if (playing) { this.s.seconds += dt; this.dirty = true; }
     if (this.dirty && (this.saveIn -= dt) <= 0) { this.saveIn = 2; this.save(); }
   }
-  bump(field, n = 1) { this.s[field] = (this.s[field] ?? 0) + n; this.dirty = true; }
+  // (user: "stats per level - how many attempts, connected, on target, scored"):
+  // these are also counted for the delivery being played (curName, set by main.js)
+  bump(field, n = 1) {
+    this.s[field] = (this.s[field] ?? 0) + n; this.dirty = true;
+    const name = PER_LEVEL.includes(field) ? this.curName?.() : null;
+    if (name) { const d = this.delivery(name); d[field] = (d[field] ?? 0) + n; }
+  }
   // a delivery you got a touch on (per delivery, for the % by delivery)
   touchedOn(name) { const d = (this.s.byDelivery[name] ??= { played: 0, goals: 0 }); d.touched = (d.touched ?? 0) + 1; this.dirty = true; }
   delivery(name) { return (this.s.byDelivery[name] ??= { played: 0, goals: 0 }); }

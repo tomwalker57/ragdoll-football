@@ -138,7 +138,7 @@ function checkGoal(dt) {
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
     // (levels 18+: it only counts done the level's way - no letting it bounce and walking it in)
     const must = at && deliveries.situation.must, mustWhy = must ? starMiss(must, starGoal(at)) : '';
-    if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (!simulating) showToast('No goal', at.whyNot); return; }
+    if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (counting()) { stats.bump('noGoal'); shotOnTarget(); } if (!simulating) showToast('No goal', at.whyNot); return; }
     goals++;
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
@@ -281,6 +281,19 @@ function starRows(sit, best = 0, now = null) {
     const tk = now ? (did ? '✓' : `${had ? '✓ before' : '✗'}${why ? ` · ${esc(why)}` : ''}`) : had ? '✓' : '';
     return `<div class="req ${cls}"><span class="rs">${s}</span><span>${esc(text)}</span><span class="tk">${tk}</span></div>`;
   }).join('');
+}
+// (user: "stats per level - look at a level and see how you do against it")
+function levelStatsHtml(sit) {
+  const d = stats.s.byDelivery[sit.name];
+  if (!d?.played) return '<div class="lstats">No goes yet</div>';
+  // (counts only kept per level since this was added - older goes show '–', not 0)
+  const pc = (a, b) => (b && a != null ? ` <i>${Math.round((100 * a) / b)}%</i>` : '');
+  const cell = (label, v, of) => `<span><b>${v ?? '–'}</b>${pc(v, of)}<small>${label}</small></span>`;
+  return `<div class="lstats">${[
+    cell('goes', d.played), cell('got a touch', d.touched, d.played), d.kicks ? cell('kicks connected', `${d.kicksHit ?? 0}/${d.kicks}`) : '',
+    cell('shots', d.shots), cell('on target', d.onTarget, d.shots), cell('scored', d.goals, d.played),
+    d.saved ? cell('saved', d.saved) : '', d.defended ? cell('defender won it', d.defended) : '', d.noGoal ? cell('no goal (rule)', d.noGoal) : '',
+  ].join('')}</div>`;
 }
 // the next star to go for on a level ('' once it has all three)
 const nextStar = (sit, best) => (best >= 3 ? '' : best === 0 ? 'score it' : best === 1 ? sit.stars?.[0]?.text : `${sit.stars?.[0]?.text} + ${sit.stars?.[1]?.text}`);
@@ -509,6 +522,7 @@ function shotOnTarget() {
 }
 // ---------- stats + records (records.js) ----------
 const stats = new Stats();
+stats.curName = () => (deliveries.attempt ? deliveries.situation.name : null);   // (per-level stats: the delivery in play)
 let recordSave = null;      // records broken by a goal: their replay is saved REPLAY_AFTER later
 const REPLAY_AFTER = 1.5;   // s of game time kept after a record goal
 function goalStats() {
@@ -990,7 +1004,7 @@ function physicsStep(s) {
   if (hear) soundAfter();
   // (the defender blocked / won it: the result panel says so, and it costs a star where a level asks)
   if (defender.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
-  if (dat && defender.won && !dat.defended) dat.defended = defender.won;
+  if (dat && defender.won && !dat.defended) { dat.defended = defender.won; if (counting()) stats.bump('defended'); }
   controller.postStep(); // (air kicks: keep the trunk steady)
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
@@ -1212,7 +1226,7 @@ function drawHud(s, dt) {
       setText(levelselStarsEl, `★ ${totalStars()} / ${SITUATIONS.length * 3}`);
       levelselListEl.innerHTML = SITUATIONS.map((sit, i) => {
         const open = i < progress.unlocked, st = progress.stars[i] || 0;
-        const small = open ? `${esc(sit.desc)}<div class="rows">${starRows(sit, st)}</div>` : `score level ${i} to unlock it`;
+        const small = open ? `${esc(sit.desc)}<div class="rows">${starRows(sit, st)}</div>${i === levelSel ? levelStatsHtml(sit) : ''}` : `score level ${i} to unlock it`;
         const tag = !open ? '' : st === 3 ? '<span class="tag">COMPLETE</span>' : st ? `<span class="tag part">${st} / 3</span>` : '';
         return `<div class="opt${i === levelSel ? ' sel' : ''}${open ? '' : ' locked'}${st === 3 ? ' full' : ''}">${i + 1}. ${esc(sit.name)}${tag} <b>${open ? starHtml(st) : '🔒'}</b><small>${small}</small></div>`;
       }).join('');
@@ -1572,7 +1586,7 @@ function blankInput() {
 }
 window.game = {
   camera, scene, camView: null,
-  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS, defender,
+  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS, defender, stats,
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
