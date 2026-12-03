@@ -95,8 +95,9 @@ export function practiceSituation(seed, opts = {}) {
       desc += ', a defender to beat';
     }
   }
-  const sit = { name: 'Practice', practice: true, desc, kind, player, start, target, T, seed };
-  if (ground) { sit.ground = true; sit.window = 4; }
+  // (window 99: a go never runs out - play it out as long as you like, ○ for the next)
+  const sit = { name: 'Practice', practice: true, desc, kind, player, start, target, T, seed, window: 99 };
+  if (ground) sit.ground = true;
   if (defender) sit.defender = defender;
   return sit;
 }

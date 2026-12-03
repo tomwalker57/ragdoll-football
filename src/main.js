@@ -145,9 +145,10 @@ function checkGoal(dt) {
     if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (counting()) { stats.bump('noGoal'); shotOnTarget(); } if (!simulating) showToast('No goal', at.whyNot); return; }
     goals++;
     if (gameMode === 'scramble' && !scramble.over) scramble.goals++;
+    if (gameMode === 'practice' && at) practice.scored++;   // (balls scored from; the ball at your feet doesn't count)
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
-    if (!simulating) { showToast('GOAL!', gameMode === 'scramble' ? `${scramble.goals} in the scramble` :gameMode === 'practice' ? `${practice.scored + 1} / ${practice.played + 1} in practice` : `${goals} scored`); sound.cheer(); }
+    if (!simulating) { showToast('GOAL!', gameMode === 'scramble' ? `${scramble.goals} in the scramble` :gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`); sound.cheer(); }
     queueInstantReplay();
     goalForReplay();
     goalStats();
@@ -232,14 +233,14 @@ progress.sudden ??= [0, 0, 0];   // best sudden-death score (levels scored in a 
 delete progress.run; delete progress.bestRun;   // (the old first-time star runs)
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
-let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'free' | ...
-const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'practice' | 'scramble' | ...
+const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
 const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
-const inPlay = () => inLevels() || gameMode === 'free' || gameMode === 'practice' || gameMode === 'scramble';
+const inPlay = () => inLevels() || gameMode === 'practice' || gameMode === 'scramble';
 // PRACTICE (user: "endless deliveries one after another"): seeded random balls
-// (practice.js), the next one comes by itself. seed = base + n, so □ replays one.
-const PRACTICE_NEXT = 1.4, PRACTICE_NEXT_GOAL = 1.6;   // s (game time) after a go ends before the next ball
-let practice = { base: 1, n: 0, scored: 0, played: 0, nextIn: -1 };
+// (practice.js), you move on with ○. seed = base + n, so □ replays one. It's free
+// play too: ↓ puts the ball at your feet (FREE PLAY's menu entry was dropped).
+let practice = { base: 1, n: 0, scored: 0, played: 0, feet: false };
 // Sudden death (user): levels 1-10 in order, one go each - miss and it's over;
 // the score is how many you scored in a row
 let sudden = { level: 1, over: false };
@@ -335,32 +336,28 @@ function startSudden() {
 function startPractice() {
   gameMode = 'practice';
   levelResult = null;
-  practice = { base: (Math.random() * 1e9) >>> 0, n: 0, scored: 0, played: 0, nextIn: -1 };
+  practice = { base: (Math.random() * 1e9) >>> 0, n: 0, scored: 0, played: 0, feet: false };
   applyDifficulty(); ball.mesh.visible = true;
   playPractice(0);
 }
 // put practice ball n in (the same n = the same ball)
 function playPractice(n) {
-  practice.n = n; practice.nextIn = -1;
+  practice.n = n; practice.feet = false; practice.played++;
   deliveries.custom = practiceSituation(practice.base + n);
   crossIn(LEVEL_READY + 0.35);
-  if (!simulating) showToast(`Practice · ball ${n + 1}`, deliveries.custom.desc, 2000, true);
+  if (!simulating) showToast(`Practice · ball ${n + 1}`, `${deliveries.custom.desc} · ○ next ball · □ again`, 2000, true);
 }
-// a practice go: over like a level's, then the next ball comes by itself
+// ↓ the ball at your feet: free play (it comes back by itself, like free play's did)
+function practiceFeet() {
+  practice.feet = true; freeGoalAt = -1; freeStill = 0;
+  ballToFeet();
+}
+// (user: "goes don't automatically end, you skip to the next ball yourself - play
+// one go out as long as you like... then we don't need free play"): nothing ends
+// a go here - ○ / → / □ / ← / ↓ decide what comes next
 function practiceStep(dt) {
   if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
-  if (practice.nextIn >= 0) { if (!instant && (practice.nextIn -= dt) <= 0) playPractice(practice.n + 1); return; }
-  const at = deliveries.attempt;
-  if (!at || at.done) return;
-  let over = at.scored || at.expired || at.disallowed;
-  const dead = deadReason(at);
-  at.deadFor = dead ? (at.deadFor ?? 0) + dt : 0;
-  if (at.deadFor > DEAD_WAIT) { at.why = dead; over = true; }
-  if (!over) return;
-  at.done = true; practice.played++;
-  if (at.scored) practice.scored++;
-  practice.nextIn = at.scored ? PRACTICE_NEXT_GOAL : PRACTICE_NEXT;
-  if (!simulating && !at.scored) showToast(missWhy(at), `${practice.scored} / ${practice.played} scored · next ball coming`, 1400);
+  if (practice.feet) freePlayStep(dt);
 }
 // SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new
 // ball from a winger whenever the last one's dead - score as many as you can
@@ -444,14 +441,6 @@ function endScramble() {
   levelResult = { scored: sc.goals > 0, stars: 0,
     title: sc.goals > was && sc.goals > 0 ? `NEW BEST! ${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}` : `${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}`,
     sub: `from ${sc.balls} ball${sc.balls === 1 ? '' : 's'} in ${SCRAMBLE_TIME} s · best ${Math.max(was, sc.goals)} (${DIFFICULTIES[d].name})` };
-}
-function startFree() {
-  gameMode = 'free';
-  levelResult = null; deliveries.custom = null;
-  applyDifficulty(); ball.mesh.visible = true;
-  player.reset(); controller.reset(); keeper.reset();
-  movement.momentum = 0; movement.amp = 0;
-  ballToFeet();
 }
 // Levels: decide when an attempt is over, and how it went
 function levelStep(dt) {
@@ -1177,7 +1166,6 @@ function physicsStep(s) {
     if (!simulating) { showToast('SAVED!', `the keeper got to it (${keeper.saves})`); sound.ooh(); }
   }
   if (inLevels()) levelStep(STEP);
-  else if (gameMode === 'free') freePlayStep(STEP);
   else if (gameMode === 'practice') practiceStep(STEP);
   else if (gameMode === 'scramble') scrambleStep(STEP);
   else if (gameMode === 'warmup') {
@@ -1325,10 +1313,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
-    setText(deliveryKeyEl, '□ again · ○ next');
-  } else if (gameMode === 'free') {
-    setText(deliveryEl, `${deliveries.index + 1}. ${deliveries.situation.name}`);
-    setText(deliveryKeyEl, '↓ pick · ← play · → ball');
+    setText(deliveryKeyEl, practice.feet ? '○ next ball · □ last ball' : '□ again · ○ next · ↓ ball');
   } else if (gameMode === 'sudden') {
     setText(deliveryEl, `${sudden.level}. ${SITUATIONS[sudden.level - 1].name}`);
     setText(deliveryKeyEl, 'one go · □ restart');
@@ -1573,7 +1558,6 @@ function frame() {
       if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
       else if (opt === 'sudden') startSudden();
-      else if (opt === 'free') startFree();
       else if (opt === 'practice') startPractice();
       else if (opt === 'scramble') startScramble();
       else if (opt === 'replays') openReplays(); else if (opt === 'records') openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
@@ -1646,14 +1630,7 @@ function frame() {
     if (s.pressed.cross) playPractice(practice.n);
     if (s.pressed.ballFeet || s.pressed.dRight) playPractice(practice.n + 1);
     if (s.pressed.dLeft && practice.n > 0) playPractice(practice.n - 1);
-  } else {
-    if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
-    if (s.pressed.dLeft) crossIn();                                               // ← play the delivery in
-    if (s.pressed.dRight) ballToFeet();                                           // → ball at your feet
-    if (s.pressed.dDown) {                                                        // ↓ pick the delivery
-      const sit = deliveries.select(1);
-      showToast(`${deliveries.index + 1}. ${sit.name}`, `${sit.desc} · ← to play it in`);
-    }
+    if (s.pressed.dDown) practiceFeet();                                          // ↓ ball at your feet (free play)
   }
   // Share: the controls panel (shown in the warm-up, hidden in levels / free
   // play unless you ask - user)
@@ -1759,7 +1736,7 @@ window.game = {
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
-  progress, startLevel, startFree, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
+  progress, startLevel, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
    get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
