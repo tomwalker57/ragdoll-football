@@ -14,42 +14,77 @@ const GOAL_Z = -11;
 // where the ball goes: near you, kept in and around the box
 const BOX = { x: 7, zMin: -9.6, zMax: -2.5 };
 
-// a new ball from the wing (side -1 left / +1 right) to near `p` (your hips),
-// r = random 0-1 function
-export function scrambleBall(p, side, r) {
+// Your attackers who put the balls in (user: "attackers further out in more of an
+// early cross position... whichever the ball is nearest to crosses it in next"):
+// two on the byline, two out wide further up (early crosses), one deep behind you.
+export const CROSSERS = [
+  { role: 'byline', side: -1, x: -14, z: -8.5, number: 7 },
+  { role: 'byline', side: 1, x: 14, z: -8.5, number: 11 },
+  { role: 'early', side: -1, x: -14.5, z: 1.5, number: 2 },
+  { role: 'early', side: 1, x: 14.5, z: 1.5, number: 3 },
+  { role: 'deep', side: 0, x: 3, z: 12.5, number: 8 },
+];
+
+// who puts the next one in: whoever the dead ball is nearest (mostly - never
+// quite certain, and the same man twice running is less likely)
+export function pickCrosser(b, last, r) {
+  const w = CROSSERS.map((c, i) => Math.exp(-Math.hypot(b.x - c.x, b.z - c.z) / 6) * (i === last ? 0.35 : 1) * (c.role === 'deep' ? 0.7 : 1) + 0.04);
+  let k = r() * w.reduce((s, v) => s + v, 0);
+  for (let i = 0; i < w.length; i++) if ((k -= w[i]) <= 0) return i;
+  return 0;
+}
+
+// a new ball from crosser `ci` to near `p` (your hips), `v` your speed (x, z);
+// r = random 0-1 function. Mostly about where you are, sometimes out ahead of you
+// in the way you're moving (user: "sometimes out ahead in the direction you're
+// moving... with a general bias towards your player getting to them")
+export function scrambleBall(p, v, ci, r) {
   const u = (a, b) => a + (b - a) * r();
-  const kind = r() < 0.62 ? 'cross' : r() < 0.55 ? 'driven' : 'cutback';
-  // land it 0.5-2 m from you, mostly in front (goal-side) or across you
-  const ang = u(-1.9, 1.9) + Math.PI, d = u(0.5, 2.0);
-  const tx = clamp(p.x + Math.sin(ang) * d, -BOX.x, BOX.x), tz = clamp(p.z + Math.cos(ang) * d, BOX.zMin, BOX.zMax);
-  let start, target, T, ground = false, desc;
-  if (kind === 'cross') {
-    start = { x: side * u(13, 15.5), y: 0.3, z: u(-9.5, -5) };
-    target = { x: tx, y: u(0.4, 2.0), z: tz };
-    T = clamp(Math.hypot(tx - start.x, tz - start.z) / u(9.5, 12), 1.05, 1.6);
-    desc = 'cross';
-  } else if (kind === 'driven') {
-    start = { x: side * u(12, 14), y: 0.2, z: u(-10.3, -8.5) };
-    target = { x: tx, y: u(0.25, 0.9), z: tz };
-    T = clamp(Math.hypot(tx - start.x, tz - start.z) / u(13, 16), 0.75, 1.15);
-    desc = 'driven across';
+  const c = CROSSERS[ci], side = c.side || (r() < 0.5 ? -1 : 1);
+  let kind, start;
+  if (c.role === 'byline') {
+    kind = r() < 0.55 ? 'cross' : r() < 0.55 ? 'driven' : 'cutback';
+    start = kind === 'cutback' ? { x: side * u(8.5, 10.5), y: BALL_R, z: u(-10.6, -9.6) } : { x: c.x + u(-1, 0.8) * side, y: 0.3, z: c.z + u(-1.5, 2.5) };
+  } else if (c.role === 'early') {
+    kind = r() < 0.6 ? 'early' : 'driven';
+    start = { x: c.x + u(-1, 1.5) * side, y: 0.3, z: c.z + u(-3, 3) };
   } else {
-    ground = true;
-    start = { x: side * u(8.5, 10), y: BALL_R, z: u(-10.6, -10) };
-    target = { x: tx, y: BALL_R, z: tz };
-    T = clamp(Math.hypot(tx - start.x, tz - start.z) / u(7, 9.5), 0.9, 1.5);
-    desc = 'cut back';
+    // (a pass rolled ~17 m along the grass missed its spot by up to 1.7 m - the deep man's other ball is a low drive)
+    kind = r() < 0.65 ? 'lofted' : 'low';
+    start = { x: c.x + u(-5, 3), y: 0.3, z: c.z + u(-2, 2) };
   }
-  const sit = { name: 'Scramble', scramble: true, desc, start, target, T, window: 99, player: { x: p.x, z: p.z } };
+  // where it lands: near you (led on by your run, now and then), a little off you
+  const lead = r() < 0.45 ? u(0.35, 0.9) : 0;
+  const sp = Math.hypot(v.x, v.z), vs = sp > 5 ? 5 / sp : 1;
+  const ang = u(-1.9, 1.9) + Math.PI, d = u(0.3, 1.8);
+  const prelimT = 1.3;
+  let tx = p.x + v.x * vs * prelimT * lead + Math.sin(ang) * d, tz = p.z + v.z * vs * prelimT * lead + Math.cos(ang) * d;
+  tx = clamp(tx, -BOX.x, BOX.x); tz = clamp(tz, BOX.zMin, BOX.zMax);
+  const dist = Math.hypot(tx - start.x, tz - start.z);
+  let y, T, ground = false, desc;
+  if (kind === 'cross') { y = u(0.4, 2.0); T = clamp(dist / u(9.5, 12), 1.05, 1.6); desc = 'cross'; }
+  else if (kind === 'driven') { y = u(0.25, 0.9); T = clamp(dist / u(13.5, 16.5), 0.75, 1.3); desc = 'driven across'; }
+  else if (kind === 'cutback') { y = BALL_R; ground = true; T = clamp(dist / u(7, 9.5), 0.9, 1.5); desc = 'cut back'; }
+  else if (kind === 'early') { y = u(0.5, 2.1); T = clamp(dist / u(11, 14), 1.2, 1.9); desc = 'early cross'; }
+  else if (kind === 'lofted') { y = u(0.6, 1.9); T = clamp(dist / u(9, 12), 1.45, 2.0); desc = 'lofted in from behind'; }
+  else { y = u(0.3, 1.0); T = clamp(dist / u(11, 14), 1.1, 1.6); desc = 'driven in from behind'; }
+  // ...and never further from you than you can get to in time
+  const reach = Math.max(0.6, (T - 0.4) * 3.4), ox = tx - p.x, oz = tz - p.z, ol = Math.hypot(ox, oz);
+  if (ol > reach) { tx = p.x + ox / ol * reach; tz = p.z + oz / ol * reach; }
+  const sit = { name: 'Scramble', scramble: true, desc, kind, crosser: ci, start, target: { x: tx, y, z: tz }, T, window: 99, player: { x: p.x, z: p.z } };
   if (ground) sit.ground = true;
   return sit;
 }
 
-// the two defenders' orders for a ball: one presses you, one guards the goal
+// the two defenders' orders for a ball (user: "one more programmed to stay near
+// the goal line and clear it, the other chasing actively after you and the ball")
 export function scrambleDefenders(p, sit) {
   return [
-    { mode: 'press', at: { x: p.x, z: p.z }, gap: 1.3, speed: 3.3, acc: 8, react: 0.3, reach: 1.0 },
-    { mode: 'block', at: { x: sit.target.x * 0.35, z: -8.6 }, gap: 1.8, range: 2.4, speed: 3.0, react: 0.35, reach: 0.95, slides: false },
+    // the chaser: no spot to keep, closes right in on the ball
+    { mode: 'press', at: { x: p.x, z: p.z }, gap: 0.9, speed: 3.7, acc: 10, react: 0.25, reach: 1.0 },
+    // the one on the line: shades across it, sweeps up anything loose near him
+    // (on the far post from the ball, where the keeper isn't)
+    { mode: 'block', at: { x: -(Math.sign(sit.target.x) || 1) * 1.7, z: -10.2 }, gap: 2.5, range: 1.3, speed: 3.0, react: 0.3, reach: 1.0, slides: false, sweep: 2.6 },
   ];
 }
 
@@ -74,26 +109,38 @@ export function rng(seed) {
 // Your wingers (looks only, no physics): one out on each wing. The one whose
 // turn it is jogs up to the ball and whips it in.
 const STAND_Y = 0.97, HIP_X = 0.11, HIP_Y = -0.05, SHOULDER_UP = 0.5, SHOULDER_OUT = 0.24, ARM_HALF = 0.26, ARM_R = 0.06;
-const WINGER_KIT = { ...PLAYER_KIT, number: 7 };
+const HAIR = [0x3a2618, 0x111111, 0xc89b55, 0x6b3a1e, 0x1a1a1a];
+const SKIN = [0xe0ac69, 0x8d5524, 0xf1c27d, 0xc68642, 0x5c3a21];
+const BACK_SPEED = 3;   // m/s jogging back to his spot after putting one in
 export class Wingers {
   constructor(scene) {
-    this.men = [-1, 1].map((side) => {
-      const body = keeperBody(WINGER_KIT, true);
-      const legs = [kitLeg(WINGER_KIT), kitLeg(WINGER_KIT)];
-      const arms = [defenderArm(WINGER_KIT), defenderArm(WINGER_KIT)];
+    this.men = CROSSERS.map((c, i) => {
+      const kit = { ...PLAYER_KIT, number: c.number, hair: HAIR[i], skin: SKIN[i] };
+      const body = keeperBody(kit, true);
+      const legs = [kitLeg(kit), kitLeg(kit)];
+      const arms = [defenderArm(kit), defenderArm(kit)];
       for (const m of [body, ...legs, ...arms]) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
-      return { side, body, legs, arms, x: side * 14.5, z: -7, yaw: -side * Math.PI / 2, kick: -1, phase: 0, from: null, to: null };
+      const w = { home: c, body, legs, arms, x: c.x, z: c.z, yaw: 0, kick: -1, phase: 0, from: null, to: null };
+      w.yaw = this.lookIn(w);
+      return w;
     });
     this.show(false);
   }
+  // facing into the box
+  lookIn(w) { return Math.atan2(0 - w.x, -6 - w.z); }
   get meshes() { return this.men.flatMap((w) => [w.body, ...w.legs, ...w.arms]); }
   show(on) { for (const m of this.meshes) m.visible = on; this.on = on; }
-  // the winger on `side` runs up to a ball at `ball` (kicks it towards `aim`) over WINGER_WINDUP
-  runUp(side, ball, aim) {
-    const w = this.men[side < 0 ? 0 : 1];
-    const dir = norm(aim.x - ball.x, aim.z - ball.z);
-    w.to = { x: ball.x - dir.x * 0.45 - side * 0.12, z: ball.z - dir.z * 0.45 };
-    w.from = { x: w.to.x - dir.x * 1.6, z: w.to.z - dir.z * 1.6 };
+  // everyone back on his spot (a new scramble)
+  reset() { for (const w of this.men) { w.x = w.home.x; w.z = w.home.z; w.kick = -1; w.yaw = this.lookIn(w); this.pose(w, 0, 0); } }
+  // crosser `i` runs up to a ball at `ball` (kicks it towards `aim`) over WINGER_WINDUP
+  runUp(i, ball, aim) {
+    const w = this.men[i];
+    const dir = norm(aim.x - ball.x, aim.z - ball.z), right = { x: -dir.z, z: dir.x };
+    // (right-footed: he stands a little to the left of the ball)
+    w.to = { x: ball.x - dir.x * 0.45 - right.x * 0.12, z: ball.z - dir.z * 0.45 - right.z * 0.12 };
+    // he runs up from where he is (from his spot - a jump only if he's far off)
+    const fx = w.x - w.to.x, fz = w.z - w.to.z, fl = Math.hypot(fx, fz);
+    w.from = fl > 0.6 && fl < 3.5 ? { x: w.x, z: w.z } : { x: w.to.x - dir.x * 1.6, z: w.to.z - dir.z * 1.6 };
     w.yaw = Math.atan2(dir.x, dir.z); w.kick = 0;
     w.x = w.from.x; w.z = w.from.z;
   }
@@ -101,6 +148,17 @@ export class Wingers {
     if (!this.on) return;
     for (const w of this.men) {
       let run = 0, swing = 0;
+      if (w.kick < 0) {
+        // back to his spot, facing the box
+        const hx = w.home.x - w.x, hz = w.home.z - w.z, hl = Math.hypot(hx, hz);
+        if (hl > 0.05) {
+          const m = Math.min(hl, BACK_SPEED * dt);
+          w.x += hx / hl * m; w.z += hz / hl * m; run = 0.7;
+          w.phase += dt * 8;
+        }
+        let dy = this.lookIn(w) - w.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        w.yaw += clamp(dy, -4 * dt, 4 * dt);
+      }
       if (w.kick >= 0) {
         w.kick += dt;
         const k = Math.min(1, w.kick / WINGER_WINDUP);

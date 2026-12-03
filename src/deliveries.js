@@ -201,7 +201,7 @@ const GHOST_NEAR = 0.25;     // m: the arrival spot is fully green when part of 
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
 const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
 const CUE_REACH = 0.4;      // m: the ball passing this close to where the kick's foot will be = in reach
-const CUE_REACT = 0.12;     // real s: a thumb lets go about this long after it sees green...
+const CUE_REACT = 0.2;      // real s: a thumb lets go about this long after it sees green... (0.12 left no time to see it and react - user)
 const CUE_BEFORE = 0.012;   // ...green opens that + this (game s) before the best moment...
 const CUE_AFTER = 0.006;    // ...and stays green until this long after it
 const CUE_SHRINK = 6;       // ring size per s still to wait (1 = on the ball)

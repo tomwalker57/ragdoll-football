@@ -71,7 +71,8 @@ const SLIDE_AFTER = 0.6;     // ...once he's been closing you down this long (s,
 const SLIDE_BLOCK_EXTRA = 1.2;   // m beyond his standing reach a shot can be slid at...
 const SLIDE_GET_DOWN = 0.2;  // ...if it gets to him later than this (s)
 const SLIDE_TOE_R = 0.45;    // m: a slowish ball this close to his sliding boot - won
-const KICK_ANIM = 0.45, KICK_HIT_AT = 0.12;   // s: his clearing kick, and when the boot meets the ball
+const MATE_GAP = 1.4, MATE_MIN = 0.9;   // m: two defenders (scramble) aim this far apart, and never get closer than this
+const KICK_ANIM = 0.45, KICK_HIT_AT = 0.12;  // s: his clearing kick, and when the boot meets the ball
 
 // difficulty: reaction added (s) and speed multiplier (easy / medium / hard)
 export const DEFENDER_LEVELS = [
@@ -83,7 +84,7 @@ export const DEFENDER_LEVELS = [
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
 export class Defender {
-  constructor(RAPIER, world, scene, ball, goal) {
+  constructor(RAPIER, world, scene, ball, goal, kit = DEFENDER_KIT) {
     this.R = RAPIER; this.world = world; this.ball = ball; this.goal = goal;
     const kin = () => world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -20, 0));
     const col = (desc, body) => world.createCollider(desc.setCollisionGroups(GROUP_DEFENDER).setRestitution(0.3).setFriction(0.6), body);
@@ -100,9 +101,9 @@ export class Defender {
 
     // looks: body (no legs), legs (origin at the hip) and arms - separate
     // objects so a replay records the legs going out to block
-    this.bodyMesh = keeperBody(DEFENDER_KIT, true);
-    this.legMeshes = [kitLeg(DEFENDER_KIT), kitLeg(DEFENDER_KIT)];
-    this.armMeshes = [defenderArm(), defenderArm()];
+    this.bodyMesh = keeperBody(kit, true);
+    this.legMeshes = [kitLeg(kit), kitLeg(kit)];
+    this.armMeshes = [defenderArm(kit), defenderArm(kit)];
     for (const m of [this.bodyMesh, ...this.legMeshes, ...this.armMeshes]) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
     // (replays: the shins last - children of the legs, their knee bend is recorded as a local turn)
     this.meshes = [this.bodyMesh, ...this.legMeshes, ...this.armMeshes, ...this.legMeshes.map((l) => l.userData.shin)];
@@ -218,6 +219,16 @@ export class Defender {
       const dx = tx - home.x, dz = tz - home.z, dl = Math.hypot(dx, dz);
       if (dl > range) { tx = home.x + dx / dl * range; tz = home.z + dz / dl * range; }
     }
+    // (scramble, user: "one more programmed to stay near the goal line and clear it"):
+    // `sweep` m - a loose, slowish ball this close to his spot, he goes and kicks it away
+    if (c.sweep && going && s.beaten <= 0 && this.ball.speed < 8 && b.y < 1 && Math.hypot(b.x - c.at.x, b.z - c.at.z) < c.sweep) { tx = b.x; tz = b.z; }
+    // (scramble: "the two defenders end up in the exact same place inside each
+    // other") keep a body's width or so away from his team-mate
+    const mate = this.mate?.on ? this.mate.s : null;
+    if (mate) {
+      const mx = tx - mate.x, mz = tz - mate.z, ml = Math.hypot(mx, mz);
+      if (ml < MATE_GAP) { const n = ml > 1e-3 ? { x: mx / ml, z: mz / ml } : norm(s.x - mate.x || 1, s.z - mate.z); tx = mate.x + n.x * MATE_GAP; tz = mate.z + n.z * MATE_GAP; }
+    }
     // ---- move: limited speed and acceleration (a touch past him beats him) ----
     const turned = s.beaten > 0;
     const vmax = turned ? 0 : (ctx.touched && s.wasBeaten ? speed * CHASE : speed);
@@ -231,6 +242,10 @@ export class Defender {
     if (s.y <= 0) { s.vx += clamp(wx - s.vx, -acc, acc); s.vz += clamp(wz - s.vz, -acc, acc); }
     if (turned) { s.vx *= 1 - Math.min(1, dt * 6); s.vz *= 1 - Math.min(1, dt * 6); }
     s.x += s.vx * dt; s.z += s.vz * dt;
+    if (mate) {   // (and never inside each other)
+      const mx = s.x - mate.x, mz = s.z - mate.z, ml = Math.hypot(mx, mz);
+      if (ml < MATE_MIN && ml > 1e-3) { s.x = mate.x + mx / ml * MATE_MIN; s.z = mate.z + mz / ml * MATE_MIN; }
+    }
     s.phase += Math.hypot(s.vx, s.vz) * GAIT * dt;
 
     // ---- face the ball (turning at a limited rate) ----
