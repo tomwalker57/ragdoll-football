@@ -164,8 +164,8 @@ function ballToFeet() {
 // goal, and the ball is played in (always exactly the same; see deliveries.js)
 // `delay` s (game time) later: levels give you a moment to get ready.
 let launchIn = -1, lastAttempt = null, camSnap = false;
-function crossIn(delay = 0) {
-  const at = deliveries.situation.player;
+function crossIn(delay = 0, spot = null) {
+  const at = spot ?? deliveries.situation.player;   // (the warm-up volley puts you on the exact spot)
   if (instant?.rp) endInstant(); else instant = null;
   newSequence(); // (before the attempt is cleared - it names the one that ended)
   player.reset(at);
@@ -188,6 +188,9 @@ function launchNow() {
   // (stats: one more ball played in; the last one not scored ends the streak)
   if (counting()) stats.played(deliveries.situation.name, lastAttempt ? !!lastAttempt.scored : undefined);
   deliveries.launch(); sv.skip = 2; grassSince = false;
+  // (the level intro goes soon after the ball is played in - on Hard the cross
+  // arrives in ~1.3 s and the intro was still in the way)
+  if (toastEl.classList.contains('intro') && toastEl.classList.contains('show')) { clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), 500 / Math.max(0.5, gameSpeed())); }
   lastAttempt = deliveries.attempt;
   clipStart = recorder.count; seqWaiting = false;
   shots++;
@@ -306,7 +309,7 @@ function playLevel(n, toast = true) {
   applyDifficulty(); ball.mesh.visible = true;   // (after the warm-up: no keeper / help there)
   crossIn(LEVEL_READY);
   const sit = deliveries.situation;
-  if (!simulating && toast) showToast(`${gameMode === 'sudden' ? 'SUDDEN DEATH · ' : ''}Level ${n}: ${sit.name}`, `${sit.desc}${gameMode === 'levels' ? ` · ${starReqs(sit)}` : ''}`, 2200);
+  if (!simulating && toast) showToast(`${gameMode === 'sudden' ? 'SUDDEN DEATH · ' : ''}Level ${n}: ${sit.name}`, `${sit.desc}${gameMode === 'levels' ? ` · ${starReqs(sit)}` : ''}`, 2200, true);
 }
 function startLevel(n) {
   gameMode = 'levels';
@@ -583,7 +586,7 @@ const warm = new WarmUp({
   hideHurdle: () => { warmHurdle.visible = false; },
   parkBall: () => { deliveries.clear(); deliveries.attempt = null; launchIn = -1; ball.place(-30, BALL_R, 12); ball.mesh.visible = false; },
   ballToFeet: () => { ball.mesh.visible = true; ballToFeet(); },
-  playIn: (name) => { ball.mesh.visible = true; deliveries.index = Math.max(0, SITUATIONS.findIndex((x) => x.name === name)); crossIn(0.8); },
+  playIn: (name, at) => { ball.mesh.visible = true; deliveries.index = Math.max(0, SITUATIONS.findIndex((x) => x.name === name)); crossIn(0.8, at); },
 });
 function startWarmup(i = 0) {
   gameMode = 'warmup';
@@ -828,7 +831,16 @@ function openRecords() {
 }
 async function recordsInput(P) {
   if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('records'); return; }
-  if (P.dUp || P.dDown) recordSel = (recordSel + (P.dDown ? 1 : -1) + RECORDS.length) % RECORDS.length;
+  // (user: the stats on the right ran off the bottom and couldn't be scrolled to -
+  // ←→ scroll the page, and ↓ past the last row does too)
+  const last = RECORDS.length;   // (the row after the records: ACHIEVEMENTS - moved here from Settings, user)
+  if (P.dLeft || P.dRight) recordsEl.scrollTop += P.dRight ? 160 : -160;
+  if (P.dDown) { if (recordSel < last) recordSel++; else recordsEl.scrollTop += 160; }
+  if (P.dUp) { if (recordSel === last && recordsEl.scrollTop > 0) recordsEl.scrollTop -= 160; else recordSel = Math.max(0, recordSel - 1); }
+  if (recordSel === last) {
+    if (P.confirm || P.cross) { gameMode = 'achievements'; achSel = 0; sound.select(); }
+    return;
+  }
   const rec = RECORDS[recordSel];
   if (!(P.confirm || P.cross || P.getUp)) return;
   if (!recordMetas[rec.key]) { showToast('No replay yet', `score a goal to set the ${rec.name.toLowerCase()} record`); return; }
@@ -990,7 +1002,31 @@ function trackKicks() {
   }
 }
 // One physics step: controls -> pose -> physics -> goal check -> delivery tracking
+// Easy mode (user: "let go of L2 / R2 just as it turns green and that should
+// guarantee a connection"): a trigger let go while the release ring is green
+// is held on for you until the best moment (at most the green window, ~0.05 s
+// game time) - the real window to connect is only ~0.02 s. Late is still late.
+let cueHold = null, cueLegNow = null;
+const prevTrig = { l2: 0, r2: 0 };
+function cueAssist(s) {
+  if (cueHold) {
+    if ((cueHold.left -= STEP) > 0 && deliveries.live && !deliveries.live.touched && (s[cueHold.key] ?? 0) < 0.15) s = { ...s, [cueHold.key]: cueHold.val };
+    else cueHold = null;
+  } else {
+    for (const k of ['l2', 'r2']) {
+      const was = prevTrig[k], v = s[k] ?? 0;
+      if (was > 0.15 && v < 0.08 && cueState?.now && cueState.left > STEP && cueLegNow === (k === 'r2' ? 'R' : 'L')) {
+        cueHold = { key: k, left: cueState.left, val: was };
+        s = { ...s, [k]: was };
+      }
+    }
+  }
+  prevTrig.l2 = cueHold?.key === 'l2' ? 0 : s.l2 ?? 0;   // (raw - a held one doesn't count as pressed again)
+  prevTrig.r2 = cueHold?.key === 'r2' ? 0 : s.r2 ?? 0;
+  return s;
+}
 function physicsStep(s) {
+  s = cueAssist(s);
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
   keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
@@ -1017,6 +1053,7 @@ function physicsStep(s) {
   deliveries.step(STEP);
   // easy mode: the release cue for the leg whose trigger is held (see deliveries.updateCue)
   const cueLeg = Math.max(s.l2 ?? 0, s.r2 ?? 0) > 0.1 ? ((s.r2 ?? 0) >= (s.l2 ?? 0) ? 'R' : 'L') : null;
+  cueLegNow = cueLeg;
   cueState = deliveries.updateCue(cueLeg ? controller.strikePlan(cueLeg) : null, camera);
   // replays: 60 frames a second of game time, and save a goal a moment after it
   if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }  // the keeper got a hand to a shot: a save, unless it still goes in shortly
@@ -1054,7 +1091,8 @@ const DIFFICULTIES = [
 let settings = { difficulty: 0, volume: 0.8, instant: true };
 try { settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { /* defaults */ }
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* private mode */ } };
-const gameSpeed = () => DIFFICULTIES[settings.difficulty].speed;
+// (the warm-up's ball steps run slower - warmup.js STEPS[].speed)
+const gameSpeed = () => (gameMode === 'warmup' && !warm.finished && warm.step?.speed) || DIFFICULTIES[settings.difficulty].speed;
 function applyDifficulty() {
   const d = DIFFICULTIES[settings.difficulty];
   deliveries.easy = d.help;
@@ -1062,14 +1100,13 @@ function applyDifficulty() {
 }
 applyDifficulty();
 sound.setVolume(settings.volume);
-// rows: 0 difficulty, 1 sound, 2 instant replays, 3 achievements, 4 how to play
-const SETTINGS_ROWS = 5, VOLUMES = [0, 0.25, 0.5, 0.8, 1];
+// rows: 0 difficulty, 1 sound, 2 instant replays, 3 how to play (achievements moved to RECORDS & STATS - user)
+const SETTINGS_ROWS = 4, VOLUMES = [0, 0.25, 0.5, 0.8, 1];
 let settingsSel = 0;
 function settingsInput(P) {
   if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('settings'); return; }
   if (P.dUp || P.dDown) { settingsSel = (settingsSel + (P.dDown ? 1 : -1) + SETTINGS_ROWS) % SETTINGS_ROWS; sound.blip(P.dUp); }
-  if (settingsSel === 4) { if (P.confirm || P.dRight) { gameMode = 'howto'; howtoEl.scrollTop = 0; sound.select(); } return; }   // HOW TO PLAY
-  if (settingsSel === 3) { if (P.confirm || P.dRight) { gameMode = 'achievements'; achSel = 0; sound.select(); } return; }   // ACHIEVEMENTS
+  if (settingsSel === 3) { if (P.confirm || P.dRight) { gameMode = 'howto'; howtoEl.scrollTop = 0; sound.select(); } return; }   // HOW TO PLAY
   const step = (P.dRight || P.confirm ? 1 : 0) - (P.dLeft ? 1 : 0);
   if (!step) return;
   if (settingsSel === 1) {   // sound volume
@@ -1092,7 +1129,7 @@ const easyEl = document.getElementById('easy');
 const howtoEl = document.getElementById('howto');
 const settingsEl = document.getElementById('settings'), settingsOpts = [...settingsEl.querySelectorAll('.opt')];
 const setDiffEl = document.getElementById('setDiff'), setDiffDescEl = document.getElementById('setDiffDesc');
-const setVolEl = document.getElementById('setVol'), setVolDescEl = document.getElementById('setVolDesc'), setInstEl = document.getElementById('setInst'), setAchEl = document.getElementById('setAch');
+const setVolEl = document.getElementById('setVol'), setVolDescEl = document.getElementById('setVolDesc'), setInstEl = document.getElementById('setInst');
 const achEl = document.getElementById('achievements'), achListEl = document.getElementById('achList'), achCountEl = document.getElementById('achCount');
 let achSel = 0, achShown = '';
 // SETTINGS → ACHIEVEMENTS: every one, earned (with the date) or still to get
@@ -1127,7 +1164,8 @@ const setText = (el, text) => { if (el.textContent !== text) el.textContent = te
 // Big pop-up when a setting changes
 const toastEl = document.getElementById('toast');
 let toastTimer = null;
-function showToast(text, sub, ms = 1200) {
+function showToast(text, sub, ms = 1200, intro = false) {
+  toastEl.classList.toggle('intro', intro);
   toastEl.innerHTML = '';
   toastEl.append(text);
   const small = document.createElement('small');
@@ -1147,7 +1185,8 @@ function drawRecords() {
     const v = S.records[r.key];
     const small = v ? `${esc(v.title)} · ${day(v.date)}${recordMetas[r.key] ? ' · ▶ replay' : ''}` : 'not set yet - score one';
     return `<div class="opt${i === recordSel ? ' sel' : ''}${v ? '' : ' none'}">${esc(r.name)} <b>${v ? esc(r.fmt(v.value)) : '-'}</b><small>${small}</small></div>`;
-  }).join('') + `<div class="opt none" style="opacity:0.8">Level stars <b style="color:#ffd23a">★ ${totalStars()} / ${SITUATIONS.length * 3}</b><small>up to ★★★ on each level</small></div>`
+  }).join('') + `<div class="opt${recordSel === RECORDS.length ? ' sel' : ''}">🏆 Achievements <b>${ach.count} / ${ACHIEVEMENTS.length}</b><small>X to see them all</small></div>`
+    + `<div class="opt none" style="opacity:0.8">Level stars <b style="color:#ffd23a">★ ${totalStars()} / ${SITUATIONS.length * 3}</b><small>up to ★★★ on each level</small></div>`
     + `<div class="opt none" style="opacity:0.8">Sudden death <b style="color:#ffd23a">${DIFFICULTIES.map((d, i) => `${d.name[0]} ${progress.sudden[i] || 0}`).join(' · ')}</b><small>most levels scored in a row - Easy · Medium · Hard</small></div>`;
   const row = (k, v) => `<div class="r"><span>${k}</span><b>${v}</b></div>`;
   const mins = Math.round(S.seconds / 60);
@@ -1160,7 +1199,7 @@ function drawRecords() {
     + row('Saved by the keeper', S.saved) + row('Best scoring streak', `${S.bestStreak} in a row`)
     + row('Time played', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`);
   const by = SITUATIONS.map((sit) => [sit.name, S.byDelivery[sit.name]]).filter(([, d]) => d?.played);
-  if (by.length) html += '<h3>BY DELIVERY (touched · goals / played)</h3>' + by.map(([n, d]) => row(esc(n), `${pct(d.touched ?? 0, d.played)} touched · ${d.goals} / ${d.played} · ${pct(d.goals, d.played)}`)).join('');
+  if (by.length) html += '<h3>BY LEVEL (touched · on target · goals / goes)</h3><div class="small" style="opacity:0.7;text-align:left">more on each level: LEVELS page</div>' + by.map(([n, d]) => row(`${SITUATIONS.findIndex((s) => s.name === n) + 1}. ${esc(n)}`, `${pct(d.touched ?? 0, d.played)} · ${d.shots ? pct(d.onTarget ?? 0, d.shots) : '-'} · ${d.goals} / ${d.played}`)).join('');
   statsBoxEl.innerHTML = html;
 }
 function drawHud(s, dt) {
@@ -1196,7 +1235,6 @@ function drawHud(s, dt) {
     setText(setVolEl, settings.volume ? `${Math.round(settings.volume * 100)}%` : 'Off');
     setText(setVolDescEl, settings.volume ? (sound.ready || !sound.ctx ? 'ball, crowd, menus · ←→ change' : 'press a key or click once to let the browser play sound') : 'no sound · ←→ change');
     setText(setInstEl, settings.instant ? 'On' : 'Off');
-    setText(setAchEl, `${ach.count} / ${ACHIEVEMENTS.length}`);
     settingsOpts.forEach((o, i) => o.classList.toggle('sel', i === settingsSel));
   }
   setText(menuSettingsEl, `${DIFFICULTIES[settings.difficulty].name} · speed ${Math.round(gameSpeed() * 100)}%`);
@@ -1429,7 +1467,7 @@ function frame() {
     }
     Object.assign(s, blankInput());
   } else if (gameMode === 'achievements') {
-    if (s.pressed.reset || s.pressed.ballFeet) gameMode = 'settings';
+    if (s.pressed.reset || s.pressed.ballFeet) gameMode = 'records';
     if (s.pressed.dUp || s.pressed.dDown) achSel = Math.max(0, Math.min(ACHIEVEMENTS.length - 1, achSel + (s.pressed.dDown ? 1 : -1)));
     Object.assign(s, blankInput());
   } else if (gameMode === 'howto') {

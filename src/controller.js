@@ -126,7 +126,7 @@ const KNEE_CLEAR_AHEAD = 0.1; // s of the thigh's swing looked ahead when checki
 const KNEE_BRAKE_AHEAD = 0.035; // s: a straightening knee is held back by its speed × this (it overshot ~0.2 rad)
 const KNEE_CLEAR_AIR_HOLD = 0.06; // s: in the air the clearance may hold a firing knee back at most this long
 const PLANTED_HEAD = 1.3;       // m: the planted-foot rule only applies standing (head above this)
-const CUE_LATE = 0.02;   // s (game): the release cue's moment, a touch later than the measured one
+const CUE_EARLY = 0;     // s (game): measured, the strike-time estimate is the best release (side volley 1.55 vs 1.552)
 const LEGS_RUSH_RATE = 2;     // stick units / real s: an R1 leg moving this fast lifts the slow-mo too (kickRush)...
 const LEGS_RUSH_MAX = 1.0;    // ...or until the pushed leg's foot is LEGS_RUSH_FOOT_UP high, at most this long (real s)
 const LEGS_RUSH_FOOT_UP = 0.4; // m
@@ -2518,15 +2518,14 @@ export class BodyController {
       const power = peak < SNAP_GENTLE ? lerp(0.2, KICK_TAP_POWER, peak / SNAP_GENTLE) : lerp(KICK_TAP_POWER, 1, this.charge?.[leg] ?? 0);
       const dur = lerp(THROUGH_TIME[0], THROUGH_TIME[1], power);
       const kneeAt = lerp(clamp(0.5 - 0.5 * x0, 0, 0.5), SIDE_KNEE_AT, side);
-      const windup = peak >= SNAP_GENTLE && P.kneeAngle(leg) > CHAMBER_KNEE ? 0.08 : 0;
+      const windup = peak >= SNAP_GENTLE && P.kneeAngle(leg) > CHAMBER_KNEE ? CHAMBER_WINDUP : 0;
       lead = windup + kneeAt * dur + 0.025 - 0.02 * side + 0.1 * clamp(-x0 / 0.8, 0, 1);   // (side: tested best ~0.02 s later)
       fwd = lerp(0.2, 0.05, side); out = 0.5 * side; down = lerp(0.52, 0.2, side);
     }
-    // (user: "pressing exactly as the circle goes green but it's not working" - the
-    // green window opens CUE_WINDOW before the moment, and a thumb lets go a
-    // touch after it sees it: the whole cue comes CUE_LATE later)
-    lead = Math.max(0, lead - CUE_LATE);
-    return { lead, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
+    // (measured: the best release is ~CUE_EARLY before this estimate. The ring
+    // allows for your reaction itself - deliveries.updateCue, `ts` below)
+    lead = Math.max(0, lead + CUE_EARLY);
+    return { lead, ts: this.timeScale ?? 1, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
   }
 
   // a kick being struck, through its whole sweep (user: scissor / flying volleys

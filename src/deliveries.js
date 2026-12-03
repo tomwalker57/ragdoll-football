@@ -201,7 +201,10 @@ const GHOST_NEAR = 0.25;     // m: the arrival spot is fully green when part of 
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
 const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
 const CUE_REACH = 0.4;      // m: the ball passing this close to where the kick's foot will be = in reach
-const CUE_WINDOW = 0.025;   // s either side of the right moment = green ("now")
+const CUE_REACT = 0.2;      // real s: a thumb lets go up to about this long after it sees green...
+const CUE_BEFORE = 0.012;   // ...green opens that + this (game s) before the best moment (main.js
+                            // cueAssist holds a release in the green on until the moment)...
+const CUE_AFTER = 0.006;    // ...and stays green until this long after it
 const CUE_SHRINK = 6;       // ring size per s still to wait (1 = on the ball)
 const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.Color(0x3cff6a);
 
@@ -419,28 +422,37 @@ export class Deliveries {
       if (!best || dist < best.dist) best = { ...p, dist };
     }
     if (!best) return null;
-    const left = best.t - d.t - plan.lead;   // game s until you should let go
+    const left = best.t - d.t - plan.lead;   // game s until the best moment to let go
     const reach = best.dist < CUE_REACH;
-    if (reach && left < -CUE_WINDOW) return { left, reach };   // (too late now - nothing to show)
+    // (user: "let go just as it turns green and that guarantees a connection" - it
+    // used to go green AT the moment, so letting go as you saw it was always late:
+    // the connecting window is only ~0.03 s of game time. Green now opens your
+    // reaction time early (CUE_REACT real s = that × time scale in game s) and
+    // stays a moment past the best moment.)
+    const open = CUE_REACT * (plan.ts ?? 1) + CUE_BEFORE;
+    if (reach && left < -CUE_AFTER) return { left, reach, open };   // (too late now - nothing to show)
     this.cue.position.set(best.x, best.y, best.z);
     this.cueDot.position.copy(this.cue.position);
     if (camera) this.cue.quaternion.copy(camera.quaternion);
-    const now = reach && Math.abs(left) <= CUE_WINDOW;
-    const s = reach ? 1 + Math.max(0, left) * CUE_SHRINK : 1.2;
+    const now = reach && left <= open && left >= -CUE_AFTER;
+    const s = reach ? 1 + Math.max(0, left - open) * CUE_SHRINK : 1.2;
     this.cue.scale.set(s, s, s);
     this.cueMat.color.set(!reach ? 0xff5050 : now ? 0x3cff6a : 0xffffff);
     this.cueMat.opacity = now ? 1 : reach ? 0.85 : 0.55;
     this.cue.visible = true;
     this.cueDot.visible = now;
     this.cueDot.material.color.set(0x3cff6a);
-    return { left, reach, now };
+    return { left, reach, now, open };
   }
 
   // Easy mode: a ball that comes off the head is bent part of the way towards  // the middle of the goal (speed kept). Real headers are hard to aim.
   headerHelp() {
     const d = this.live;
     const b = this.ball.pos, head = this.player.parts.head.body.translation();
-    if (Math.hypot(b.x - head.x, b.y - head.y, b.z - head.z) > 0.5) return false; // not a header
+    // (0.5 m used to count the top of the chest too: a chest trap kept 60% of the
+    // cross's pace and flew off towards goal - user: "it bounces way off". The
+    // ball touching the head is ~0.23 m from its centre.)
+    if (Math.hypot(b.x - head.x, b.y - head.y, b.z - head.z) > 0.36 || b.y < head.y - 0.12) return false; // not a header
     const v = this.ball.vel;
     const aimX = 0 - b.x, aimZ = this.goal.z - b.z, dist = Math.hypot(aimX, aimZ);
     if (aimZ > -1) return false; // goal isn't in front of the ball

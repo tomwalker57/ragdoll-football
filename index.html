@@ -30,6 +30,9 @@
     }
     #toast.show { opacity: 1; transition: opacity 0.05s; }
     #toast small { display: block; font-size: 14px; font-weight: 600; opacity: 0.8; margin-top: 4px; }
+    /* the level intro: up at the top, out of the way of the cross (user: on Hard it still covered the ball) */
+    #toast.intro { top: 9%; font-size: 21px; padding: 8px 18px; max-width: min(720px, 90vw); }
+    #toast.intro small { font-size: 12.5px; }
     .sec { border-left: 4px solid rgba(255,255,255,0.25); padding: 6px 0 6px 10px; margin: 4px 0;
            border-radius: 2px; opacity: 0.72; transition: opacity 0.15s, background 0.15s; }
     .sec h3 { margin: 0 0 3px; font-size: 12px; letter-spacing: 0.08em; display: flex; justify-content: space-between; }
@@ -245,8 +248,7 @@
     <div class="opt" data-set="0">DIFFICULTY <b id="setDiff">Easy</b><small id="setDiffDesc"></small></div>
     <div class="opt" data-set="1">SOUND <b id="setVol">80%</b><small id="setVolDesc"></small></div>
     <div class="opt" data-set="2">INSTANT REPLAYS <b id="setInst">On</b><small>after a goal, once you've finished celebrating · X skips it</small></div>
-    <div class="opt" data-set="3">ACHIEVEMENTS <b id="setAch">0</b><small>X to see them all</small></div>
-    <div class="opt" data-set="4">HOW TO PLAY<small>every control and move · X to open</small></div>
+    <div class="opt" data-set="3">HOW TO PLAY<small>every control and move · X to open</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · ←→ change · ○ back</div>
   </div>
   <div id="records" class="panel off">
@@ -255,7 +257,7 @@
       <div><div id="recordsList"></div></div>
       <div id="statsBox"></div>
     </div>
-    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X watch · □ make a video · △ copy to My Replays · ○ back</div>
+    <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · ←→ scroll · X watch · □ make a video · △ copy to My Replays · ○ back</div>
   </div>
   <div id="achievements" class="panel off">
     <h1>ACHIEVEMENTS <small id="achCount"></small></h1>

@@ -105,26 +105,27 @@ export const STEPS = [
   { part: 'BALL WORK', layer: 'walk', title: 'Find the net', coach: 'Ball\'s out. Put one in the net - nice and firm.',
     how: 'R2 / L2: kick with that foot. Hold it longer (or squeeze hard) for more power.',
     ball: 'feet', check(v, c) { return c.goals() > v.goals0; } },
-  { part: 'BALL WORK', layer: 'body', title: 'Header', coach: 'I\'ll cross one in - attack it with your head.',
+  // (user: the ball steps were harder than a lot of the levels - they run at 25%
+  // game speed (`speed`), and the volley puts you exactly where you can hit it)
+  { part: 'BALL WORK', layer: 'body', title: 'Header', coach: 'I\'ll cross one in, nice and slow - attack it with your head.',
     how: 'Get under the ball, hold L1 and flick the right stick up as it arrives.',
-    ball: 'Header', check(v, c) { return c.touchPart() === 'head'; } },
-  { part: 'BALL WORK', layer: 'legs', title: 'Timing ring', coach: 'Hold a trigger as the ball comes and watch the ring on its flight. It shrinks - let go the moment it turns green.',
-    how: 'White ring = in reach, shrinking to your moment. Green = let go now. Red = out of reach - move or set your leg (R1 + stick out).',
-    ball: 'Side volley', check(v, c) {
+    ball: 'Header', speed: 0.25, check(v, c) { return c.touchPart() === 'head'; } },
+  // (the timing ring and the volley were two steps - user: "so similar, get rid of
+  // one and have a neat 20")
+  { part: 'BALL WORK', layer: 'legs', title: 'Volley', coach: 'You\'re in the right spot. Leg out, and let go when the ring on the ball turns green.',
+    how: 'Hold R1, push the left stick left (leg out to the side), squeeze L2. White ring = in reach, shrinking. Let go as it turns green.',
+    ball: 'Side volley', at: { x: 1.2, z: -6 }, speed: 0.25, check(v, c) {
       const held = Math.max(c.raw?.l2 ?? 0, c.raw?.r2 ?? 0) > 0.1;
       if (held) v.cue = c.cue();
       else if (v.was && v.cue) {   // just let go: how did it look a step ago?
-        const q = v.cue, w = 0.025;
-        v.msg = !q.reach ? 'Out of reach - get closer first' : q.now ? 'Spot on!' : q.left > w ? `Early by ${q.left.toFixed(2)} s` : 'A touch late';
-        v.msgT = 2.5; v.green = q.now; v.cue = null;
+        const q = v.cue;
+        v.msg = !q.reach ? 'Out of reach - push the leg out towards the ball' : q.now ? 'Spot on!' : q.left > q.open ? `Early by ${(q.left - q.open).toFixed(2)} s - wait for green` : 'A touch late';
+        v.msgT = 2.5; v.cue = null;
       }
       v.was = held;
       const p = c.touchPart();
-      return !!v.green && !!p && /^(foot|shin)/.test(p);
+      return !!p && /^(foot|shin)/.test(p) && !c.deliveries.live?.bounced;
     } },
-  { part: 'BALL WORK', layer: 'walk', title: 'Volley', coach: 'Waist high this time - hit it before it lands.',
-    how: 'Line up beside it, hold R2 and let go as it arrives. (R1 + stick out for a side volley.)',
-    ball: 'Side volley', check(v, c) { const p = c.touchPart(); return !!p && /^(foot|shin)/.test(p) && !c.deliveries.live?.bounced; } },
 ];
 
 const HURDLE_H = 0.45, HURDLE_W = 2.4;   // m
@@ -200,7 +201,7 @@ export class WarmUp {
     const c = this.ctx, st = this.step;
     if (!st.ball) c.parkBall();
     else if (st.ball === 'feet') c.ballToFeet();
-    else c.playIn(st.ball);
+    else c.playIn(st.ball, st.at);
   }
   next() { if (this.i < STEPS.length - 1) this.start(this.i + 1); else { this.finished = true; this.ctx.hideCone(); this.ctx.hideHurdle(); this.ctx.parkBall(); } }
   // per physics step
@@ -208,6 +209,8 @@ export class WarmUp {
     if (this.finished) return;
     const c = this.ctx, st = this.step;
     if (this.doneT >= 0) { if ((this.doneT += dt) > 1.2) this.next(); return; }
+    // (user: "if you fall over near the start it doesn't tell you how to get back up")
+    if (c.controller.down && !(c.controller.getUp > 0)) { this.v.msg = "You're down - press △ to get up"; this.v.msgT = 0.3; }
     if (st.check(this.v, c, dt)) { this.doneT = 0; this.v.prog = 1; return; }
     // ball steps: a new ball when this one's gone (no need to press anything)
     if (st.ball) {

@@ -114,6 +114,14 @@ export class Ragdoll {
     }
     cdesc.setDensity(DENSITY).setFriction(shape.friction ?? 0.8).setCollisionGroups(GROUP_RAGDOLL);
     const collider = world.createCollider(cdesc, body);
+    // How bouncy each part is (user: "chest control is hard, the ball bounces off him
+    // aggressively… head and foot a little harder than the chest or thigh"):
+    // multiplied with the other surface (ball 0.65, so chest ~0.08, thigh ~0.12,
+    // foot ~0.33, head ~0.39; it used to be an average, ~0.33 off everything).
+    // Feet on the grass (0.5) stay at 0.25 as before.
+    const bounce = /^(torso|pelvis)/.test(name) ? 0.12 : /^thigh/.test(name) ? 0.18 : /^shin/.test(name) ? 0.45 : /^foot/.test(name) ? 0.5 : name === 'head' ? 0.6 : 0.3;
+    collider.setRestitution(bounce);
+    collider.setRestitutionCombineRule(R.CoefficientCombineRule.Multiply);
 
     const mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
     mesh.castShadow = true;
