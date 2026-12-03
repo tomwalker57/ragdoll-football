@@ -9,6 +9,7 @@ import { ATTRIBUTES } from './attributes.js';
 import { Ball, BALL_R } from './ball.js';
 import { Deliveries, SITUATIONS, OLD_LEVEL_ORDER } from './deliveries.js';
 import { practiceSituation } from './practice.js';
+import { scrambleBall, scrambleDefenders, ballOut, rng, Wingers, SCRAMBLE_TIME, WINGER_WINDUP } from './scramble.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender } from './defender.js';
 import { buildScenery } from './scenery.js';
@@ -117,6 +118,8 @@ let venue;   // { stadium, training } groups (scenery.js)
 const ball = new Ball(RAPIER, world, scene);
 const keeper = new Keeper(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
 const defender = new Defender(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });   // (levels 11+)
+const defender2 = new Defender(RAPIER, world, scene, ball, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });   // (the scramble: a second one)
+const wingers = new Wingers(scene);   // (the scramble: your wingers put the balls in)
 const sound = new Sound();
 const ach = new Achievements();
 let instant = null;   // instant replay after a goal: { start, goalAt, t, quiet } waiting, then + rp playing
@@ -141,9 +144,10 @@ function checkGoal(dt) {
     const must = at && deliveries.situation.must, mustWhy = must ? starMiss(must, starGoal(at)) : '';
     if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (counting()) { stats.bump('noGoal'); shotOnTarget(); } if (!simulating) showToast('No goal', at.whyNot); return; }
     goals++;
+    if (gameMode === 'scramble' && !scramble.over) scramble.goals++;
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
-    if (!simulating) { showToast('GOAL!', gameMode === 'practice' ? `${practice.scored + 1} / ${practice.played + 1} in practice` : `${goals} scored`); sound.cheer(); }
+    if (!simulating) { showToast('GOAL!', gameMode === 'scramble' ? `${scramble.goals} in the scramble` :gameMode === 'practice' ? `${practice.scored + 1} / ${practice.played + 1} in practice` : `${goals} scored`); sound.cheer(); }
     queueInstantReplay();
     goalForReplay();
     goalStats();
@@ -156,7 +160,7 @@ function ballToFeet() {
   deliveries.attempt = null; // free play: goals always count
   launchIn = -1; sv.skip = 2;
   ball.place(pp.x - Math.sin(h) * BALL_TO_FEET, BALL_R, pp.z - Math.cos(h) * BALL_TO_FEET);
-  defender.setup(null);
+  defender.setup(null); defender2.setup(null); wingers.show(false);
   instant = null;
   newSequence(); // (a saved replay starts from here at the earliest)
   seqWaiting = false; seqFeet = true;
@@ -173,6 +177,7 @@ function crossIn(delay = 0, spot = null) {
   controller.reset();
   keeper.reset();
   defender.setup(deliveries.situation.defender, settings.difficulty);   // (levels 11+: a defender)
+  defender2.setup(null); wingers.show(false);
   controller.heading = at.yaw ?? 0;
   movement.momentum = 0; movement.amp = 0;
   deliveries.clear();
@@ -228,9 +233,9 @@ delete progress.run; delete progress.bestRun;   // (the old first-time star runs
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
 let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'free' | ...
-const MENU = ['warmup', 'levels', 'sudden', 'practice', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'free', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
 const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
-const inPlay = () => inLevels() || gameMode === 'free' || gameMode === 'practice';
+const inPlay = () => inLevels() || gameMode === 'free' || gameMode === 'practice' || gameMode === 'scramble';
 // PRACTICE (user: "endless deliveries one after another"): seeded random balls
 // (practice.js), the next one comes by itself. seed = base + n, so □ replays one.
 const PRACTICE_NEXT = 1.4, PRACTICE_NEXT_GOAL = 1.6;   // s (game time) after a go ends before the next ball
@@ -356,6 +361,89 @@ function practiceStep(dt) {
   if (at.scored) practice.scored++;
   practice.nextIn = at.scored ? PRACTICE_NEXT_GOAL : PRACTICE_NEXT;
   if (!simulating && !at.scored) showToast(missWhy(at), `${practice.scored} / ${practice.played} scored · next ball coming`, 1400);
+}
+// SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new
+// ball from a winger whenever the last one's dead - score as many as you can
+let scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: -1, over: false };
+function startScramble() {
+  gameMode = 'scramble';
+  levelResult = null; deliveries.custom = null;
+  applyDifficulty(); ball.mesh.visible = true;
+  if (instant?.rp) endInstant(); else instant = null;
+  const at = { x: 0, z: -4 };
+  player.reset(at); controller.reset(); keeper.reset();
+  controller.heading = 0; movement.momentum = 0; movement.amp = 0;
+  deliveries.clear(); deliveries.attempt = null;
+  const seed = (Math.random() * 1e9) >>> 0, r = rng(seed);
+  scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: 1.2, prepared: false, over: false, endIn: -1, started: false,
+    side: r() < 0.5 ? -1 : 1, r, seed, dead: 0, still: 0, age: 0 };
+  const [d1, d2] = scrambleDefenders(at, { target: { x: 0 } });
+  defender.setup({ ...d1, at: { x: 0.8, z: -6.3 } }, settings.difficulty);
+  defender2.setup(d2, settings.difficulty);
+  wingers.show(true);
+  ball.place(scramble.side * 14, BALL_R, -7); sv.skip = 2;
+  newSequence(); seqWaiting = true;
+  if (!simulating) showToast('SCRAMBLE', `${SCRAMBLE_TIME} seconds in the box - score as many as you can`, 2000, true);
+}
+// the next winger runs up: the ball is aimed near where you are now
+function prepareScrambleBall() {
+  const sc = scramble;
+  sc.side = sc.r() < 0.7 ? -sc.side : sc.side;   // (mostly from the other wing)
+  const pp = player.pelvisPos;
+  const sit = scrambleBall({ x: pp.x, z: pp.z }, sc.side, sc.r);
+  deliveries.custom = sit;
+  deliveries.clear(); deliveries.attempt = null;
+  holdBall();
+  wingers.runUp(sc.side, sit.start, sit.target);
+  sc.prepared = true;
+}
+function launchScramble() {
+  const sc = scramble;
+  const pp = player.pelvisPos, [d1, d2] = scrambleDefenders({ x: pp.x, z: pp.z }, deliveries.situation);
+  defender.retarget(d1, settings.difficulty); defender2.retarget(d2, settings.difficulty);
+  goalCooldown = 0;
+  launchNow();
+  sc.balls++; sc.started = true; sc.dead = 0; sc.still = 0; sc.age = 0;
+}
+function scrambleStep(dt) {
+  const sc = scramble;
+  if (sc.over) return;
+  if (sc.started) sc.time = Math.max(0, sc.time - dt);   // (the clock starts with the first ball)
+  const at = deliveries.attempt;
+  if (sc.time <= 0 && sc.endIn < 0) {
+    // the whistle - a shot already on its way still counts
+    const v = ball.vel, shot = at?.touched && !at.scored && v.z < -3 && ball.speed > 5;
+    sc.endIn = shot ? 2 : 0.01; sc.next = -1; sc.prepared = false;
+  }
+  if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0 || at?.scored) endScramble(); return; }
+  if (sc.next >= 0) {
+    if (!sc.prepared && sc.next <= WINGER_WINDUP) prepareScrambleBall();
+    if (sc.prepared) holdBall();
+    if ((sc.next -= dt) <= 0) { sc.next = -1; sc.prepared = false; launchScramble(); }
+    return;
+  }
+  // a ball in play: dead once it's in, out, stopped away from you, or gone off away from you
+  let wait = -1;
+  sc.age += dt;
+  if (at?.scored) wait = 1.2;
+  else {
+    const b = ball.pos, pp = player.pelvisPos, away = Math.hypot(b.x - pp.x, b.z - pp.z);
+    sc.dead = ballOut(b) ? sc.dead + dt : 0;
+    sc.still = ball.speed < 0.5 && away > 2.5 ? sc.still + dt : 0;
+    if (sc.dead > 0.3 || sc.still > 1.2 || (away > 7 && sc.age > 3)) wait = 0.3;
+  }
+  if (wait >= 0) { sc.next = wait + WINGER_WINDUP; sc.prepared = false; }
+}
+function endScramble() {
+  const sc = scramble, d = settings.difficulty;
+  sc.over = true; sc.endIn = -1;
+  deliveries.clear();
+  progress.scramble ??= [0, 0, 0];
+  const was = progress.scramble[d] || 0;
+  if (!simulating) { progress.scramble[d] = Math.max(was, sc.goals); saveProgress(); }
+  levelResult = { scored: sc.goals > 0, stars: 0,
+    title: sc.goals > was && sc.goals > 0 ? `NEW BEST! ${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}` : `${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}`,
+    sub: `from ${sc.balls} ball${sc.balls === 1 ? '' : 's'} in ${SCRAMBLE_TIME} s · best ${Math.max(was, sc.goals)} (${DIFFICULTIES[d].name})` };
 }
 function startFree() {
   gameMode = 'free';
@@ -671,7 +759,7 @@ const INSTANT_AFTER = 1.2;   // s of game time after the goal it goes on for
 // to just after it goes in - at 100% the shot is over in a blink)
 const INSTANT_SLOW = 0.45, INSTANT_SLOW_FROM = 1.1, INSTANT_SLOW_TO = 0.5;   // speed, s before / after the goal
 function queueInstantReplay() {
-  if (simulating || settings.instant === false || !inPlay()) return;
+  if (simulating || settings.instant === false || !inPlay() || gameMode === 'scramble') return;   // (the scramble doesn't stop for replays)
   instant = { start: Math.max(clipStart, recorder.count - INSTANT_BEFORE * REPLAY_FPS), goalAt: recorder.count, t: 0, quiet: 0 };
 }
 function instantWait(s, dt) {
@@ -754,6 +842,7 @@ function saveLastReplay() {
     .catch((e) => { console.warn('replay not saved', e); showToast("Couldn't save it", 'the browser refused to store it'); });
 }
 const seqTitle = () => inLevels() ? `Level ${levelNo()}: ${deliveries.situation.name}${gameMode === 'sudden' ? ' (sudden death)' : ''}`
+  : gameMode === 'scramble' ? 'Scramble'
   : gameMode === 'practice' ? `Practice ${practice.n + 1}: ${deliveries.situation.desc}`
   : deliveries.attempt ? `Free play: ${deliveries.situation.name}` : 'Free play';
 function seqResult() {
@@ -808,6 +897,7 @@ async function watchReplay(meta, makeVideo, data = null, back = 'replays') {
   deliveries.showMarkers(false);
   for (const m of keeper.meshes) m.visible = meta.keeperOn;
   for (const m of defender.meshes) m.visible = !!meta.defenderOn;
+  for (const m of [...defender2.meshes, ...wingers.meshes]) m.visible = false;   // (not recorded)
   if (makeVideo) makeReplayVideo();
 }
 let replayBack = 'replays';   // where ○ goes from watching (My Replays or Records)
@@ -817,6 +907,9 @@ function stopWatching() {
   if (markersVis) deliveries.markers.forEach((m, i) => { m.visible = markersVis[i]; });
   for (const m of keeper.meshes) m.visible = keeper.on;
   for (const m of defender.meshes) m.visible = defender.on;
+  for (const m of defender2.meshes) m.visible = defender2.on;
+  if (defender2.on) defender2.pose(false);
+  wingers.show(wingers.on);
   if (defender.on) defender.pose(false);   // (his meshes were posed by the replay)
 }
 function makeReplayVideo() {
@@ -1048,14 +1141,19 @@ function physicsStep(s) {
   keeper.step(STEP);
   const dat = deliveries.attempt;
   const dl = deliveries.live;   // (he reads the pass until it arrives, then goes for the ball itself)
-  defender.step(STEP, { t: dat ? dat.t : -1, touched: !!dat?.touched, aim: dl && dl.t < dl.T ? dl.target : null });
+  const dctx = { t: dat ? dat.t : -1, touched: !!dat?.touched, aim: dl && dl.t < dl.T ? dl.target : null };
+  defender.step(STEP, dctx);
+  defender2.step(STEP, { ...dctx });
+  wingers.step(STEP);
   const hear = !simulating && sound.ready;
   if (hear) soundBefore();
   world.step();
   if (hear) soundAfter();
   // (the defender blocked / won it: the result panel says so, and it costs a star where a level asks)
   if (defender.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
-  if (dat && defender.won && !dat.defended) { dat.defended = defender.won; if (counting()) stats.bump('defended'); }
+  if (defender2.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
+  const dwon = defender.won || defender2.won;
+  if (dat && dwon && !dat.defended) { dat.defended = dwon; if (counting()) stats.bump('defended'); }
   controller.postStep(); // (air kicks: keep the trunk steady)
   if (deliveries.attempt && !deliveries.attempt.touched) {
     const part = ballTouchesPlayer();
@@ -1081,6 +1179,7 @@ function physicsStep(s) {
   if (inLevels()) levelStep(STEP);
   else if (gameMode === 'free') freePlayStep(STEP);
   else if (gameMode === 'practice') practiceStep(STEP);
+  else if (gameMode === 'scramble') scrambleStep(STEP);
   else if (gameMode === 'warmup') {
     if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
     warm.ctx.raw = s; warm.update(STEP);
@@ -1221,7 +1320,10 @@ function drawHud(s, dt) {
   setText(padEl, input.padName ? '' : '· press a controller button');
   setText(speedEl, `${Math.round(gameSpeed() * 100)}%`);
   setText(goalsEl, `${goals}`);
-  if (gameMode === 'practice') {
+  if (gameMode === 'scramble') {
+    setText(deliveryEl, `Scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'}`);
+    setText(deliveryKeyEl, '□ restart');
+  } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
     setText(deliveryKeyEl, '□ again · ○ next');
   } else if (gameMode === 'free') {
@@ -1332,7 +1434,7 @@ function drawHud(s, dt) {
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
-  const lr = inLevels() ? levelResult : null;
+  const lr = inLevels() || gameMode === 'scramble' ? levelResult : null;
   levelEl.classList.toggle('off', !lr);
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
@@ -1340,7 +1442,7 @@ function drawHud(s, dt) {
     if (levelStar.innerHTML !== sh) levelStar.innerHTML = sh;
     setText(levelT, lr.title); setText(levelS, lr.sub);
     if (levelRowsShown !== (lr.html ?? '')) { levelRowsShown = lr.html ?? ''; levelRows.innerHTML = levelRowsShown; }
-    setText(levelK, gameMode === 'sudden'
+    setText(levelK, gameMode === 'scramble' ? 'X / □ play again · ↑ save replay · Options menu' : gameMode === 'sudden'
       ? (sudden.over ? 'X / □ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
       : (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay · Options → LEVELS for the list');
   }
@@ -1473,6 +1575,7 @@ function frame() {
       else if (opt === 'sudden') startSudden();
       else if (opt === 'free') startFree();
       else if (opt === 'practice') startPractice();
+      else if (opt === 'scramble') startScramble();
       else if (opt === 'replays') openReplays(); else if (opt === 'records') openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
     }
     Object.assign(s, blankInput());
@@ -1534,6 +1637,9 @@ function frame() {
     // time except straight after a goal; once out, X does too
     else if (s.pressed.cross && (sudden.over || !levelResult)) startSudden();
     else if (sudden.over && levelResult && s.pressed.confirm) startSudden();
+  } else if (gameMode === 'scramble') {
+    if (s.pressed.dUp) saveLastReplay();
+    if (s.pressed.cross || (scramble.over && s.pressed.confirm)) startScramble();
   } else if (gameMode === 'practice') {
     // □ this ball again · ○ / → the next one now · ← the one before · ↑ save replay
     if (s.pressed.dUp) saveLastReplay();
@@ -1654,7 +1760,7 @@ window.game = {
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
   progress, startLevel, startFree, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
-   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, playPractice, practiceSituation, warm, startWarmup, venue,
+   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },

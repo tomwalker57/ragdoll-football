@@ -121,6 +121,16 @@ export class Defender {
     this.reset();
   }
 
+  // (scramble: a new ball is played in) new orders, but he stays where he is
+  retarget(cfg, level = 0) {
+    if (!this.on) { this.setup(cfg, level); return; }
+    this.cfg = cfg; this.diff = DEFENDER_LEVELS[level] ?? DEFENDER_LEVELS[0];
+    // (no reset(): that puts him back on his spot - a kinematic jump that would smash into you)
+    Object.assign(this.s, { beaten: 0, wasBeaten: false, shotSeen: 0, near: 0, jumped: false, still: 0, close: 0, slideWait: 0 });
+    this.hist = [];
+    this.touched = false; this.won = '';
+  }
+
   reset() {
     const c = this.cfg;
     const at = c?.at ?? { x: 0, z: -20 };
