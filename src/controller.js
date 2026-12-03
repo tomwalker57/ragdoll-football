@@ -522,6 +522,16 @@ export class BodyController {
       this.glide = { vx: v.x, vz: v.z, t: 0 };
     }
     this.prevMoveStickRaw = moveStick;
+    // R1 during the run-out steps after letting go of the stick at speed: the
+    // run-out used to keep both legs (R1 sticks did nothing for up to 1.2 s -
+    // user: "difficult to use R1 and right stick while he's moving with
+    // momentum, even if I've let go of the left stick"). It becomes a glide
+    // instead: unused legs keep stepping, a leg you move is yours.
+    if (layer === 'legs' && this.runOut > 0 && !this.inJump) {
+      const v = capSpeed(P.centreOfMass().vel);
+      if (!this.glide && Math.hypot(v.x, v.z) > 1.2 && !P.airborne) this.glide = { vx: v.x, vz: v.z, t: 0 };
+      this.runOut = 0;
+    }
     // A stick already held when R1 goes down (facing in MOVE, a header in L1)
     // gives way to the other stick until it's let go: it lifted that leg too, so the leg
     // you DID push became the standing leg (25% of its stick) and "wouldn't

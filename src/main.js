@@ -136,6 +136,9 @@ function checkGoal(dt) {
     // (a delivery that drifts in without touching you doesn't count)
     if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
+    // (levels 18+: it only counts done the level's way - no letting it bounce and walking it in)
+    const must = at && deliveries.situation.must, mustWhy = must ? starMiss(must, starGoal(at)) : '';
+    if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (!simulating) showToast('No goal', at.whyNot); return; }
     goals++;
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
@@ -257,9 +260,10 @@ function starMiss(c, g) {
   return '';
 }
 const starMet = (c, g) => !!c && !starMiss(c, g);
+const starGoal = (at) => ({ touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6, defended: !!at?.defended });
 function starsFor(at) {
   const [a, b] = deliveries.situation.stars ?? [];
-  const g = { touch: sinceTouch < 3 ? lastTouch : null, touches: at?.touches ?? 1, kmh: shotMax * 3.6, defended: !!at?.defended };
+  const g = starGoal(at);
   const A = starMet(a, g), B = A && starMet(b, g);
   return { n: 1 + (A ? 1 : 0) + (B ? 1 : 0), A, B: starMet(b, g), kmh: g.kmh, whyA: a ? starMiss(a, g) : '', whyB: b ? starMiss(b, g) : '' };
 }
@@ -269,7 +273,7 @@ const starHtml = (n, of = 3) => '★'.repeat(n) + `<i>${'☆'.repeat(of - n)}</i
 // the three stars as rows - what each needs, ticked when done. now = this
 // attempt's {n} (the result panel: ✓ this time / ✓ before / ✗), else just the best.
 function starRows(sit, best = 0, now = null) {
-  const rows = [['★', 'Score it'], ['★★', sit.stars?.[0]?.text], ['★★★', sit.stars && `+ ${sit.stars[1].text}`]];
+  const rows = [['★', sit.must ? `Score it - ${sit.must.text}` : 'Score it'],['★★', sit.stars?.[0]?.text], ['★★★', sit.stars && `+ ${sit.stars[1].text}`]];
   return rows.filter((r) => r[1]).map(([s, text], i) => {
     const k = i + 1, did = !!now && now.n >= k, had = best >= k;
     const cls = did ? 'ok' : had ? 'had' : 'no';
@@ -326,6 +330,7 @@ function levelStep(dt) {
   }
   if (at.scored) { at.done = true; resultIn = RESULT_DELAY; return; }
   if (at.expired) { at.done = true; resultIn = 0.3; return; } // (at.t stops counting once expired)
+  if (at.disallowed) { at.done = true; resultIn = RESULT_DELAY; return; }   // (in the net, but not the level's way)
   // (user: sudden death needs a quicker restart) - a go that's clearly over ends
   // there: the defender has cleared it, the keeper saved it, or it's gone wide /
   // over - no waiting out the clock
@@ -358,7 +363,8 @@ function levelScored(n, got) {
   return was;
 }
 function missWhy(at) {
-  return at?.late ? 'Too late - it has to go in first time'
+  return at?.disallowed ? `No goal - ${at.whyNot}`
+    : at?.late ? 'Too late - it has to go in first time'
     : at?.saved ? 'Saved by the keeper'
     : at?.defended === 'blocked' ? (at.touched ? 'Blocked by the defender' : 'The defender got there first')
     : at?.defended === 'tackled' ? 'The defender won the ball'

@@ -123,6 +123,42 @@ export const SITUATIONS = [
     defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.5, speed: 3.6, react: 0.3, reach: 1.0 },
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
   },
+  // ---- 18-22: the hard ones (user: "more difficult to even score, high crosses
+  // which you can't cheat, further from goal, defender closer to you"). must =
+  // the goal only counts done this way (main.js: else "No goal" and why) ----
+  {
+    name: 'Far post', desc: 'high cross from the right, dropping at the far post - a header, before it bounces, from a tight angle',
+    player: { x: -0.3, z: -3.6 }, start: { x: 15, y: 0.3, z: -9.5 }, target: { x: -2.7, y: 2.05, z: -7.2 }, T: 1.55,
+    must: { part: 'head', noBounce: true, text: 'a header before it bounces' },
+    stars: [{ air: true, text: 'feet off the grass' }, { kmh: 40, text: '40 km/h or more' }],
+  },
+  {
+    name: 'Edge of the box', desc: 'lofted in from the left, dropping 16 m out - volley it before it bounces, hard enough to beat the keeper',
+    player: { x: -0.6, z: 2.6 }, start: { x: -15, y: 0.3, z: -3 }, target: { x: 0.4, y: 0.75, z: 4.6 }, T: 1.75,
+    must: { part: 'foot', noBounce: true, text: 'a volley before it bounces' },
+    stars: [{ kmh: 70, text: '70 km/h or more' }, { air: true, text: 'feet off the grass' }],
+  },
+  {
+    name: 'Marked', desc: 'high cross from the right, a defender right behind you jumping for it - jump early and head it before he does',
+    player: { x: 0.8, z: -3.4 }, start: { x: 15, y: 0.3, z: -8 }, target: { x: -0.2, y: 2.15, z: -5.6 }, T: 1.35,
+    defender: { mode: 'jump', at: { x: -0.75, z: -5.75 }, gap: 1.2, range: 1.2, speed: 3, react: 0.25, reach: 0.9 },
+    must: { part: 'head', noBounce: true, text: 'a header before it bounces' },
+    stars: [{ air: true, text: 'feet off the grass' }, { kmh: 40, text: '40 km/h or more' }],
+  },
+  {
+    name: 'Long scissor', desc: 'flat cross from the left, chest high, 11 m out with a defender closing - scissor it in the air, past him',
+    player: { x: -1.4, z: -1.6 }, start: { x: -14, y: 0.3, z: -6 }, target: { x: 0.2, y: 1.3, z: 0 }, T: 1.2,
+    defender: { mode: 'block', at: { x: 0, z: -4.2 }, go: 0.3, gap: 2.4, range: 1.5, speed: 3.2, react: 0.3, reach: 0.9 },
+    must: { part: 'foot', noBounce: true, air: true, text: 'kicked in the air, before it bounces' },
+    stars: [{ kmh: 60, text: '60 km/h or more' }, { noDefender: true, text: 'the defender never touches it' }],
+  },
+  {
+    name: 'Bicycle kick', desc: 'back to goal 10 m out, a defender at your back - bicycle kick it over your head, before it bounces',
+    player: { x: 0, z: -1.6, yaw: Math.PI }, start: { x: 2, y: 0.3, z: 13 }, target: { x: 0.3, y: 1.4, z: -0.8 }, T: 1.9,
+    defender: { mode: 'block', at: { x: 0, z: -3.4 }, go: 0.5, gap: 1.8, range: 1.2, speed: 3, react: 0.3, reach: 0.8, slides: false },
+    must: { part: 'foot', noBounce: true, air: true, text: 'an overhead kick in the air, before it bounces' },
+    stars: [{ kmh: 50, text: '50 km/h or more' }, { noDefender: true, text: 'the defender never touches it' }],
+  },
 ];
 // the order levels used to be in (main.js moves saved stars across by name)
 export const OLD_LEVEL_ORDER = ['Low cross', 'Header', 'Side volley', 'Overhead kick', 'Diving header', 'Knock-down', 'Edge of the box', 'Jumping header', 'Scissor kick', 'Flying volley'];
