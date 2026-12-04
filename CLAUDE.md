@@ -9,6 +9,7 @@ should feel earned and funny.
 - Browser game: **Three.js** (rendering) + **Rapier** (`@dimforge/rapier3d-compat`, physics) + **Vite** (dev server/build).
 - Run: `npm run dev` (Vite, http://localhost:5173). Node lives at `C:\Program Files\nodejs`.
 - Plain JavaScript ES modules, no framework. Source in `src/`.
+- **Published to GitHub Pages** (user: to share with his brother - each browser keeps its own saves / replays in localStorage + IndexedDB): `.github/workflows/deploy.yml` builds (`npm run build` -> `dist/`) and deploys on every push to main, at https://tomwalker57.github.io/ragdoll-football/. `vite.config.js` `base: './'` so it runs from that sub-folder. Test a build there with `npx vite preview --base /ragdoll-football/`.
 
 ## Conventions
 - Units: metres, kilograms, seconds. Gravity -9.81 on Y.
