@@ -52,6 +52,13 @@ export const STANCE = {
 };
 
 const LEG_JOINTS = new Set(['hip', 'knee', 'ankle']);
+// a rotation vector (rad about x, y, z - how a spherical joint's pose targets read) as a quaternion
+function rotVecQuat(x, y, z) {
+  const a = Math.hypot(x, y, z);
+  if (a < 1e-9) return { x: 0, y: 0, z: 0, w: 1 };
+  const s = Math.sin(a / 2) / a;
+  return { x: x * s, y: y * s, z: z * s, w: Math.cos(a / 2) };
+}
 
 const SKIN = 0xe0ac69;
 const SHIRT = 0x2f6fd6;
@@ -234,9 +241,10 @@ export class Ragdoll {
         const raw = j.joint.rawSet, h = j.joint.handle;
         let tx = t.x, ty = t.y, tz = t.z;
         if (this.armFrame && j.gainKey === 'shoulder') {
-          // (shoulder frame turned to arm-out: the same targets in its axes - see setArmFrame)
-          const sx = name.endsWith('L') ? -1 : 1;
-          tx = sx * t.y; ty = -sx * t.x; tz = t.z - sx * Math.PI / 2;
+          // (in goal: the joint's frame IS the target orientation, the motor holds it at zero - see setArmFrame)
+          const side = name.slice(-1), q = this.armQuat?.[side] ?? rotVecQuat(t.x, t.y, t.z);
+          j.joint.setLocalFrame1(j.joint.anchor1(), q);
+          tx = ty = tz = 0;
         }
         raw.jointConfigureMotorPosition(h, JointAxis.AngX, tx, k, d);
         raw.jointConfigureMotorPosition(h, JointAxis.AngY, ty, k, d);
@@ -245,11 +253,6 @@ export class Ragdoll {
     }
   }
 
-  // In goal the arms go right up over the head (user). A spherical motor only
-  // holds angles up to ~1.5 rad from its zero (past that it lost the arm: hands
-  // at head height, wobbling 0.5-1 m), so the shoulders' zero is turned to the arm
-  // straight out sideways: down by your side and straight up are both ~1.4 from it.
-  // Pose targets stay in the usual convention; applyPose converts them.
   // In goal the gloves are real: a ball collider on the hand end of each forearm (the
   // forearm capsule stops 3 cm short of the hand, so a ball "off the glove" went
   // straight through it), and the forearms get CCD like the feet.
@@ -273,12 +276,20 @@ export class Ragdoll {
     }
   }
 
+  // In goal the arms go anywhere - up over the head, across the body (user: "both
+  // arms can do a full 360"). A spherical motor only holds angles up to ~1.5 rad from
+  // its zero (overhead from the rest pose left the hands at head height wobbling
+  // 0.5–1 m), so in goal each step the shoulder joint's frame is SET to the target
+  // orientation and the motor just holds it at zero: any orientation works as long as
+  // the arm keeps up with its target (keeperplayer.js moves it at a limited speed).
+  // The orientation: `armQuat[side]` (keeperplayer.js, hands) or the usual pose
+  // targets read as a rotation vector (the normal arm swing, the star).
   setArmFrame(on) {
     if (!!this.armFrame === !!on) return;
-    this.armFrame = !!on;
-    for (const [side, sx] of [['L', -1], ['R', 1]]) {
-      const j = this.joints['shoulder' + side].joint, a = on ? sx * Math.PI / 2 : 0;
-      j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) });
+    this.armFrame = !!on; this.armQuat = null;
+    if (!on) for (const side of ['L', 'R']) {
+      const j = this.joints['shoulder' + side].joint;
+      j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: 0, w: 1 });
     }
   }
 

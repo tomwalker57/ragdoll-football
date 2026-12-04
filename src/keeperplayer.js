@@ -15,12 +15,39 @@
 //    snaps straight.
 //  R1 (move) or L1 held: L2 / R2 = a leg block - that leg goes out low and bent to stop a ball
 //    going past it; both = the star (legs and arms spread wide, for a 1 v 1).
+import * as THREE from 'three';
 import { STANCE } from './ragdoll.js';
 
+const V = new THREE.Vector3();   // (scratch)
+const FWD = new THREE.Vector3(0, 0, -1), UP = new THREE.Vector3(0, 1, 0);
+// the rest frame of an upper arm (torso frame): along the arm (hanging down), the
+// way a bent elbow takes the forearm (forward), the elbow's axis (x)
+const REST = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0)).transpose();
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion();
+// the upper arm's orientation (relative to the torso) pointing along d, the elbow bending forward
+// (an arm reaching across the body - `across` 0..1 - bends its elbow UP instead: bending
+// "forward, square to the arm" folded the forearm back to its own side, so squeezing
+// threw the glove from his left back to his right)
+function armQuat(d, across = 0) {
+  const pref = FWD.clone().lerp(UP, across);
+  const b = pref.clone().addScaledVector(d, -pref.dot(d));
+  if (b.lengthSq() < 1e-4) b.set(0, 1, 0).addScaledVector(d, -d.y);   // (arm straight forward: elbow bends up)
+  b.normalize();
+  const a = new THREE.Vector3().crossVectors(d, b);
+  Q.setFromRotationMatrix(M.makeBasis(d, b, a).multiply(REST));
+  return { x: Q.x, y: Q.y, z: Q.z, w: Q.w };
+}
+// where an upper arm points now, in the torso's frame
+function upperArmDir(P, leg) {
+  const t = P.parts.torso.body.rotation(), u = P.parts['upperArm' + leg].body.rotation();
+  const rel = new THREE.Quaternion(t.x, t.y, t.z, t.w).invert().multiply(new THREE.Quaternion(u.x, u.y, u.z, u.w));
+  return new THREE.Vector3(0, -1, 0).applyQuaternion(rel);
+}
+
 const ARM_REST = 0.25;       // rad out from his side with the stick centred
-const ARM_MAX = 2.95;        // rad: straight up (a touch past it = slightly across over his head)
-const ARM_ACROSS = -0.2;     // rad: down and across the body
-const ARM_FWD = 0.12;        // rad: the arm sits just in front of the body plane
+const ARM_FWD = 0.12;        // the arm sits just in front of the body plane (forward part of its direction)
+const ACROSS_ELBOW = 0.5;    // an arm right across the body bends its elbow only half as much
+const ARM_ACROSS_FWD = 0.7; // pushed across the body the arm comes round the front this much (full across: ~50° past straight ahead; 1.2 only got the hand to the middle)
 const ARM_SPEED = 11;        // rad/s (real) an arm turns at
 const ARM_STIFF = 7;         // shoulder strength × (normal arms are floppy)
 const ELBOW_STIFF = 6;       // elbow strength ×
@@ -51,33 +78,53 @@ export function keeperLimbs(c, p, t, dt, o) {
   }
   c.gloves = { L: st.L.g, R: st.R.g, punching: st.L.punch > 0 || st.R.punch > 0 };
 
-  // ---- arms: each turns in the body's plane to where its stick points ----
+  // ---- arms: each points where its stick points, as you see it - any way round ----
+  // (user: "both arms can do a full 360… I can reach both my arms out to the left,
+  // the right one just doesn't reach as far"). In the plane of his body for up /
+  // out / down; pushed ACROSS the body the arm swings round in FRONT of the chest
+  // (ARM_ACROSS_FWD), so full across points ~40° past straight ahead on the other
+  // side. Directions are in the torso's frame (x his right, y up, -z forward); the
+  // arm turns toward its target at ARM_SPEED, and the whole orientation goes to the
+  // ragdoll as a quaternion (P.armQuat - the shoulder frame follows it, see
+  // Ragdoll.setArmFrame), with the upper arm turned so a bent elbow brings the
+  // forearm forward (ELBOW_FWD: forward, square to the arm).
+  P.armQuat = null;
   if (h || c.holding) {
+    P.armQuat = {};
     for (const [leg, sx] of [['L', -1], ['R', 1]]) {
       const a = st[leg];
       const x = h ? (leg === 'L' ? h.lx : h.rx) : 0, y = h ? (leg === 'L' ? h.ly : h.ry) : 0;
-      const up = -y, out = x * sx, m = Math.min(1, Math.hypot(x, y));
-      // the stick's direction as an angle out from hanging down (0) through out (π/2) to up (π)
-      let th = Math.atan2(out, -up);
-      if (th < 0) th = th < -Math.PI / 2 ? ARM_MAX : Math.max(th, ARM_ACROSS);   // across the body: over the head / low in front
-      th = Math.min(th, ARM_MAX);
+      const m = Math.min(1, Math.hypot(x, y));
       const w = Math.max(0, Math.min(1, (m - 0.2) / 0.3));   // a small push hardly moves it
-      let want = ARM_REST + (th - ARM_REST) * w;
+      const rest = V.set(sx * Math.sin(ARM_REST), -Math.cos(ARM_REST), -ARM_FWD).normalize().clone();
+      let want = rest;
+      if (w > 0) {
+        const X = x / (m || 1), Y = -y / (m || 1), across = Math.max(0, -sx * X);
+        const dir = V.set(X, Y, -(ARM_FWD + ARM_ACROSS_FWD * across)).normalize();
+        want = rest.clone().lerp(dir, w).normalize();
+      }
       let el = ELBOW_REST + (ELBOW_MAX - ELBOW_REST) * a.g;
-      if (c.holding) { want = 0.35; el = 1.9; }   // the ball gathered into the chest
-      if (a.th == null) { a.th = Math.abs(p['shoulder' + leg].z); a.el = p['elbow' + leg]; }
-      a.th = toward(a.th, want, ARM_SPEED * real);
+      if (c.holding) { want = V.set(sx * 0.25, -0.7, -0.65).normalize().clone(); el = 1.9; }   // the ball gathered into the chest
+      if (!a.d) { a.d = upperArmDir(P, leg); a.el = p['elbow' + leg]; }
+      // turn toward it at ARM_SPEED
+      const ang = a.d.angleTo(want), step = ARM_SPEED * real;
+      if (ang <= step) a.d.copy(want);
+      else {
+        const axis = V.crossVectors(a.d, want);
+        if (axis.lengthSq() < 1e-8) axis.set(0, 0, -1).cross(a.d);   // (straight opposite: go round the front)
+        a.d.applyAxisAngle(axis.normalize(), step).normalize();
+      }
+      const across = Math.min(1, Math.max(0, -sx * a.d.x) / 0.6);   // how far across the body it reaches
+      el *= 1 - ACROSS_ELBOW * across;
       a.el = a.punch > 0 ? 0 : toward(a.el, el, ELBOW_SPEED * real);
-      const sh = p['shoulder' + leg];
-      // forward a little more as it goes overhead, so the glove ends just in front of the head
-      sh.x = ARM_FWD + 0.15 * Math.max(0, a.th - 2); sh.y = 0; sh.z = sx * a.th;
+      P.armQuat[leg] = armQuat(a.d, across);
       p['elbow' + leg] = a.el;
       const boost = a.punch > 0 ? PUNCH_BOOST : 1;
       P.jointBoost['shoulder' + leg] = ARM_STIFF * boost; P.jointBoost['elbow' + leg] = ELBOW_STIFF * boost;
       P.jointDamp['shoulder' + leg] = ARM_DAMP; P.jointDamp['elbow' + leg] = ARM_DAMP;
     }
   } else {
-    for (const leg of ['L', 'R']) { st[leg].th = null; P.jointBoost['shoulder' + leg] = 1; P.jointBoost['elbow' + leg] = 1; }
+    for (const leg of ['L', 'R']) { st[leg].d = null; P.jointBoost['shoulder' + leg] = 1; P.jointBoost['elbow' + leg] = 1; }
   }
 
   // ---- leg blocks and the star (no R1, on the grass) ----
