@@ -234,7 +234,9 @@ export class Ragdoll {
       // (a leg kicking while he lies there has its muscles back: unlimp)
       const k = k0 * boost * (this.unlimp?.[name] ? 1 : (this.limp ?? 1)), d = d0 * Math.sqrt(boost) * (this.jointDamp[name] ?? 1);
       if (j.type === 'revolute') {
-        j.joint.configureMotorPosition(t, k, d);
+        // (a target that's moving: its speed too, so the damping doesn't fight the move - keeper arms)
+        const v = this.jointVel?.[name];
+        if (v) j.joint.configureMotor(t, v, k, d); else j.joint.configureMotorPosition(t, k, d);
       } else {
         // This Rapier build doesn't expose per-axis motors on spherical joints
         // in its JS wrapper, so call the underlying joint set directly.
@@ -245,6 +247,16 @@ export class Ragdoll {
           const side = name.slice(-1), q = this.armQuat?.[side] ?? rotVecQuat(t.x, t.y, t.z);
           j.joint.setLocalFrame1(j.joint.anchor1(), q);
           tx = ty = tz = 0;
+          // ...and the frame's own turning speed as the motor's target velocity (in the
+          // frame's axes), so its damping only resists wobble, not the move itself
+          const w = this.armVel?.[side];
+          if (w) {
+            const qi = new THREE.Quaternion(-q.x, -q.y, -q.z, q.w), v = new THREE.Vector3(w.x, w.y, w.z).applyQuaternion(qi);
+            raw.jointConfigureMotor(h, JointAxis.AngX, 0, v.x, k, d);
+            raw.jointConfigureMotor(h, JointAxis.AngY, 0, v.y, k, d);
+            raw.jointConfigureMotor(h, JointAxis.AngZ, 0, v.z, k, d);
+            continue;
+          }
         }
         raw.jointConfigureMotorPosition(h, JointAxis.AngX, tx, k, d);
         raw.jointConfigureMotorPosition(h, JointAxis.AngY, ty, k, d);
@@ -286,7 +298,7 @@ export class Ragdoll {
   // targets read as a rotation vector (the normal arm swing, the star).
   setArmFrame(on) {
     if (!!this.armFrame === !!on) return;
-    this.armFrame = !!on; this.armQuat = null;
+    this.armFrame = !!on; this.armQuat = null; this.armVel = null; this.jointVel = null;
     if (!on) for (const side of ['L', 'R']) {
       const j = this.joints['shoulder' + side].joint;
       j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: 0, w: 1 });

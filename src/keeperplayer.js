@@ -3,11 +3,11 @@
 // Called by BodyController.step (controller.keeperMode) after the normal pose.
 //
 //  (user: arms are the DEFAULT in goal - no button; R1 held = move, L1 = lean / dive)
-//  HANDS: left stick = left arm, right stick = right arm, turning in the
-//    plane of his body (user: "the same plane as the keeper's body, not out in
-//    front"): the arm points the way the stick does, as you see it - up = straight
-//    up over your head, out = out to that side, down = down by your leg, up-out =
-//    in between. Centred = arms down, a little out. The arm turns there at
+//  HANDS: left stick = left arm, right stick = right arm. Centred = READY (elbows
+//    bent, gloves up in front of the chest); a push reaches the arm straight out
+//    from there the way the stick points, as you see it - up = over your head, out
+//    = out to that side, down = down by your leg, across = round in front of you -
+//    the elbow straightening as it goes (a half push = half way). It moves at
 //    ARM_SPEED, held firm (ARM_STIFF - the normal arm muscles are floppy).
 //    L2 / R2 = that elbow: squeezing bends it, the forearm comes forward (the
 //    catching shape). A catch needs BOTH squeezed with the ball between the gloves
@@ -44,15 +44,22 @@ function upperArmDir(P, leg) {
   return new THREE.Vector3(0, -1, 0).applyQuaternion(rel);
 }
 
-const ARM_REST = 0.25;       // rad out from his side with the stick centred
-const ARM_FWD = 0.12;        // the arm sits just in front of the body plane (forward part of its direction)
+// sticks centred = ready: the upper arm's direction (out, down, forward parts) and elbow bend (rad)
+const READY_ARM = { out: 0.3, down: 0.6, fwd: 0.75, elbow: 1.4 };
+const REACH_FROM = 0.12, REACH_FULL = 0.75;   // stick amount: starts reaching out / fully out (a half push = half way)
+const ARM_FWD = 0.12;      // the arm sits just in front of the body plane (forward part of its direction)
 const ACROSS_ELBOW = 0.5;    // an arm right across the body bends its elbow only half as much
 const ARM_ACROSS_FWD = 0.7; // pushed across the body the arm comes round the front this much (full across: ~50° past straight ahead; 1.2 only got the hand to the middle)
-const ARM_SPEED = 11;        // rad/s (real) an arm turns at
-const ARM_STIFF = 7;         // shoulder strength × (normal arms are floppy)
+// (exported so tests can try values: ARM.speed / stiff / damp)
+export const ARM = {
+  speed: 11,   // rad/s (real) an arm's aim turns at
+  stiff: 10,   // shoulder strength × (normal arms are floppy)
+  damp: 4,     // extra damping on shoulder + elbow (no wobble at the end of a move; the motors follow the aim's speed, so it doesn't slow the move)
+  grav: 1,     // share of the arm's weight the shoulder carries
+};
+const SHOULDER_UP = 0.13;    // m from the upper arm's centre up to the shoulder joint
 const ELBOW_STIFF = 6;       // elbow strength ×
-const ARM_DAMP = 1.6;        // extra damping on both (no wobble at the end of a move)
-const ELBOW_REST = 0.25;     // rad, trigger off
+const ELBOW_REST = 0.25;     // rad, the arm reached right out, trigger off
 const ELBOW_MAX = 1.75;      // rad, trigger fully squeezed
 const ELBOW_SPEED = 14;      // rad/s (real)
 export const PUNCH_TIME = 0.18;   // s (real) an arm punches for
@@ -88,40 +95,76 @@ export function keeperLimbs(c, p, t, dt, o) {
   // ragdoll as a quaternion (P.armQuat - the shoulder frame follows it, see
   // Ragdoll.setArmFrame), with the upper arm turned so a bent elbow brings the
   // forearm forward (ELBOW_FWD: forward, square to the arm).
-  P.armQuat = null;
+  P.armQuat = null; P.armVel = {}; P.jointVel = {};
   if (h || c.holding) {
     P.armQuat = {};
     for (const [leg, sx] of [['L', -1], ['R', 1]]) {
       const a = st[leg];
       const x = h ? (leg === 'L' ? h.lx : h.rx) : 0, y = h ? (leg === 'L' ? h.ly : h.ry) : 0;
       const m = Math.min(1, Math.hypot(x, y));
-      const w = Math.max(0, Math.min(1, (m - 0.2) / 0.3));   // a small push hardly moves it
-      const rest = V.set(sx * Math.sin(ARM_REST), -Math.cos(ARM_REST), -ARM_FWD).normalize().clone();
-      let want = rest;
+      const w = Math.max(0, Math.min(1, (m - REACH_FROM) / (REACH_FULL - REACH_FROM)));   // how far it reaches out from ready
+      // (user: "neutral should have his arms central, bent in front of him… then he
+      // extends his arms in any direction from there without having to swing round"):
+      // centred = READY (upper arm forward, down and a little out, elbow bent - the
+      // gloves up in front of the chest); a push goes straight from there towards the
+      // stick's direction, the elbow straightening as it goes. Down = by your side.
+      const ready = V.set(sx * READY_ARM.out, -READY_ARM.down, -READY_ARM.fwd).normalize().clone();
+      let want = ready;
       if (w > 0) {
         const X = x / (m || 1), Y = -y / (m || 1), across = Math.max(0, -sx * X);
         const dir = V.set(X, Y, -(ARM_FWD + ARM_ACROSS_FWD * across)).normalize();
-        want = rest.clone().lerp(dir, w).normalize();
+        want = ready.clone().lerp(dir, w).normalize();
       }
-      let el = ELBOW_REST + (ELBOW_MAX - ELBOW_REST) * a.g;
+      if (w > 0) { a.full = want.clone(); a.fullW = w; }
+      let el = 0;   // (set below, once the arm has moved)
       if (c.holding) { want = V.set(sx * 0.25, -0.7, -0.65).normalize().clone(); el = 1.9; }   // the ball gathered into the chest
       if (!a.d) { a.d = upperArmDir(P, leg); a.el = p['elbow' + leg]; }
       // turn toward it at ARM_SPEED
-      const ang = a.d.angleTo(want), step = ARM_SPEED * real;
+      const d0 = a.d.clone(), el0 = a.el;
+      const ang = a.d.angleTo(want), step = ARM.speed * real;
       if (ang <= step) a.d.copy(want);
       else {
         const axis = V.crossVectors(a.d, want);
         if (axis.lengthSq() < 1e-8) axis.set(0, 0, -1).cross(a.d);   // (straight opposite: go round the front)
         a.d.applyAxisAngle(axis.normalize(), step).normalize();
       }
+      // the elbow straightens in step with how far the arm has actually got from ready
+      // towards where it's reaching (straightening at its own speed swung the forearm
+      // out first: the hand strayed ~0.45 m off a straight path)
+      if (!c.holding) {
+        const prog = a.full ? Math.min(1, ready.angleTo(a.d) / Math.max(0.05, ready.angleTo(a.full))) : 0;
+        const ext = READY_ARM.elbow + (ELBOW_REST - READY_ARM.elbow) * prog * (a.fullW ?? 0);
+        el = ext + (ELBOW_MAX - ext) * a.g;
+      }
       const across = Math.min(1, Math.max(0, -sx * a.d.x) / 0.6);   // how far across the body it reaches
       el *= 1 - ACROSS_ELBOW * across;
       a.el = a.punch > 0 ? 0 : toward(a.el, el, ELBOW_SPEED * real);
       P.armQuat[leg] = armQuat(a.d, across);
       p['elbow' + leg] = a.el;
+      // how fast the aim is moving (torso frame, rad/s of game time), for the motors to
+      // follow: with a target velocity of zero their damping fought every move - the
+      // arm lagged up to 0.6 rad (1.45 with more damping), then swung past
+      const turned = d0.angleTo(a.d);
+      P.armVel[leg] = turned > 1e-6 ? V.crossVectors(d0, a.d).normalize().multiplyScalar(turned / dt).clone() : null;
+      P.jointVel['elbow' + leg] = a.punch > 0 ? 0 : (a.el - el0) / dt;
+      // the shoulder carries the arm's weight (like LEGS_HOLD_GRAV for a held leg): out
+      // to the side it sagged ~0.1–0.15 rad below its aim and never got there
+      {
+        const ub = P.parts['upperArm' + leg].body, q = ub.rotation(), c0 = ub.translation();
+        // the shoulder = the upper arm's top end, local (0, SHOULDER_UP, 0)
+        const sxw = c0.x + 2 * (q.x * q.y - q.w * q.z) * SHOULDER_UP, szw = c0.z + 2 * (q.y * q.z + q.w * q.x) * SHOULDER_UP;
+        let tx = 0, tz = 0;
+        for (const part of ['upperArm', 'lowerArm']) {
+          const b = P.parts[part + leg].body, pp = b.translation(), mg = b.mass() * 9.81;
+          tx -= (pp.z - szw) * mg; tz += (pp.x - sxw) * mg;
+        }
+        const k = ARM.grav * dt;
+        ub.applyTorqueImpulse({ x: tx * k, y: 0, z: tz * k }, true);
+        P.parts.torso.body.applyTorqueImpulse({ x: -tx * k, y: 0, z: -tz * k }, true);
+      }
       const boost = a.punch > 0 ? PUNCH_BOOST : 1;
-      P.jointBoost['shoulder' + leg] = ARM_STIFF * boost; P.jointBoost['elbow' + leg] = ELBOW_STIFF * boost;
-      P.jointDamp['shoulder' + leg] = ARM_DAMP; P.jointDamp['elbow' + leg] = ARM_DAMP;
+      P.jointBoost['shoulder' + leg] = ARM.stiff * boost; P.jointBoost['elbow' + leg] = ELBOW_STIFF * boost;
+      P.jointDamp['shoulder' + leg] = ARM.damp; P.jointDamp['elbow' + leg] = ARM.damp;
     }
   } else {
     for (const leg of ['L', 'R']) { st[leg].d = null; P.jointBoost['shoulder' + leg] = 1; P.jointBoost['elbow' + leg] = 1; }
