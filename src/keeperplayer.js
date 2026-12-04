@@ -50,7 +50,19 @@ const READY_ARM = { out: 0.3, down: 0.6, fwd: 0.75, elbow: 1.4 };
 const REACH_FROM = 0.12, REACH_FULL = 0.75;   // stick amount: starts reaching out / fully out (a half push = half way)
 const ARM_FWD = 0.12;      // the arm sits just in front of the body plane (forward part of its direction)
 const ACROSS_ELBOW = 0.5;    // an arm right across the body bends its elbow only half as much
-const ARM_ACROSS_FWD = 0.7; // pushed across the body the arm comes round the front this much (full across: ~50° past straight ahead; 1.2 only got the hand to the middle)
+// Reaching ACROSS the body (user: "at 45 degrees up or down you can pretty much reach
+// the same point with either arm if you tuck the other shoulder forward… right out
+// sideways the closer arm is only a hand span further"): the far arm aims at the
+// point the near arm would reach with that stick, ACROSS_SHORT × sideways² short of
+// it and at least ACROSS_FRONT in front of the chest; the chest twists that way
+// (spine, TWIST_MAX) and the far shoulder slides forward / in (PROTRACT, the
+// shoulder joint's anchor - the shoulder blade).
+const SHOULDER_AT = { x: 0.24, y: 0.17 };   // shoulder joint, torso frame (ragdoll.js build)
+const ARM_LEN = 0.6;          // m, shoulder to the middle of the glove
+const ACROSS_SHORT = 0.12, ACROSS_FRONT = 0.2;
+const TWIST_MAX = 0.75;       // rad of chest twist with an arm right across
+const TWIST_SPEED = 4;        // rad/s (real) (6: frantic side-to-side flailing swung the hips ±0.5 rad)
+const PROTRACT = { in: 0.06, fwd: 0.12 }, PROTRACT_SPEED = 0.8;   // m, m/s (real)
 // (exported so tests can try values: ARM.speed / stiff / damp)
 export const ARM = {
   speed: 11,   // rad/s (real) an arm's aim turns at
@@ -89,9 +101,8 @@ export function keeperLimbs(c, p, t, dt, o) {
   // ---- arms: each points where its stick points, as you see it - any way round ----
   // (user: "both arms can do a full 360… I can reach both my arms out to the left,
   // the right one just doesn't reach as far"). In the plane of his body for up /
-  // out / down; pushed ACROSS the body the arm swings round in FRONT of the chest
-  // (ARM_ACROSS_FWD), so full across points ~40° past straight ahead on the other
-  // side. Directions are in the torso's frame (x his right, y up, -z forward); the
+  // out / down; pushed ACROSS the body it reaches round in front of the chest to
+  // nearly where the other arm would (see ACROSS_SHORT). Directions are in the torso's frame (x his right, y up, -z forward); the
   // arm turns toward its target at ARM_SPEED, and the whole orientation goes to the
   // ragdoll as a quaternion (P.armQuat - the shoulder frame follows it, see
   // Ragdoll.setArmFrame), with the upper arm turned so a bent elbow brings the
@@ -99,6 +110,26 @@ export function keeperLimbs(c, p, t, dt, o) {
   P.armQuat = null; P.armVel = {}; P.jointVel = {};
   if (h || c.holding) {
     P.armQuat = {};
+    // how far each arm reaches across (0..1): the chest twists towards it, its shoulder comes forward
+    const stick = leg => {
+      const x = h ? (leg === 'L' ? h.lx : h.rx) : 0, y = h ? (leg === 'L' ? h.ly : h.ry) : 0, m = Math.min(1, Math.hypot(x, y));
+      return { x, y, m, w: Math.max(0, Math.min(1, (m - REACH_FROM) / (REACH_FULL - REACH_FROM))) };
+    };
+    const sL = stick('L'), sR = stick('R');
+    const acr = (s, sx) => c.holding ? 0 : Math.max(0, -sx * s.x / (s.m || 1)) * s.w;
+    const aL = Math.min(1, 1.4 * acr(sL, -1)), aR = Math.min(1, 1.4 * acr(sR, 1));   // (full twist from ~45° across)
+    st.twist = toward(st.twist ?? 0, TWIST_MAX * (aR - aL), TWIST_SPEED * real);
+    p.spine.y = st.twist;
+    // the chest's real twist on the pelvis (the targets below are in the untwisted body frame)
+    const tq = P.parts.torso.body.rotation(), pq = P.parts.pelvis.body.rotation();
+    const rel = new THREE.Quaternion(pq.x, pq.y, pq.z, pq.w).invert().multiply(new THREE.Quaternion(tq.x, tq.y, tq.z, tq.w));
+    const tau = 2 * Math.atan2(rel.y, rel.w);
+    P.armShift ??= {};
+    for (const [leg, sx, a] of [['L', -1, aL], ['R', 1, aR]]) {
+      const sh = st[leg].shift ??= { x: 0, y: 0, z: 0 }, k = PROTRACT_SPEED * real;
+      sh.x = toward(sh.x, -sx * PROTRACT.in * a, k); sh.z = toward(sh.z, -PROTRACT.fwd * a, k);
+      P.armShift[leg] = sh;
+    }
     for (const [leg, sx] of [['L', -1], ['R', 1]]) {
       const a = st[leg];
       const x = h ? (leg === 'L' ? h.lx : h.rx) : 0, y = h ? (leg === 'L' ? h.ly : h.ry) : 0;
@@ -112,9 +143,20 @@ export function keeperLimbs(c, p, t, dt, o) {
       const ready = V.set(sx * READY_ARM.out, -READY_ARM.down, -READY_ARM.fwd).normalize().clone();
       let want = ready;
       if (w > 0) {
+        // where the hand goes (body frame): from the shoulder on the side the stick
+        // points to, an arm's length that way; the far arm a little short of it and in
+        // front of the chest. Then aimed from this arm's (twisted, slid) shoulder.
         const X = x / (m || 1), Y = -y / (m || 1), across = Math.max(0, -sx * X);
-        const dir = V.set(X, Y, -(ARM_FWD + ARM_ACROSS_FWD * across)).normalize();
-        want = ready.clone().lerp(dir, w).normalize();
+        const near = Math.sign(X) || sx, dir = V.set(X, Y, -ARM_FWD).normalize();
+        const pt = new THREE.Vector3(near * SHOULDER_AT.x, SHOULDER_AT.y, 0).addScaledVector(dir, ARM_LEN);
+        if (across > 0) {
+          pt.x -= near * ACROSS_SHORT * X * X;
+          pt.z = Math.min(pt.z, -ACROSS_FRONT * across);
+        }
+        pt.applyAxisAngle(UP, -tau);   // (into the torso's frame)
+        const sh = st[leg].shift;
+        const aim = pt.sub(V.set(sx * SHOULDER_AT.x + sh.x, SHOULDER_AT.y, sh.z)).normalize();
+        want = ready.clone().lerp(aim, w).normalize();
       }
       if (w > 0) { a.full = want.clone(); a.fullW = w; }
       let el = 0;   // (set below, once the arm has moved)
@@ -169,6 +211,15 @@ export function keeperLimbs(c, p, t, dt, o) {
     }
   } else {
     for (const leg of ['L', 'R']) { st[leg].d = null; P.jointBoost['shoulder' + leg] = 1; P.jointBoost['elbow' + leg] = 1; }
+    st.twist = 0;
+    // a slid shoulder eases back (snapping the anchor home jolted the arm)
+    for (const leg of ['L', 'R']) {
+      const sh = st[leg].shift;
+      if (!sh) continue;
+      const k = PROTRACT_SPEED * real;
+      sh.x = toward(sh.x, 0, k); sh.z = toward(sh.z, 0, k);
+      if (Math.abs(sh.x) + Math.abs(sh.z) < 1e-4) { st[leg].shift = null; if (P.armShift) delete P.armShift[leg]; }
+    }
   }
 
   // ---- leg blocks and the star (no R1, on the grass) ----

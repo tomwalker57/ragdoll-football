@@ -431,9 +431,17 @@ export class BodyController {
         s = { ...s, legs: false, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 };
       } else {
         this.legBlock = { L: s.l2, R: s.r2 };
+        // (user: "feet should stay planted if you haven't moved them"; "the ability to
+        // turn the body should be removed from the goalkeeper") In goal the right stick
+        // never turns him - a stick pushed a moment before R1 or still pushed after
+        // letting go of it spun him ~85°. And a left stick still pushed from the arms
+        // when R1 is let go doesn't walk him off until it's been back to the middle.
+        if (this.keeperArmStick && Math.hypot(s.lx, s.ly) < 0.2) this.keeperArmStick = false;
+        const walk = this.keeperArmStick && !s.body ? { lx: 0, ly: 0 } : {};
         s = latched ? { ...s, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 }
-          : { ...s, l2: 0, r2: 0 };
+          : { ...s, ...walk, ...(s.body ? {} : { rx: 0, ry: 0 }), l2: 0, r2: 0 };
       }
+      if (handsHeld) this.keeperArmStick = Math.hypot(this.hands.lx, this.hands.ly) >= 0.2;
     }
     // (set again by manualLeg this step; a leg that wasn't moved by hand last
     // step starts from a centred stick - R1 pressed with the stick already

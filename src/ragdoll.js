@@ -248,7 +248,9 @@ export class Ragdoll {
         if (this.armFrame && j.gainKey === 'shoulder') {
           // (in goal: the joint's frame IS the target orientation, the motor holds it at zero - see setArmFrame)
           const side = name.slice(-1), q = this.armQuat?.[side] ?? rotVecQuat(t.x, t.y, t.z);
-          j.joint.setLocalFrame1(j.joint.anchor1(), q);
+          // (the anchor may slide a little - the shoulder coming forward across the chest, armShift)
+          const base = this.shoulderBase[side], sh = this.armShift?.[side];
+          j.joint.setLocalFrame1(sh ? { x: base.x + sh.x, y: base.y + sh.y, z: base.z + sh.z } : base, q);
           tx = ty = tz = 0;
           // ...and the frame's own turning speed as the motor's target velocity (in the
           // frame's axes), so its damping only resists wobble, not the move itself
@@ -301,11 +303,15 @@ export class Ragdoll {
   // targets read as a rotation vector (the normal arm swing, the star).
   setArmFrame(on) {
     if (!!this.armFrame === !!on) return;
-    this.armFrame = !!on; this.armQuat = null; this.armVel = null; this.jointVel = null;
+    this.armFrame = !!on; this.armQuat = null; this.armVel = null; this.jointVel = null; this.armShift = null;
+    if (on) {
+      this.shoulderBase ??= {};
+      for (const side of ['L', 'R']) { const a = this.joints['shoulder' + side].joint.anchor1(); this.shoulderBase[side] = { x: a.x, y: a.y, z: a.z }; }
+    }
     if (!on) this.resetWrists();
     if (!on) for (const side of ['L', 'R']) {
       const j = this.joints['shoulder' + side].joint;
-      j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: 0, w: 1 });
+      j.setLocalFrame1(this.shoulderBase?.[side] ?? j.anchor1(), { x: 0, y: 0, z: 0, w: 1 });
     }
   }
 
