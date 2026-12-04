@@ -505,12 +505,16 @@ function scrambleStep(dt) {
   // (your run, smoothed: the next ball may be put out ahead of you)
   { const v = player.parts.pelvis.body.linvel(), k = Math.min(1, dt * 4); sc.vel.x += (v.x - sc.vel.x) * k; sc.vel.z += (v.z - sc.vel.z) * k; }
   const at = deliveries.attempt;
-  if (sc.time <= 0 && sc.endIn < 0) {
-    // the whistle - a shot already on its way still counts
-    const v = ball.vel, shot = at?.touched && !at.scored && v.z < -3 && ball.speed > 5;
-    sc.endIn = shot ? 2 : 0.01; sc.next = -1; sc.prepared = false;
+  // 90:00 = FINAL PLAY (user: "give you the final chance even when it hits 90 so the
+  // game only ends when that ball then goes out"): the ball in play - or the one on
+  // its way in - plays out, and the whistle goes once it's dead (in, out, stopped, gone
+  // away) or after FINAL_MAX
+  if (sc.time <= 0 && !sc.final) {
+    sc.final = true; sc.finalT = 0;
+    if (!simulating) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
   }
-  if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0 || at?.scored) endScramble(); return; }
+  if (sc.final && (sc.finalT += dt) > FINAL_MAX && sc.endIn < 0) sc.endIn = 0.01;
+  if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0) endScramble(); return; }
   if (sc.next >= 0) {
     if (!sc.prepared && sc.next <= SCRAMBLE_LINE) prepareScrambleBall();
     if (sc.prepared && !sc.ranUp && sc.next <= WINGER_WINDUP) { const s = deliveries.situation; wingers.runUp(sc.crosser, s.start, s.target); sc.ranUp = true; }
@@ -533,8 +537,12 @@ function scrambleStep(dt) {
     sc.still = ball.speed < 0.5 && away > 2.5 ? sc.still + dt : 0;
     if (sc.dead > 0.3 || sc.still > 1.5 || (away > 7 && sc.age > 3.5)) wait = SCRAMBLE_GAP;
   }
+  if (wait >= 0 && sc.final) { sc.endIn = at?.scored ? FINAL_GOAL_WAIT : FINAL_DEAD_WAIT; return; }   // (that was the last one)
   if (wait >= 0) { sc.next = Math.max(wait + WINGER_WINDUP, SCRAMBLE_LINE + 0.05); sc.prepared = false; nextScrambleCrosser(); }
 }
+const FINAL_MAX = 20;          // s: the final play can't go on longer than this
+const FINAL_GOAL_WAIT = 1.5;   // s after a last-gasp goal before the whistle (see it go in)
+const FINAL_DEAD_WAIT = 0.5;   // s after the last ball's dead
 // the scoreboard clock: the minute from 89:00 to the whistle at 90:00, red and
 // ticking in the last 10 s (user: 'the whole point... you're running out of time
 // to score the winner, it should feel dramatic')
@@ -551,7 +559,7 @@ function drawScrambleClock() {
   setText(sclockGoalsEl, String(sc.goals));
   setText(sclockBestEl, String(Math.max(scrambleBest(), sc.over ? 0 : sc.goals)));
   const late = !sc.over && sc.started && sc.time <= 10, ft = sc.over || sc.endIn >= 0;
-  setText(sclockStateEl, ft ? 'FULL TIME' : late ? 'LAST SECONDS' : sc.started ? 'LAST MINUTE' : 'GET READY');
+  setText(sclockStateEl, ft ? 'FULL TIME' : sc.final ? 'FINAL PLAY' : late ? 'LAST SECONDS' : sc.started ? 'LAST MINUTE' : 'GET READY');
   sclockEl.classList.toggle('late', late && !ft);
   sclockEl.classList.toggle('ft', ft);
   // a tick each of the last 10 seconds
