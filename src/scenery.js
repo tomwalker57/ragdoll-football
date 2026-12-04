@@ -159,11 +159,13 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
   for (const s of [-1, 1]) arc(1, s * PITCH_HALF_W, goalZ, s > 0 ? Math.PI : 1.5 * Math.PI, s > 0 ? 1.5 * Math.PI : 2 * Math.PI); // corner arcs
 
   // ---- goal net (looks only: the colliders are flat boxes in main.js) ----
-  const ntex = netTexture();
+  const ntex = netTexture(), netMats = [];
   const netMat = (w, h) => {
     const t = ntex.clone(); t.needsUpdate = true;
     t.repeat.set(w / 0.14, h / 0.14);
-    return new THREE.MeshStandardMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 1, color: 0xf4f4f4 });
+    const m = new THREE.MeshStandardMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 1, color: 0xf4f4f4 });
+    netMats.push(m);
+    return m;
   };
   // back (sags out a little in the middle)
   const backGeo = new THREE.PlaneGeometry(goalHalfW * 2, goalH, 24, 8);
@@ -184,11 +186,11 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
     scene.add(side);
   }
   // net supports: thin poles at the back corners and along the top
-  const supMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, roughness: 0.5 });
+  const supMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, roughness: 0.5 }), netPoles = [];
   const pole = (len, x, y, z, rx = 0, rz = 0) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 8), supMat);
     m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = true;
-    scene.add(m);
+    scene.add(m); netPoles.push(m);
   };
   for (const s of [-1, 1]) {
     pole(goalH, s * goalHalfW, goalH / 2, goalZ - netDepth);
@@ -254,7 +256,10 @@ export function buildScenery(scene, renderer, { goalZ, goalHalfW, goalH, netDept
   const training = trainingGround(goalZ);
   training.visible = false;
   scene.add(training);
-  return { stadium, training };
+  // (in goal the camera looks through the net: netSeeThrough(0.25) fades it and hides
+  // its support poles (the back one ran right across the view), 1 = normal)
+  const netSeeThrough = (k) => { for (const m of netMats) m.opacity = k; for (const m of netPoles) m.visible = k >= 1; };
+  return { stadium, training, netSeeThrough };
 }
 
 // A plain training ground (the warm-up): a low fence round the pitch, a tree

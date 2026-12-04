@@ -11,6 +11,9 @@ export const GROUP_WORLD = (0x0001 << 16) | 0xffff;
 const GROUP_RAGDOLL = (0x0002 << 16) | 0x0001;
 
 const DENSITY = 1000; // roughly human tissue, kg/m^3
+// keeper gloves (setGloves). Light: heavy ones (3×) made the arms swing ~1 m and
+// knocked him over; a braced hand's parry is done by keepersandbox.js instead.
+const GLOVE_R = 0.075, GLOVE_DENSITY = 0.3, GLOVE_BOUNCE = 0.25;
 const YAW_HOLD = 1000;  // how firmly the pelvis keeps facing the controlled heading
 const YAW_DAMP = 0.2;   // damping of twisting (per step, x assist level)
 
@@ -229,10 +232,53 @@ export class Ragdoll {
         // This Rapier build doesn't expose per-axis motors on spherical joints
         // in its JS wrapper, so call the underlying joint set directly.
         const raw = j.joint.rawSet, h = j.joint.handle;
-        raw.jointConfigureMotorPosition(h, JointAxis.AngX, t.x, k, d);
-        raw.jointConfigureMotorPosition(h, JointAxis.AngY, t.y, k, d);
-        raw.jointConfigureMotorPosition(h, JointAxis.AngZ, t.z, k, d);
+        let tx = t.x, ty = t.y, tz = t.z;
+        if (this.armFrame && j.gainKey === 'shoulder') {
+          // (shoulder frame turned to arm-out: the same targets in its axes - see setArmFrame)
+          const sx = name.endsWith('L') ? -1 : 1;
+          tx = sx * t.y; ty = -sx * t.x; tz = t.z - sx * Math.PI / 2;
+        }
+        raw.jointConfigureMotorPosition(h, JointAxis.AngX, tx, k, d);
+        raw.jointConfigureMotorPosition(h, JointAxis.AngY, ty, k, d);
+        raw.jointConfigureMotorPosition(h, JointAxis.AngZ, tz, k, d);
       }
+    }
+  }
+
+  // In goal the arms go right up over the head (user). A spherical motor only
+  // holds angles up to ~1.5 rad from its zero (past that it lost the arm: hands
+  // at head height, wobbling 0.5-1 m), so the shoulders' zero is turned to the arm
+  // straight out sideways: down by your side and straight up are both ~1.4 from it.
+  // Pose targets stay in the usual convention; applyPose converts them.
+  // In goal the gloves are real: a ball collider on the hand end of each forearm (the
+  // forearm capsule stops 3 cm short of the hand, so a ball "off the glove" went
+  // straight through it), and the forearms get CCD like the feet.
+  setGloves(on) {
+    const { R, world } = this;
+    if (!!this.gloveColliders === !!on) return;
+    for (const side of ['L', 'R']) this.parts['lowerArm' + side].body.enableCcd(!!on);
+    if (on) {
+      this.gloveColliders = ['L', 'R'].map((side) => {
+        const body = this.parts['lowerArm' + side].body;
+        body.setSoftCcdPrediction(0.3);
+        const c = world.createCollider(R.ColliderDesc.ball(GLOVE_R).setTranslation(0, -0.17, 0)
+          .setDensity(DENSITY * GLOVE_DENSITY).setFriction(1).setCollisionGroups(GROUP_RAGDOLL), body);
+        c.setRestitution(GLOVE_BOUNCE); c.setRestitutionCombineRule(R.CoefficientCombineRule.Multiply);
+        return c;
+      });
+    } else {
+      for (const c of this.gloveColliders) world.removeCollider(c, true);
+      for (const side of ['L', 'R']) this.parts['lowerArm' + side].body.setSoftCcdPrediction(0);
+      this.gloveColliders = null;
+    }
+  }
+
+  setArmFrame(on) {
+    if (!!this.armFrame === !!on) return;
+    this.armFrame = !!on;
+    for (const [side, sx] of [['L', -1], ['R', 1]]) {
+      const j = this.joints['shoulder' + side].joint, a = on ? sx * Math.PI / 2 : 0;
+      j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) });
     }
   }
 

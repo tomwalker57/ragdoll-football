@@ -3,8 +3,9 @@
 // and over. Try the hands (R1 + sticks, L2 / R2 gloves), dives (L1 lean + X),
 // leg blocks (L2 / R2) and the star (both).
 //
-// A catch: both gloves closed (L2 and R2 squeezed, R1 held) round the ball,
-// both within CATCH_R of it, and it isn't coming too fast for the difficulty.
+// A catch: both elbows squeezed (L2 and R2, R1 held) with the ball between the
+// gloves (CATCH_R of the line joining them, gloves ≤ CATCH_SPAN apart), and it
+// isn't coming too fast for the difficulty (pace at the first touch).
 // Then it's held to your chest until you let go of both, and rolled out.
 import { launchVelocity } from './deliveries.js';
 import { handPoints } from './keeperplayer.js';
@@ -15,11 +16,14 @@ export const KINDS = ['Mixed', 'Low', 'Mid height', 'High', 'At you', 'Penalty',
 // shot speeds (m/s) by difficulty: easy / medium / hard
 const SPEEDS = [[12, 16], [16, 21], [20, 26]];
 const CATCH_SPEED = [20, 15, 11];   // m/s at most (ball vs gloves) to hold on to it
-const CATCH_R = 0.32;               // m from one glove to the ball's centre...
-const CATCH_R2 = 0.45;              // ...and the other glove at most this far
+const CATCH_R = 0.22;               // m from the ball's centre to the line between the gloves...
+const CATCH_SPAN = 0.85;            // ...with the gloves at most this far apart
 const READY_TIME = 1.0;             // s on your line before the striker starts his run
 const RESULT_WAIT = 1.6;            // s after the result before the next shot
-const ROLL_OUT = 7;                 // m/s a caught ball is rolled out at
+const PARRY_E = 0.35;               // how much of its pace into the glove comes back off it
+const DANGER_AT = 0.8;             // s after a parry it's judged (away from danger or not)...
+const DANGER_LOOK = 0.5;            // ...from where it'll be this much later
+const ROLL_OUT = 7;                // m/s a caught ball is rolled out at
 export const KEEPER_SPOT = 0.6;     // m in front of the goal line he starts
 
 const rnd = (r, a, b) => a + (b - a) * r();
@@ -30,7 +34,7 @@ export class KeeperSandbox {
   constructor(ctx) {
     Object.assign(this, ctx);
     this.kind = 0; this.n = 0; this.base = 1;
-    this.tally = { shots: 0, saves: 0, catches: 0, goals: 0 };
+    this.tally = { shots: 0, saves: 0, catches: 0, goals: 0, safe: 0 };
     this.s = null;
   }
 
@@ -97,6 +101,23 @@ export class KeeperSandbox {
     if (!s.launched) return;
     const b = this.ball.pos, bv = this.ball.vel;
 
+    // off a glove: a braced hand. The light glove alone was just pushed back and the
+    // ball carried on into the net, so the ball's incoming velocity (last step's) is
+    // bounced off the glove's surface here: PARRY_E back along the contact, the rest kept.
+    if (!s.parried && !this.holding) {
+      const gl = this.gloveHit();
+      if (gl) {
+        const u = s.prevV ?? bv, c = gl.translation();
+        let nx = b.x - c.x, ny = b.y - c.y, nz = b.z - c.z; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+        const vn = u.x * nx + u.y * ny + u.z * nz;
+        if (vn < 0) {
+          s.parried = true;
+          const k = (1 + PARRY_E) * vn;
+          this.ball.body.setLinvel({ x: u.x - k * nx, y: u.y - k * ny, z: u.z - k * nz }, true);
+        }
+      }
+    }
+
     // touched by you (any part, hands included)?
     if (!s.touched && this.touchesPlayer()) {
       s.touched = true;
@@ -107,8 +128,11 @@ export class KeeperSandbox {
     const g = this.controller.gloves;
     if (!this.holding && !s.result && g && g.L > 0.5 && g.R > 0.5) {
       const hp = handPoints(this.player);
-      const dL = Math.hypot(hp.L.x - b.x, hp.L.y - b.y, hp.L.z - b.z), dR = Math.hypot(hp.R.x - b.x, hp.R.y - b.y, hp.R.z - b.z);
-      if (Math.min(dL, dR) < CATCH_R && Math.max(dL, dR) < CATCH_R2) {
+      // the ball between the gloves: near the line from one to the other, the gloves not too far apart
+      const ex = hp.R.x - hp.L.x, ey = hp.R.y - hp.L.y, ez = hp.R.z - hp.L.z, span = Math.hypot(ex, ey, ez);
+      const u = Math.max(0, Math.min(1, ((b.x - hp.L.x) * ex + (b.y - hp.L.y) * ey + (b.z - hp.L.z) * ez) / (span * span || 1)));
+      const off = Math.hypot(hp.L.x + ex * u - b.x, hp.L.y + ey * u - b.y, hp.L.z + ez * u - b.z);
+      if (span < CATCH_SPAN && off < CATCH_R) {
         // judged on the ball's speed coming in (the step before: a ball already off your chest reads slow)
         const hv = this.player.parts.lowerArmL.body.linvel(), hv2 = this.player.parts.lowerArmR.body.linvel(), pv = s.prevV ?? bv;
         const rel = Math.max(s.hitT != null && s.t - s.hitT < 0.25 ? s.hitV : 0, ...[bv, pv].map((u) => Math.hypot(u.x - (hv.x + hv2.x) / 2, u.y - (hv.y + hv2.y) / 2, u.z - (hv.z + hv2.z) / 2)));
@@ -142,6 +166,14 @@ export class KeeperSandbox {
       else if (s.touched && (away || slow) && s.t > 0.15) this.result('SAVED!', away ? 'kept it out' : 'smothered it');
       else if (!s.touched && slow && s.t > s.T + 0.5) this.result('Stopped', 'it never got there');
       else if (s.t > s.T + 4) this.result(s.touched ? 'SAVED!' : 'Missed', '');
+    } else if (s.result === 'SAVED!' && s.safe == null && s.resultT > DANGER_AT) {
+      // (user's keeper stars: 1 save it, 2 away from danger, 3 catch it) - where's the
+      // parry going? A little ahead along its path, in the six-yard box or in front of
+      // goal (to the penalty spot) is danger; out of play or out wide is safe.
+      const G = this.goal, px = b.x + bv.x * DANGER_LOOK, pz = b.z + bv.z * DANGER_LOOK, d = pz - G.z;
+      const danger = b.z > G.z && d > 0 && ((Math.abs(px) < G.halfW + 5.5 && d < 5.5) || (Math.abs(px) < G.halfW + 2 && d < 12));
+      s.safe = !danger; if (s.safe) this.tally.safe++;
+      this.toast?.(s.safe ? 'Away from danger' : 'Parried into danger', s.safe ? 'out of the danger area' : 'it\'s still in front of goal - push it wide or over');
     } else if (!this.holding && (s.resultT += dt) > RESULT_WAIT) this.setup(this.n + 1);
     else if (this.holding) s.resultT = 0;
   }
@@ -163,9 +195,19 @@ export class KeeperSandbox {
     this.toast?.('GOAL', `${s.touched ? 'got a touch, not enough' : 'beaten'} · ${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
   }
 
+  // the glove collider the ball is touching (ragdoll setGloves), or null
+  gloveHit() {
+    let hit = null;
+    for (const gc of this.player.gloveColliders ?? []) {
+      if (hit) break;
+      this.world.contactPair(this.ball.collider, gc, (m) => { if (m.numContacts() > 0) hit = gc; });
+    }
+    return hit;
+  }
+
   touchesPlayer() {
     let hit = false;
-    const handles = this.playerHandles ??= new Set(Object.values(this.player.parts).map((p) => p.collider.handle));
+    const handles = new Set([...Object.values(this.player.parts).map((p) => p.collider.handle), ...(this.player.gloveColliders ?? []).map((c) => c.handle)]);
     this.world.contactPairsWith(this.ball.collider, (other) => {
       if (hit || !handles.has(other.handle)) return;
       this.world.contactPair(this.ball.collider, other, (m) => { if (m.numContacts() > 0) hit = true; });

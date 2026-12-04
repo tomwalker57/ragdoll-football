@@ -389,6 +389,10 @@ function practiceStep(dt) {
   if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
   if (practice.feet) freePlayStep(dt);
 }
+// the camera in goal: m behind the goal line, m up, × your sideways position it
+// follows, where it looks (m out from the line, height), fov, the net's opacity
+const KEEPER_CAM = { back: 4.6, up: 4.0, side: 0.45, lookOut: 8, lookY: 0.6, fov: 60, net: 0.18 };
+let netFaded = false;
 // KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
 // gloves, leg blocks and the star are in keeperplayer.js (controller.keeperMode)
 function keeperToLine() {
@@ -404,20 +408,21 @@ function startKeeper() {
   defender.setup(null); defender2.setup(null);
   wingers.show(true); wingers.men.forEach((w, i) => { if (i) for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = false; });
   controller.keeperMode = true;
-  player.setOutfit(playerParts(MY_KEEPER_KIT));
+  player.setOutfit(playerParts(MY_KEEPER_KIT)); player.setArmFrame(true); player.setGloves(true);
   keeperBox.difficulty = settings.difficulty;
   keeperBox.setup(0);
   camSnap = true;
-  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms · L2 + R2 = catch, let go = punch · L1 lean + X = dive · L2 / R2 alone = leg block, both = star', 4500);
+  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms · + L2 / R2 = elbows, both round the ball = catch, let go = punch · L1 lean + X = dive · L2 / R2 alone = leg block, both = star', 4500);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null;
   controller.keeperMode = false; controller.holding = false;
-  player.setOutfit(playerParts(PLAYER_KIT));
+  player.setOutfit(playerParts(PLAYER_KIT)); player.setArmFrame(false); player.setGloves(false);
   wingers.show(false);
   applyDifficulty();
 }
-// SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new// ball from a winger whenever the last one's dead - score as many as you can
+// SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new
+// ball from a winger whenever the last one's dead - score as many as you can
 let scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: -1, over: false };
 function startScramble() {
   gameMode = 'scramble';
@@ -1460,7 +1465,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
-    setText(deliveryEl, `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · caught ${kt.catches}`);
+    setText(deliveryEl, `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches}`);
     setText(deliveryKeyEl, '□ again · ○ next · ↑ shots');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
@@ -1589,8 +1594,10 @@ function drawHud(s, dt) {
   // (warm-up: the controls the current task needs are outlined)
   const want = gameMode === 'warmup' && !warm.finished ? warm.step.layer : null;
   for (const sec of sections) { sec.classList.toggle('active', sec.dataset.layer === controller.layer); sec.classList.toggle('want', sec.dataset.layer === want); }
-  const layerName = { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
-  if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = controller.layer; }
+  // (in goal, R1 is HANDS - the controller hands it over as MOVE with the arms set aside)
+  const layerName = controller.hands ? 'HANDS' : { legs: 'LEGS', body: 'BODY', walk: 'MOVE' }[controller.layer];
+  const layerCls = controller.hands ? 'legs' : controller.layer;
+  if (modeEl.textContent !== layerName) { modeEl.textContent = layerName; modeEl.className = layerCls; }
   // (the warm-up card does the teaching; none over the result panel / instant replay - user: "You're down -
   // press △" showed through the GOAL panel)
   const hintOff = gameMode === 'warmup' || (inLevels() && levelResult) || instant?.rp;
@@ -1853,7 +1860,8 @@ function frame() {
   if (camRedecide) { camAutoSide = null; camRedecide = false; }
   const want = fr
     ? { back: Math.min(CAM_BACK_MAX, 3.6 + 0.35 * fr.dist), up: Math.min(3.4, 1.9 + 0.1 * fr.dist), side: 1.2, look: 0.3, fov: 70 }
-    : gameMode === 'keeper' ? { back: 1.7, up: 1.95, side: 0, look: 0, fov: 72 }   // (inside the goal, under the bar: from behind the net it was all netting)
+    // (placed below, KEEPER_CAM; a narrow window widens the view so both posts stay in it)
+    : gameMode === 'keeper' ? { back: 4, up: 3.5, side: 0, look: 0, fov: Math.min(85, Math.max(KEEPER_CAM.fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI)) }
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };
   const snap = camSnap; camSnap = false;
   for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * (snap ? 1 : Math.min(1, dt * 2.5));
@@ -1886,6 +1894,14 @@ function frame() {
   lookAt.lerp(camBall, camFrame.look);
   camera.lookAt(lookAt);
   // (tests / screenshots: game.camView = { pos: [x, y, z], look: [x, y, z] } holds the camera there)
+  // In goal (user: "hard to get perspective of your goal and where the ball is… often
+  // blocked by the keeper himself"): up behind the goal, above the bar, looking out
+  // down the pitch - you, the posts and bar and the striker all in view, the net faded.
+  if (inGoal) {
+    camera.position.lerp(new THREE.Vector3(KEEPER_CAM.side * pp.x, KEEPER_CAM.up, GOAL_Z - KEEPER_CAM.back), snap ? 1 : 0.08);
+    camera.lookAt(KEEPER_CAM.side * 1.3 * pp.x, KEEPER_CAM.lookY, GOAL_Z + KEEPER_CAM.lookOut);
+  }
+  if (netFaded !== inGoal) { netFaded = inGoal; venue.netSeeThrough?.(inGoal ? KEEPER_CAM.net : 1); }
   if (window.game.camView) { const v = window.game.camView; camera.position.set(...v.pos); camera.lookAt(...v.look); }
   sun.target.position.copy(camTarget);
 
