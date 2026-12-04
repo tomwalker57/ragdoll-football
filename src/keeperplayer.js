@@ -81,6 +81,8 @@ const PUNCH_BOOST = 2.5;     // × on top of the stiffness while punching
 // leg blocks (no R1): the leg out low and bent; both = the star
 const BLOCK_OUT = 0.85, BLOCK_HIP = 0.15, BLOCK_KNEE = -1.05, BLOCK_STAND_KNEE = -0.45;
 const STAR_OUT = 0.6, STAR_ARMS = 1.5;
+const BLOCK_QUICK = 4, BLOCK_BOOST = 2.5;   // leg blocks: × the pose's follow rate (capped at straight there), × hip / knee strength
+const REACH_BEND = 0.6, REACH_BOOST = 3;    // in the air: chest bend (rad) at full right stick, × spine strength
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
@@ -222,18 +224,37 @@ export function keeperLimbs(c, p, t, dt, o) {
     }
   }
 
+  // ---- in the air (or flying from a right-stick save): the right stick bends the chest that way, quickly ----
+  // (user: "a slight upper body reangle to reach a ball you're nearly at, a speedy one")
+  const r = c.keeperReach;
+  if (r && !h) {
+    p.spine.x = REACH_BEND * r.y; p.spine.z = REACH_BEND * -r.x;   // (signs measured: head goes the way you push)
+    P.jointBoost.spine = Math.max(P.jointBoost.spine ?? 1, REACH_BOOST);
+  }
+
   // ---- leg blocks and the star (no R1, on the grass) ----
-  if (lb && !o.airborne && !o.busy && (lb.L > 0.05 || lb.R > 0.05)) {
+  // (user: "the L2 / R2 leg reactions should be quicker"): the targets jump straight
+  // there and the hips / knees are BLOCK_BOOST stronger while blocking
+  const blocking = lb && !o.airborne && !o.busy && (lb.L > 0.05 || lb.R > 0.05);
+  if (blocking) {
     const star = Math.min(lb.L, lb.R), own = { L: Math.max(0, lb.L - star), R: Math.max(0, lb.R - star) };
-    const S = STANCE;
+    const S = STANCE, k = Math.min(1, t * BLOCK_QUICK);
     for (const [leg, sx, other] of [['L', -1, 'R'], ['R', 1, 'L']]) {
       const hip = p['hip' + leg], a = own[leg];
-      hip.x = lerp(hip.x, lerp(S.hipX, BLOCK_HIP, a) - 0.25 * star, t);
-      hip.z = lerp(hip.z, sx * (S.hipZ + BLOCK_OUT * a + STAR_OUT * star), t);
+      hip.x = lerp(hip.x, lerp(S.hipX, BLOCK_HIP, a) - 0.25 * star, k);
+      hip.z = lerp(hip.z, sx * (S.hipZ + BLOCK_OUT * a + STAR_OUT * star), k);
       // the blocking leg bends; the one you stand on gives a little too
       const knee = S.knee * (1 - 0.6 * star) + (BLOCK_KNEE - S.knee) * a + (BLOCK_STAND_KNEE) * own[other];
-      p['knee' + leg] = lerp(p['knee' + leg], knee, t);
+      p['knee' + leg] = lerp(p['knee' + leg], knee, k);
+      if (a + star > 0.05) { P.jointBoost['hip' + leg] = BLOCK_BOOST; P.jointBoost['knee' + leg] = BLOCK_BOOST; }
     }
+    st.blocked = true;
+  } else if (st.blocked) {
+    st.blocked = false;
+    for (const leg of ['L', 'R']) { P.jointBoost['hip' + leg] = 1; P.jointBoost['knee' + leg] = 1; }
+  }
+  if (blocking) {
+    const star = Math.min(lb.L, lb.R);
     if (star > 0.05 && !h) {
       for (const [leg, sx] of [['L', -1], ['R', 1]]) {
         const sh = p['shoulder' + leg];

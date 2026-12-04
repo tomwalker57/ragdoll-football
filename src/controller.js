@@ -90,6 +90,14 @@ const AIR_OPEN_SLOW = 0.5; // opening out (right stick back) slows the spin by u
 const FLIP_POWER_MIN = 0.6;   // the air spin cap at no jump power (x AIR_FLIP_MAX; full power = all of it)
 const AIR_FLIP_MAX = 7.0;   // rad/s cap (7.6 -> 7, user: flips a little too easy) (one flip at most - a footballer, not a gymnast; 7 with the old ~1 s jumps, raised for realistic ~0.6 s ones)
 const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, a dive's L1 carries on (L1 let go) until the head is back above this
+// In goal the RIGHT stick (no R1, with or without L1) = a crocodile save: a push past
+// KS_ARM throws him that way, low and flat - power from how far it gets within
+// KS_WINDOW (real s). Horizontal KS_H, lift KS_UP (m/s), tipping KS_SPIN (rad/s)
+// over KS_TIME; then KS_FLY s of flight (no air steering; flattens out past KS_FLAT
+// rad of tilt). In the air the right stick bends the chest that way (keeperplayer.js).
+const KEEPER_LEAN = 1.4;   // × the L1 whole-body lean in goal (no chest bend there)
+const KS_ARM = 0.5, KS_WINDOW = 0.05, KS_COOL = 0.4;
+const KS_H = [3.0, 2.6], KS_UP = [0.8, 0.9], KS_SPIN = [3.6, 0.4], KS_TIME = 0.08, KS_FLY = 1.0, KS_FLAT = 1.4;
 const AIR_LETGO_SLOW = 6;   // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
 const AIR_HOLD = 30;       // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -381,7 +389,7 @@ export class BodyController {
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
-    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.swivelBack = 0; this.airBodyUsed = false; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0;
+    this.manualKept = null; this.manualKeptPrev = null; this.leanS = null; this.legLatch = null; this.legLast = null; this.kickSwivel = null; this.swivelBack = 0; this.airBodyUsed = false; this.landSoft = 0; this.shimmy = false; this.shimmied = false; this.airMoved = false; this.footAnchor = null; this.fallSpring = null; this.fallPush = null; this.fallSpringCool = 0; this.fallSpringNear = 0; this.ks = null; this.keeperReach = null;
     this.inJump = false;
     this.runOut = 0;
     this.glide = null;
@@ -411,15 +419,19 @@ export class BodyController {
     this.hands = null; this.legBlock = null;
     if (this.keeperMode) {
       const handsHeld = s.legs;
+      // the right stick is the save (not facing, not the chest - user: "for a goalkeeper
+      // the upper body never needs to lean separately")
+      this.keeperSaveStep(s.rx, s.ry, handsHeld, dt);
+      if (!handsHeld) s = { ...s, rx: 0, ry: 0 };
       // The dive carries on: L1 held when R1 comes on (or let go mid-dive) stays on
       // underneath (`keeperBodyHeld`) with the lean you held frozen (`keeperLean`) -
       // while R1 is held, or until you're back on your feet. Dropping out of BODY
       // braked a dive (a crocodile spring 0.9–2.4 m instead of ~4), and a lean back
       // to zero stood him up out of it on landing.
-      const diving = P.airborne || this.jumpTimer > 0 || this.inJump || this.fallSpring || this.dive || P.headHeight < KEEPER_UPRIGHT_HEAD;
+      const diving = P.airborne || this.jumpTimer > 0 || this.inJump || this.fallSpring || this.dive || this.ks?.fly > 0 || P.headHeight < KEEPER_UPRIGHT_HEAD;
       let latched = false;
       if (this.keeperBodyHeld && (s.body ? handsHeld : diving)) { s = { ...s, body: true }; latched = true; }
-      else if (s.body && !handsHeld) this.keeperLean = { lx: s.lx, ly: s.ly, rx: s.rx, ry: s.ry };
+      else if (s.body && !handsHeld) this.keeperLean = { lx: s.lx, ly: s.ly, rx: 0, ry: 0 };
       else if (!s.body) this.keeperLean = null;
       this.keeperBodyHeld = s.body;
       const lean = latched ? this.keeperLean ?? {} : {};
@@ -822,8 +834,9 @@ export class BodyController {
     else {
       // (in slow-mo the lean follows the stick quicker in game time - by the square
       // root, like the header stick: it took ~2 s real to lean in deep slow-mo)
-      const mx = BODY_LEAN_RATE * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)), cv = curveStick(leanRRaw, leanFRaw);
-      ls.f += clamp(cv.y - ls.f, -mx, mx); ls.r += clamp(cv.x - ls.r, -mx, mx);
+      // (in goal the lean goes further - it's all from the ankles, no chest bend, and it's how he sets himself to dive)
+      const mx = BODY_LEAN_RATE * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)), cv = curveStick(leanRRaw, leanFRaw), kg = this.keeperMode ? KEEPER_LEAN : 1;
+      ls.f += clamp(cv.y * kg - ls.f, -mx, mx); ls.r += clamp(cv.x * kg - ls.r, -mx, mx);
     }
     const leanF = ls.f, leanR = ls.r;
     // Whole-body lean: the body tips from the ankles as one column (the hips
@@ -1661,7 +1674,7 @@ export class BodyController {
     // (starts the moment the feet leave the ground, once the take-off spin is set)
     const inAir = airborne || (this.inJump && !this.takeoffSpin && !P.touchingGround());
     this.airTuck = 0;
-    if (inAir && this.hands) {
+    if (inAir && (this.hands || this.ks?.fly > 0)) {
       // In goal with the hands in use (R1): nothing steers the spin - a dive keeps
       // flying and turning as it was (user: "if you're diving and then switch to
       // arms you're still diving"). Back on L1 it carries on from the spin you have.
@@ -1795,8 +1808,11 @@ export class BodyController {
       const hx = hs.x, hy = hs.y;
       const upper = (hy > 0 ? hy * LEAN_BACK : hy * LEAN_FWD) * A.flexibility; // stick up = lean forward
       // (in the air the right stick rotates the whole body instead - see airControl)
-      leanX = upper + (airborne ? 0 : runningOn ? -RUN_LEAN_SPINE * clamp(leanF / fallStick, -1, 1) : -BODY_LEAN_SPINE * leanF * poseK);
-      leanZ = -hx * LEAN_SIDE - (airborne ? 0 : runningOn ? RUN_LEAN_SPINE * clamp(leanR / fallStick, -1, 1) : BODY_LEAN_SPINE * leanR * poseK); // stick right = lean right
+      // (in goal no spine bend in the lean - a keeper leans as one piece from the
+      // ankles, user: "the upper body never needs to lean separately")
+      const spineLean = this.keeperMode ? 0 : BODY_LEAN_SPINE;
+      leanX = upper + (airborne ? 0 : runningOn ? -RUN_LEAN_SPINE * clamp(leanF / fallStick, -1, 1) : -spineLean * leanF * poseK);
+      leanZ = -hx * LEAN_SIDE - (airborne ? 0 : runningOn ? RUN_LEAN_SPINE * clamp(leanR / fallStick, -1, 1) : spineLean * leanR * poseK); // stick right = lean right
       // Header / chest control (controller right stick): the neck nods with the torso
       headX = (hy > 0 ? hy * NECK_BACK : hy * NECK_FWD);
       headZ = -hx * NECK_SIDE;
@@ -2026,8 +2042,9 @@ export class BodyController {
       // (while still running on momentum in BODY, full help - you only lean / fall once the run-up is gone)
       // (get-up: the capped steering does the turning; the assist's upright pull
       // only comes in later - at full strength it threw the chest up at ~9 rad/s)
-      helpScale: (this.getUp > 0 ? GET_UP_HELP * clamp(((1 - this.getUp / GET_UP_TIME) - 0.15) / 0.35, 0.15, 1) : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? (layer === 'legs' && !airborne ? LEGS_HELP : 1) : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - BODY_LEAN_LETGO * leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
-      keepWeightOverFeet: !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump
+      // (a right-stick save in goal: no help at all - it pulled small saves back onto his feet)
+      helpScale: this.ks?.fly > 0 ? 0 : (this.getUp > 0 ? GET_UP_HELP * clamp(((1 - this.getUp / GET_UP_TIME) - 0.15) / 0.35, 0.15, 1) : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? (layer === 'legs' && !airborne ? LEGS_HELP : 1) : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - BODY_LEAN_LETGO * leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
+      keepWeightOverFeet: !(this.ks?.fly > 0) && !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump
         // (no braking while the run carries you - but in R1 with a leg up, once
         // the run has mostly faded the weight comes back over the standing foot:
         // he used to end the glide leaning ~25 deg over it and topple)
@@ -2694,6 +2711,49 @@ export class BodyController {
   holdTrunk(snap) {
     if (!snap.trunk) return;
     this.trunkHold = snap.trunk;
+  }
+
+  // In goal: the right stick's crocodile save (see KS_*). x, y = the stick, screen-
+  // relative (= world x, z); off = R1 held (the sticks are the arms).
+  keeperSaveStep(x, y, off, dt) {
+    const P = this.player, real = this.realDt(dt), m = off ? 0 : Math.min(1, Math.hypot(x, y));
+    const ks = this.ks ??= { arm: null, push: null, fly: 0, cool: 0, prevM: 0 };
+    ks.cool = Math.max(0, ks.cool - real);
+    // (in the air, or flying from a save, the stick bends the chest that way instead - keeperplayer.js)
+    const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+    this.keeperReach = m > 0.2 && (P.airborne || ks.fly > 0) ? { x: ch * x - sh * y, y: sh * x + ch * y } : null;
+    const ground = !P.airborne && !this.inJump && !(this.jumpTimer > 0) && !this.down && !(this.getUp > 0) && !this.dive
+      && P.headHeight > KEEPER_UPRIGHT_HEAD && !ks.push && ks.fly <= 0 && ks.cool <= 0;
+    if (!ks.arm && ground && m >= KS_ARM && ks.prevM < KS_ARM) ks.arm = { t: 0, max: m, x, y };
+    ks.prevM = m;
+    if (ks.arm) {
+      const a = ks.arm;
+      a.t += real; if (m > a.max) a.max = m;
+      if (m > 0.3) { a.x = x; a.y = y; }
+      if (!ground) ks.arm = null;
+      else if (a.t >= KS_WINDOW) {
+        const pw = clamp((a.max - KS_ARM) / (0.95 - KS_ARM), 0, 1), dm = Math.hypot(a.x, a.y) || 1;
+        const dx = a.x / dm, dz = a.y / dm, hs = KS_H[0] + KS_H[1] * pw, sp = KS_SPIN[0] + KS_SPIN[1] * pw;
+        // tipping that way = spin about up × dir
+        ks.push = { left: KS_TIME, vx: dx * hs, vy: KS_UP[0] + KS_UP[1] * pw, vz: dz * hs, wx: dz * sp, wz: -dx * sp };
+        ks.fly = KS_FLY; ks.arm = null; this.airMoved = true; this.crouch = 0; this.glide = null;
+      }
+    }
+    if (ks.push) {
+      const f = ks.push, share = Math.min(1, dt / Math.max(dt, f.left));
+      P.addVelocity({ x: f.vx * share, y: f.vy * share, z: f.vz * share });
+      P.addSpin(new THREE.Vector3(f.wx * share, 0, f.wz * share));
+      for (const k of ['vx', 'vy', 'vz', 'wx', 'wz']) f[k] *= 1 - share;
+      if ((f.left -= dt) <= 1e-6) ks.push = null;
+    }
+    if (ks.fly > 0) {
+      ks.fly -= dt; this.airMoved = true;
+      // gone flat: stop tipping (he'd go on over onto his head)
+      const q = P.parts.pelvis.body.rotation();
+      const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      if (!ks.push && Math.acos(clamp(upY, -1, 1)) > KS_FLAT) P.steerSpin({ pitch: 0, roll: 0 }, this.heading, 0.3);
+      if (ks.fly <= 0) ks.cool = KS_COOL;
+    }
   }
 
   // Called by main.js right after each world.step
