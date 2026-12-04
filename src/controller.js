@@ -407,12 +407,24 @@ export class BodyController {
     // L2 / R2 your gloves, he stands; without R1 L2 / R2 are leg blocks, not kicks)
     this.hands = null; this.legBlock = null;
     if (this.keeperMode) {
-      if (s.legs && !s.body) {
+      // (R1 wins over L1 in goal, user: "if both are pressed it's arms that move";
+      // L1 stays held underneath, so a running dive carries on)
+      // (and L1 held when R1 came on stays on underneath until R1 is let go: letting
+      // go of L1 for R1 mid-dive dropped him into MOVE, whose stance braked the dive -
+      // 0.9–2.4 m instead of ~4 - wherever he was: take-off, crocodile spring, air)
+      // ...with the lean you were holding frozen (back to zero, he stood up out of
+      // the dive on landing: a lean-0.6 jump went 0.9–1.3 m instead of 1.65)
+      if (s.legs && this.keeperBodyHeld) s = { ...s, body: true };
+      else if (s.body && !s.legs) this.keeperLean = { lx: s.lx, ly: s.ly, rx: s.rx, ry: s.ry };
+      else if (!s.body) this.keeperLean = null;
+      this.keeperBodyHeld = s.body;
+      if (s.legs) {
         const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
         const toBody = (x, y) => [ch * x - sh * y, sh * x + ch * y];
         const [lx, ly] = toBody(s.lx, s.ly), [rx, ry] = toBody(s.rx, s.ry);
         this.hands = { lx, ly, rx, ry, l2: s.l2, r2: s.r2 };
-        s = { ...s, legs: false, lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0 };
+        const lean = s.body ? this.keeperLean ?? {} : {};
+        s = { ...s, legs: false, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 };
       } else {
         this.legBlock = { L: s.l2, R: s.r2 };
         s = { ...s, l2: 0, r2: 0 };
@@ -1636,7 +1648,12 @@ export class BodyController {
     // (starts the moment the feet leave the ground, once the take-off spin is set)
     const inAir = airborne || (this.inJump && !this.takeoffSpin && !P.touchingGround());
     this.airTuck = 0;
-    if (inAir) {
+    if (inAir && this.hands) {
+      // In goal with the hands in use (R1): nothing steers the spin - a dive keeps
+      // flying and turning as it was (user: "if you're diving and then switch to
+      // arms you're still diving"). Back on L1 it carries on from the spin you have.
+      this.airSpin = null;
+    } else if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
         // Tuck: like a real flip, curl up - right stick forward (chin in,
