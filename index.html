@@ -22,8 +22,9 @@
     #status .setting b { font-weight: 800; font-size: 13.5px; }
     #status .key { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
                    background: rgba(255,255,255,0.14); white-space: nowrap; }
-    /* the scramble's scoreboard clock (user: "super prominent in the middle... scoreboard style... dramatic"): 89:00 -> 90:00 */
-    #sclock { position: fixed; top: 50px; left: 50%; transform: translateX(-50%); pointer-events: none;
+    /* the scramble's scoreboard clock (user: "super prominent... scoreboard style... dramatic"): 89:00 -> 90:00,
+       top right where there's room (in the middle it sat under the MOVE badge - user) */
+    #sclock { position: fixed; top: 12px; right: 12px; pointer-events: none;
               display: flex; align-items: stretch; border-radius: 10px; overflow: hidden;
               box-shadow: 0 4px 18px rgba(0,0,0,0.55); font-family: 'Consolas', 'Courier New', monospace; }
     #sclock.off { display: none; }
@@ -37,7 +38,20 @@
     @keyframes sclockPulse { 0%, 100% { text-shadow: 0 0 0 rgba(255,59,59,0); } 50% { text-shadow: 0 0 18px rgba(255,59,59,0.9); transform: scale(1.0); } }
     #sclock .side { background: rgba(8,10,14,0.92); color: #cfd6df; font: 700 11px system-ui, sans-serif; padding: 0 12px 0 0;
                     display: flex; flex-direction: column; justify-content: center; letter-spacing: 0.06em; }
-    #sclock .side b { color: #fff; font-size: 15px; }    /* first-time players: pointed at the warm-up (the tutorial) */
+    #sclock .side b { color: #fff; font-size: 15px; }
+    /* (a narrow window: smaller, so it clears the status card on the left) */
+    @media (max-width: 980px) {
+      #sclock .time { font-size: 34px; padding: 0 12px; }
+      #sclock .tag { font-size: 10px; padding: 0 7px; } #sclock .tag b { font-size: 16px; }
+      #sclock .side { font-size: 9px; padding-right: 8px; } #sclock .side b { font-size: 12px; }
+    }
+    /* (the small browser pane: it has to fit in the ~190 px right of the status card) */
+    @media (max-width: 620px) {
+      #sclock { top: 8px; right: 8px; border-radius: 8px; }
+      #sclock .time { font-size: 26px; padding: 2px 7px; min-width: 0; }
+      #sclock .tag { font-size: 8px; padding: 0 5px; letter-spacing: 0.06em; } #sclock .tag b { font-size: 14px; }
+      #sclock .side { font-size: 8px; padding-right: 6px; } #sclock #sclockState { display: none; }
+    }    /* first-time players: pointed at the warm-up (the tutorial) */
     .newhere { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #ffd23a; color: #111; font-size: 11px; font-weight: 900; letter-spacing: 0.06em; vertical-align: middle; animation: newPulse 1.6s ease-in-out infinite; }
     .newhere.off { display: none; }
     @keyframes newPulse { 50% { box-shadow: 0 0 12px rgba(255,210,58,0.9); } }
@@ -252,7 +266,7 @@
     <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">up to ★★★ a level · pick any level you've unlocked</small></div>
     <div class="opt" data-opt="2">SUDDEN DEATH<small id="menuSudden">every level in order, one go each - miss and you're out</small></div>
     <div class="opt" data-opt="3">PRACTICE<small>endless random balls · play each out as long as you like · ↓ ball at your feet</small></div>
-    <div class="opt" data-opt="4">SCRAMBLE<small id="menuScramble">a minute in the box - your attackers keep putting it in · set a record</small></div>
+    <div class="opt" data-opt="4">GOALMOUTH SCRAMBLE<small id="menuScramble">a minute in the box - your attackers keep putting it in · set a record</small></div>
     <div class="opt" data-opt="5">MY REPLAYS<small id="menuReplays">D-pad ↑ saves the last go as a replay</small></div>
     <div class="opt" data-opt="6">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
     <div class="opt" data-opt="7">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
@@ -317,7 +331,7 @@
         <p><b>Levels</b> □ play again · ○ next level · ←→ previous / next level · ↑ save replay</p>
         <p><b>Sudden death</b> ○ next level · □ start again from level 1 (any time; X too once you're out) · ↑ save replay</p>
         <p><b>Practice</b> endless random balls (crosses, volleys, rolled passes, drop balls, sometimes a defender) - a go never ends by itself, play it out as long as you like · ○ / → next ball · □ this ball again · ← the one before · ↓ ball at your feet (free play: it comes back after a goal or when it's far away) · ↑ save replay</p>
-        <p><b>Scramble</b> the last minute, 89:00 to the whistle at 90:00, in the box against the keeper and two defenders (one hunts you and the ball, the fair-haired one guards the goal line and clears anything loose); whenever the ball is dead (in, out, cleared, stopped) whichever of your five attackers is nearest puts another one in near you, sometimes out ahead of your run · best scores per difficulty on RECORDS &amp; STATS · □ restart · ↑ save replay</p>
+        <p><b>Goalmouth scramble</b> the last minute, 89:00 to the whistle at 90:00, in the box against the keeper and two defenders (one hunts you and the ball, the fair-haired one guards the goal line and clears anything loose); whenever the ball is dead (in, out, cleared, stopped) whichever of your five attackers is nearest puts another one in near you, sometimes out ahead of your run · best scores per difficulty on RECORDS &amp; STATS · □ restart · ↑ save replay</p>
         <p><b>Warm-up</b> → skip · ← start again · ↑ back one</p>
         <h3>REPLAYS</h3>
         <p>X play / pause · ←→ skip (hold = scrub, paused = small steps) · ↑↓ speed · △ camera (incl. a free camera on the sticks) · □ make a video · R1 rename</p>

@@ -409,7 +409,7 @@ function startScramble() {
   wingers.show(true); wingers.reset();
   { const c = wingers.men[scramble.crosser].home; ball.place(c.x * 0.97, BALL_R, c.z); sv.skip = 2; }
   newSequence(); seqWaiting = true;
-  if (!simulating) showToast('SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
+  if (!simulating) showToast('GOALMOUTH SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
 }
 // the next ball: aimed near where you are now, its flight line shown straight
 // away (user: 'the line appear earlier... more time to react') - the crosser's
@@ -930,7 +930,7 @@ function saveLastReplay() {
     .catch((e) => { console.warn('replay not saved', e); showToast("Couldn't save it", 'the browser refused to store it'); });
 }
 const seqTitle = () => inLevels() ? `Level ${levelNo()}: ${deliveries.situation.name}${gameMode === 'sudden' ? ' (sudden death)' : ''}`
-  : gameMode === 'scramble' ? 'Scramble'
+  : gameMode === 'scramble' ? 'Goalmouth scramble'
   : gameMode === 'practice' ? `Practice ${practice.n + 1}: ${deliveries.situation.desc}`
   : deliveries.attempt ? `Free play: ${deliveries.situation.name}` : 'Free play';
 function seqResult() {
@@ -1394,7 +1394,7 @@ function drawRecords() {
   }).join('') + `<div class="opt${recordSel === RECORDS.length ? ' sel' : ''}">🏆 Achievements <b>${ach.count} / ${ACHIEVEMENTS.length}</b><small>X to see them all</small></div>`
     + `<div class="opt none" style="opacity:0.8">Level stars <b style="color:#ffd23a">★ ${totalStars()} / ${SITUATIONS.length * 3}</b><small>up to ★★★ on each level</small></div>`
     + `<div class="opt none" style="opacity:0.8">Sudden death <b style="color:#ffd23a">${DIFFICULTIES.map((d, i) => `${d.name[0]} ${progress.sudden[i] || 0}`).join(' · ')}</b><small>most levels scored in a row - Easy · Medium · Hard</small></div>`
-    + `<div class="opt none" style="opacity:0.8">Scramble <b style="color:#ffd23a">${DIFFICULTIES.map((d, i) => `${d.name[0]} ${progress.scramble?.[i] || 0}`).join(' · ')}</b><small>most goals in one ${SCRAMBLE_TIME} s scramble - Easy · Medium · Hard</small></div>`;
+    + `<div class="opt none" style="opacity:0.8">Goalmouth scramble <b style="color:#ffd23a">${DIFFICULTIES.map((d, i) => `${d.name[0]} ${progress.scramble?.[i] || 0}`).join(' · ')}</b><small>most goals in one ${SCRAMBLE_TIME} s scramble - Easy · Medium · Hard</small></div>`;
   const row = (k, v) => `<div class="r"><span>${k}</span><b>${v}</b></div>`;
   const mins = Math.round(S.seconds / 60);
   let html = '<h3>ALL TIME</h3>'
@@ -1415,7 +1415,7 @@ function drawHud(s, dt) {
   setText(goalsEl, `${goals}`);
   drawScrambleClock();
   if (gameMode === 'scramble') {
-    setText(deliveryEl, `Scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
+    setText(deliveryEl, `Goalmouth scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);

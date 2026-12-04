@@ -83,7 +83,7 @@ export function scrambleBall(p, v, ci, r) {
   // ...and never further from you than you can get to in time
   const reach = Math.max(0.6, (T - 0.4) * 3.4), ox = tx - p.x, oz = tz - p.z, ol = Math.hypot(ox, oz);
   if (ol > reach) { tx = p.x + ox / ol * reach; tz = p.z + oz / ol * reach; }
-  const sit = { name: 'Scramble', scramble: true, desc, kind, crosser: ci, start, target: { x: tx, y, z: tz }, T, window: 99, player: { x: p.x, z: p.z } };
+  const sit = { name: 'Scramble', title: 'Goalmouth scramble', scramble: true, desc, kind, crosser: ci, start, target: { x: tx, y, z: tz }, T, window: 99, player: { x: p.x, z: p.z } };
   if (ground) sit.ground = true;
   return sit;
 }

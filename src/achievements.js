@@ -19,8 +19,8 @@ export const ACHIEVEMENTS = [
   { key: 'skinned', name: 'Skinned him', desc: 'Take a touch: score after a touch past the defender (he never touches it)' },
   { key: 'hardLevel', name: 'No stabilisers', desc: 'Score a level on Hard' },
   { key: 'hardHatTrick', name: 'Proper footballer', desc: 'Sudden death on Hard: score three levels in a row' },
-  { key: 'scramble5', name: 'Poacher', desc: 'Scramble: score five in one minute' },
-  { key: 'scramble10', name: 'Fox in the box', desc: 'Scramble: score ten in one minute' },
+  { key: 'scramble5', name: 'Poacher', desc: 'Goalmouth scramble: score five in one minute' },
+  { key: 'scramble10', name: 'Fox in the box', desc: 'Goalmouth scramble: score ten in one minute' },
   // how you scored
   { key: 'header', name: 'Head first', desc: 'Score a header' },
   { key: 'volley', name: 'Sweet volley', desc: 'Score a volley (foot, ball in the air, no bounce)' },
