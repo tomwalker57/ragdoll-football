@@ -2,8 +2,9 @@
 // environment so I can test it"): how the keeper's arms and legs answer the pad.
 // Called by BodyController.step (controller.keeperMode) after the normal pose.
 //
-//  (user: arms are the DEFAULT in goal - no button; R1 held = move, L1 = lean / dive)
-//  HANDS: left stick = left arm, right stick = right arm. Centred = READY (elbows
+//  (user: R1 = hands, like R1 = legs outfield; no button = move, L1 = lean / dive.
+//   For a while the arms were the default with R1 = move - the user went back.)
+//  HANDS (R1): left stick = left arm, right stick = right arm. Centred = READY (elbows
 //    bent, gloves up in front of the chest); a push reaches the arm straight out
 //    from there the way the stick points, as you see it - up = over your head, out
 //    = out to that side, down = down by your leg, across = round in front of you -
@@ -13,7 +14,7 @@
 //    catching shape). A catch needs BOTH squeezed with the ball between the gloves
 //    (keepersandbox.js). Letting go of a firmly squeezed one = a punch: the elbow
 //    snaps straight.
-//  R1 (move) or L1 held: L2 / R2 = a leg block - that leg goes out low and bent to stop a ball
+//  No R1 (MOVE or L1): L2 / R2 = a leg block - that leg goes out low and bent to stop a ball
 //    going past it; both = the star (legs and arms spread wide, for a 1 v 1).
 import * as THREE from 'three';
 import { STANCE } from './ragdoll.js';

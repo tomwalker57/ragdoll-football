@@ -244,6 +244,10 @@ function gloveHand(k) {
   g.add(mesh(limb(0.042, 0.046, 0.0, 0.07), accent));                        // cuff / strap
   const palm = mesh(new THREE.SphereGeometry(0.06, 14, 10), glove, 0, -0.045, 0);
   palm.scale.set(1.15, 1.15, 0.6); g.add(palm);
+  // the dark latex catching face on the palm side (-Z), so you can see which way they face
+  const latex = mesh(new THREE.SphereGeometry(0.052, 14, 10), mat(0x2b2b2b, 0.9), 0, -0.05, -0.017);
+  latex.scale.set(1.1, 1.2, 0.45); g.add(latex);
+  g.userData.wrist = true;   // (Ragdoll.syncMeshes turns it palm-forward in goal)
   for (let i = 0; i < 4; i++) {
     const f = mesh(new THREE.CapsuleGeometry(0.017, 0.06, 4, 8), glove, -0.042 + i * 0.028, -0.12, 0);
     g.add(f);

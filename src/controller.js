@@ -404,35 +404,35 @@ export class BodyController {
   step(s, dt, assistLevel) {
     const P = this.player;
     const p = P.pose;
-    // (keeper sandbox, see keeperplayer.js) In goal the ARMS are the default (user:
-    // "basically every shot involves arms, but not all involve movement"): no button =
-    // HANDS - the sticks are your arms, L2 / R2 your elbows, he stands. R1 held = MOVE
-    // (run / face as usual) and L2 / R2 = leg blocks, both = the star. L1 = BODY as
-    // usual (lean, dive), L2 / R2 leg blocks; L1 beats R1.
+    // (keeper sandbox, see keeperplayer.js) In goal R1 = HANDS, like R1 = LEGS
+    // outfield (user: "nice having a similar mechanism for goalie and outfield"): the
+    // sticks are your arms, L2 / R2 your elbows. No button = MOVE, L1 = BODY (lean,
+    // dive); without R1, L2 / R2 = leg blocks, both = the star. R1 beats L1.
     this.hands = null; this.legBlock = null;
     if (this.keeperMode) {
-      const moveHeld = s.legs && !s.body;
-      // Letting go of L1 mid-dive = your arms, and the dive carries on: L1 stays on
-      // underneath (`keeperBodyHeld`) with the lean you held frozen (`keeperLean`)
-      // until you're back on your feet - dropping into MOVE braked a dive (a
-      // crocodile spring 0.9–2.4 m instead of ~4), and a lean back to zero stood him
-      // up out of it on landing.
+      const handsHeld = s.legs;
+      // The dive carries on: L1 held when R1 comes on (or let go mid-dive) stays on
+      // underneath (`keeperBodyHeld`) with the lean you held frozen (`keeperLean`) -
+      // while R1 is held, or until you're back on your feet. Dropping out of BODY
+      // braked a dive (a crocodile spring 0.9–2.4 m instead of ~4), and a lean back
+      // to zero stood him up out of it on landing.
       const diving = P.airborne || this.jumpTimer > 0 || this.inJump || this.fallSpring || this.dive || P.headHeight < KEEPER_UPRIGHT_HEAD;
       let latched = false;
-      if (!s.body && !moveHeld && this.keeperBodyHeld && diving) { s = { ...s, body: true }; latched = true; }
-      else if (s.body) this.keeperLean = { lx: s.lx, ly: s.ly, rx: s.rx, ry: s.ry };
-      else this.keeperLean = null;
+      if (this.keeperBodyHeld && (s.body ? handsHeld : diving)) { s = { ...s, body: true }; latched = true; }
+      else if (s.body && !handsHeld) this.keeperLean = { lx: s.lx, ly: s.ly, rx: s.rx, ry: s.ry };
+      else if (!s.body) this.keeperLean = null;
       this.keeperBodyHeld = s.body;
-      if (!moveHeld && (!s.body || latched)) {
+      const lean = latched ? this.keeperLean ?? {} : {};
+      if (handsHeld) {
         const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
         const toBody = (x, y) => [ch * x - sh * y, sh * x + ch * y];
         const [lx, ly] = toBody(s.lx, s.ly), [rx, ry] = toBody(s.rx, s.ry);
         this.hands = { lx, ly, rx, ry, l2: s.l2, r2: s.r2 };
-        const lean = latched ? this.keeperLean ?? {} : {};
-        s = { ...s, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 };
+        s = { ...s, legs: false, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 };
       } else {
         this.legBlock = { L: s.l2, R: s.r2 };
-        s = { ...s, legs: false, l2: 0, r2: 0 };   // (R1 = MOVE here, not LEGS)
+        s = latched ? { ...s, lx: lean.lx ?? 0, ly: lean.ly ?? 0, rx: lean.rx ?? 0, ry: lean.ry ?? 0, l2: 0, r2: 0 }
+          : { ...s, l2: 0, r2: 0 };
       }
     }
     // (set again by manualLeg this step; a leg that wasn't moved by hand last

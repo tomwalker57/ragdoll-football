@@ -412,7 +412,7 @@ function startKeeper() {
   keeperBox.difficulty = settings.difficulty;
   keeperBox.setup(0);
   camSnap = true;
-  if (!simulating) showToast('KEEPER SANDBOX', 'Sticks = arms · L2 / R2 = elbows, both round the ball = catch, let go = punch · R1 = move (+ L2 / R2 = leg block, both = star) · L1 lean + X = dive', 4500);
+  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms · L2 / R2 = elbows, both round the ball = catch, let go = punch · no R1: L2 / R2 = leg block, both = star · L1 lean + X = dive', 4500);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null;
@@ -1306,7 +1306,8 @@ function physicsStep(s) {
   const cueLeg = Math.max(s.l2 ?? 0, s.r2 ?? 0) > 0.1 ? ((s.r2 ?? 0) >= (s.l2 ?? 0) ? 'R' : 'L') : null;
   cueState = deliveries.updateCue(cueLeg ? controller.strikePlan(cueLeg) : null, camera);
   // replays: 60 frames a second of game time, and save a goal a moment after it
-  if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }  // the keeper got a hand to a shot: a save, unless it still goes in shortly
+  if (!simulating && ++recStep % 2 === 0) { player.syncMeshes(); ball.sync(); recorder.capture(); }
+  // the keeper got a hand to a shot: a save, unless it still goes in shortly
   if (keeper.justTouched) { keeper.justTouched = false; if (keeper.shotOnTarget && goalCooldown === 0) pendingSave = 0.8; }
   if (pendingSave > 0 && (pendingSave -= STEP) <= 0) {
     keeper.saves++;

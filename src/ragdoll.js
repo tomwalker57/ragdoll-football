@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import { ATTRIBUTES } from './attributes.js';
 import { playerParts } from './looks.js';
+// scratch for palmsForward
+const THREE_ = { n: new THREE.Vector3(), u: new THREE.Vector3(), f: new THREE.Vector3(), x: new THREE.Vector3(),
+  y: new THREE.Vector3(), z: new THREE.Vector3(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), qi: new THREE.Quaternion() };
 
 // Collision groups: (memberships << 16) | filter
 // Ragdoll parts are in group 2 and only collide with group 1 (world, ball),
@@ -299,6 +302,7 @@ export class Ragdoll {
   setArmFrame(on) {
     if (!!this.armFrame === !!on) return;
     this.armFrame = !!on; this.armQuat = null; this.armVel = null; this.jointVel = null;
+    if (!on) this.resetWrists();
     if (!on) for (const side of ['L', 'R']) {
       const j = this.joints['shoulder' + side].joint;
       j.setLocalFrame1(j.anchor1(), { x: 0, y: 0, z: 0, w: 1 });
@@ -540,6 +544,34 @@ export class Ragdoll {
       const r = p.body.rotation();
       p.mesh.position.set(t.x, t.y, t.z);
       p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    }
+    if (this.armFrame) this.palmsForward();
+  }
+
+  // In goal the gloves face palms forward, ready to catch (user) - a visual wrist,
+  // the physics has none (the glove collider is a ball). Palm (the glove's -Z) =
+  // his chest's forward; fingers (-Y) = along the forearm as far as that allows, so
+  // with the forearm pointing forward the wrist bends back and the fingers point up.
+  palmsForward() {
+    const T = THREE_, torso = this.parts.torso.mesh.quaternion;
+    const n = T.n.set(0, 0, -1).applyQuaternion(torso), up = T.u.set(0, 1, 0).applyQuaternion(torso);
+    for (const side of ['L', 'R']) {
+      const la = this.parts['lowerArm' + side].mesh;
+      const hand = la.children.find(c => c.userData.wrist);
+      if (!hand) continue;
+      const f = T.f.set(0, -1, 0).applyQuaternion(la.quaternion);
+      f.addScaledVector(n, -f.dot(n)).addScaledVector(up, 0.05).normalize();
+      const x = T.x.crossVectors(f, n).normalize();
+      f.crossVectors(n, x);   // (exactly square to the palm)
+      T.m.makeBasis(x, T.y.copy(f).negate(), T.z.copy(n).negate());
+      T.q.setFromRotationMatrix(T.m).premultiply(T.qi.copy(la.quaternion).invert());
+      hand.quaternion.slerp(T.q, 0.35);
+    }
+  }
+  resetWrists() {
+    for (const side of ['L', 'R']) {
+      const hand = this.parts['lowerArm' + side].mesh.children.find(c => c.userData.wrist);
+      if (hand) hand.quaternion.identity();
     }
   }
 
