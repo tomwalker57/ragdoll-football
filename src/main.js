@@ -757,14 +757,14 @@ function goalStats() {
   if (stats.s.streak >= 5) earn('streak5');
   if (broken.length) earn('record');
   if (!broken.length) return;
-  recordSave = { broken, start: clipStart, t: REPLAY_AFTER, title: seqTitle(), sub };
+  recordSave = { broken, start: clipStart, floor: seqFloor, t: REPLAY_AFTER, title: seqTitle(), sub };
   const b0 = broken[0];
   setTimeout(() => showToast(`NEW RECORD! ${b0.rec.name}`, b0.rec.fmt(b0.value) + (broken.length > 1 ? ` + ${broken.length - 1} more` : '') + ' · Options → RECORDS'), 1300);
 }
 // (a moment after the goal: cut the clip and keep it with each record it broke)
 function saveRecordReplays() {
   const r = recordSave; recordSave = null;
-  const clip = makeClip(r.start, recorder.count);
+  const clip = makeClip(r.start, recorder.count, r.floor ?? -1);
   if (!clip) return;
   for (const { rec, value } of r.broken) {
     const meta = { ...clip.meta, id: Date.now(), title: `${rec.name}: ${rec.fmt(value)}`, sub: [r.title, r.sub].filter(Boolean).join(' · '), record: rec.key };
@@ -772,9 +772,10 @@ function saveRecordReplays() {
   }
 }
 // frames start..end (recorder counts) + the lead-in, as a stand-alone clip
-function makeClip(start, end) {
+function makeClip(start, end, floor = -1) {
   const back = recorder.count - end;
-  const frames = Math.min(REPLAY_MAX * REPLAY_FPS, end - start + REPLAY_LEAD * REPLAY_FPS, recorder.n - back);
+  const lead = floor >= 0 ? Math.max(0, Math.min(REPLAY_LEAD * REPLAY_FPS, start - floor)) : REPLAY_LEAD * REPLAY_FPS;
+  const frames = Math.min(REPLAY_MAX * REPLAY_FPS, end - start + lead, recorder.n - back);
   if (start < 0 || end - start < REPLAY_FPS || frames < REPLAY_FPS) return null;
   const clip = recorder.clip(frames + back);
   const data = clip.data.subarray(0, (clip.frames - back) * recorder.stride).slice();
@@ -861,7 +862,7 @@ function instantWait(s, dt) {
 }
 function startInstant() {
   const end = Math.min(recorder.count, instant.goalAt + INSTANT_AFTER * REPLAY_FPS);
-  const clip = makeClip(instant.start, end);
+  const clip = makeClip(instant.start, end, seqFloor);
   if (!clip) { instant = null; return; }
   instant.goalF = clip.meta.frames - 1 - (end - instant.goalAt);   // the goal's frame in the clip
   const rp = new ReplayPlayer({ meta: { ...clip.meta, title: 'INSTANT REPLAY' }, data: clip.data }, replayObjects, camera);
@@ -913,9 +914,10 @@ function saveLastReplay() {
   // your feet: you mean the go before. Once a ball is played in it's this one)
   const fresh = seqWaiting || (seqFeet && recorder.count - clipStart < REPLAY_FRESH * REPLAY_FPS);
   const start = fresh ? prevClip.start : clipStart, end = fresh ? prevClip.end : recorder.count;
+  const floor = fresh ? prevClip.floor ?? -1 : seqFloor;
   if (start === savedClip) { showToast('Already saved', 'Options → REPLAYS to watch it'); return; }
   // (the previous sequence: leave off what came after it)
-  const clip = makeClip(start, end);
+  const clip = makeClip(start, end, floor);
   if (!clip) { showToast('Nothing to save yet', 'play a ball in first'); return; }
   const seq = fresh ? prevClip : { title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
   const meta = {
@@ -940,11 +942,14 @@ function seqResult() {
 // a new sequence starts: remember the one that just ended
 function newSequence() {
   // (only a go that happened - not a wait for the ball cut short by ← again)
-  if (!seqWaiting) prevClip = { start: clipStart, end: recorder.count, title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
-  clipStart = recorder.count; lastResult = ''; shotMax = 0; shotFrom = 0; wideOoh = false;
+  if (!seqWaiting) prevClip = { start: clipStart, floor: seqFloor, end: recorder.count, title: seqTitle(), result: seqResult(), speed: shotMax, from: shotFrom };
+  clipStart = recorder.count; seqFloor = recorder.count; lastResult = ''; shotMax = 0; shotFrom = 0; wideOoh = false;
   seqWaiting = true; seqFeet = false;
 }
 let seqWaiting = false, seqFeet = false;
+// (user: replays always had a bit of the end of the go before) the lead-in before
+// the ball is played in never reaches back past the reset that started this go
+let seqFloor = 0;
 const REPLAY_FRESH = 2;     // s: a sequence younger than this saves the one before
 let prevClip = { start: -1, end: -1 }, savedClip = -1, lastResult = '';
 let keptCount = 0;
@@ -1853,7 +1858,7 @@ window.game = {
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
-    get listed() { return replayList; } },
+    get listed() { return replayList; }, makeClip, get seq() { return { clipStart, seqFloor, count: recorder.count }; } },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {

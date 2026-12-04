@@ -129,6 +129,12 @@ export class Player {
   steer(s, dt) {
     if (this.view !== 3) return;
     const f = this.free;
+    // (user: it turned slowly on its own) a resting stick that sits a little off
+    // centre got past the game's small dead zone and kept turning it: a bigger,
+    // round one here - an unattended camera has to stay exactly still
+    const dzs = (x, y) => { const m = Math.hypot(x, y); if (m < FREE_DEAD) return [0, 0]; const k = (m - FREE_DEAD) / (1 - FREE_DEAD) / m; return [x * k, y * k]; };
+    const [lx, ly] = dzs(s.lx, s.ly), [rx, ry] = dzs(s.rx, s.ry);
+    s = { lx, ly, rx, ry };
     f.yaw -= (s.rx + 0.6 * s.lx) * FREE_TURN * dt;
     f.pitch = clampN(f.pitch + s.ry * FREE_TURN * 0.6 * dt, -0.1, 1.3);
     f.dist = clampN(f.dist * Math.exp(s.ly * FREE_ZOOM * dt), FREE_MIN, FREE_MAX);
@@ -182,6 +188,7 @@ const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const FREE_TURN = 1.8;              // rad/s at full stick
 const FREE_ZOOM = 1.2;              // distance x e^(this) per second at full stick
 const FREE_MIN = 1.5, FREE_MAX = 25; // m
+const FREE_DEAD = 0.25;             // stick: under this (round) the free camera doesn't move
 export const VIEW_NAMES = ['your camera', 'TV camera', 'behind the goal', 'free camera'];
 
 // ---------- video export ----------
