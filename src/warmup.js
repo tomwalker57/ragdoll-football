@@ -112,14 +112,14 @@ export const STEPS = [
     ball: 'Header', speed: 0.25, check(v, c) { return c.touchPart() === 'head'; } },
   // (the timing ring and the volley were two steps - user: "so similar, get rid of
   // one and have a neat 20")
-  { part: 'BALL WORK', layer: 'legs', title: 'Volley', coach: 'You\'re in the right spot. Leg out, and let go when the ring on the ball turns green.',
-    how: 'Hold R1, push the left stick left (leg out to the side), squeeze L2. White ring = in reach, shrinking. Let go as it turns green.',
+  { part: 'BALL WORK', layer: 'legs', title: 'Volley', coach: 'You\'re in the right spot. Leg out, and let go as the ring closes onto the ball.',
+    how: 'Hold R1, push the left stick left (leg out to the side), squeeze L2. A white ring = in reach: it shrinks onto the ball - let go the moment it closes (green = in time).',
     ball: 'Side volley', at: { x: 1.2, z: -6 }, speed: 0.25, check(v, c) {
       const held = Math.max(c.raw?.l2 ?? 0, c.raw?.r2 ?? 0) > 0.1;
       if (held) v.cue = c.cue();
       else if (v.was && v.cue) {   // just let go: how did it look a step ago?
         const q = v.cue;
-        v.msg = !q.reach ? 'Out of reach - push the leg out towards the ball' : q.now ? 'Spot on!' : q.left > q.open ? `Early by ${(q.left - q.open).toFixed(2)} s - wait for green` : 'A touch late';
+        v.msg = !q.reach ? 'Out of reach - push the leg out towards the ball' : q.now ? 'Spot on!' : q.left > q.open ? `Early by ${(q.left - q.open).toFixed(2)} s - wait for the ring to close` : 'A touch late';
         v.msgT = 2.5; v.cue = null;
       }
       v.was = held;

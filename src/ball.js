@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GROUP_WORLD } from './ragdoll.js';
 
+const SOFT_CCD = 0.3;   // m: predictive contact distance (Rapier soft CCD)
 export const BALL_R = 0.11;          // m (size 5 ball, ~22 cm across)
 const BALL_MASS = 0.43;              // kg
 export const BALL_DRAG = 0.12;       // linear damping (a bit of air resistance)
@@ -19,6 +20,10 @@ export class Ball {
         .setLinearDamping(AIR_DRAG)
         .setAngularDamping(SPIN_DRAG)
         .setCcdEnabled(true)        // a 25 m/s strike must never pass through it
+        // (...and contacts made a little BEFORE they touch: a foot moving ~0.2 m a step
+        // (25 m/s at 120 Hz) got its contact a step late, already through the ball, and
+        // only nudged it - roughly half of all well-timed ground kicks; user: 'he misses it so often')
+        .setSoftCcdPrediction(SOFT_CCD)
         .setCanSleep(false),
     );
     this.collider = world.createCollider(

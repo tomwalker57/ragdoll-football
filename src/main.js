@@ -142,7 +142,9 @@ function checkGoal(dt) {
     const at = deliveries.attempt;
     if (at?.scored) return;
     // (a delivery that drifts in without touching you doesn't count)
-    if (at && !at.touched) { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
+    // (not in the scramble - user: 'any goal should be a goal there'; its balls are
+    // picked so they don't go in on their own, see prepareScrambleBall)
+    if (at && !at.touched && gameMode !== 'scramble') { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
     // (levels 18+: it only counts done the level's way - no letting it bounce and walking it in)
     const must = at && deliveries.situation.must, mustWhy = must ? starMiss(must, starGoal(at)) : '';
@@ -258,6 +260,17 @@ const levelNo = () => (gameMode === 'sudden' ? sudden.level : progress.level);
 let levelSel = 0;          // the LEVELS page: the highlighted level
 const WARMUP_KEY = 'ragdollFootball.warmupDone';
 let menuSel = localStorage.getItem(WARMUP_KEY) ? 1 : 0;   // new players start on the WARM-UP
+// (user: 'mention somewhere that the warm-up is the tutorial so people who have
+// never played know to start here'): a NEW? START HERE badge on it until it's been
+// done, and a one-off nudge if a new player goes straight into a game
+let warmDone = !!localStorage.getItem(WARMUP_KEY), nudged = false;
+const newHereEl = document.getElementById('newHere');
+newHereEl.classList.toggle('off', warmDone);
+function firstTimeNudge() {
+  if (warmDone || nudged || simulating) return;
+  nudged = true;
+  setTimeout(() => showToast('First time?', 'the WARM-UP is the tutorial - Options -> WARM-UP teaches every move', 4500), 2600);
+}
 let levelResult = null;    // levels: { scored, title, sub } once an attempt is over
 let resultIn = -1;
 let resultAfterInstant = false;   // (an instant replay held the result back: show it the moment the replay ends)
@@ -334,17 +347,20 @@ function playLevel(n, toast = true) {
 }
 function startLevel(n) {
   gameMode = 'levels';
+  firstTimeNudge();
   n = Math.max(1, Math.min(SITUATIONS.length, n));
   progress.level = n; saveProgress();
   playLevel(n);
 }
 function startSudden() {
   gameMode = 'sudden';
+  firstTimeNudge();
   sudden = { level: 1, over: false };
   playLevel(1);
 }
 function startPractice() {
   gameMode = 'practice';
+  firstTimeNudge();
   levelResult = null;
   practice = { base: (Math.random() * 1e9) >>> 0, n: 0, scored: 0, played: 0, feet: false };
   applyDifficulty(); ball.mesh.visible = true;
@@ -374,6 +390,7 @@ function practiceStep(dt) {
 let scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: -1, over: false };
 function startScramble() {
   gameMode = 'scramble';
+  firstTimeNudge();
   levelResult = null; deliveries.custom = null;
   applyDifficulty(); ball.mesh.visible = true;
   if (instant?.rp) endInstant(); else instant = null;
@@ -398,12 +415,35 @@ function startScramble() {
 function prepareScrambleBall() {
   const sc = scramble;
   const pp = player.pelvisPos;
-  const sit = scrambleBall({ x: pp.x, z: pp.z }, sc.vel, sc.crosser, sc.r);
-  deliveries.custom = sit;
+  // (user: 'make some effort to make crosses not go in automatically'): a ball
+  // whose flight - bounces and roll included - would go in untouched is picked again
+  let sit;
+  for (let i = 0; i < 12; i++) {
+    sit = scrambleBall({ x: pp.x, z: pp.z }, sc.vel, sc.crosser, sc.r);
+    deliveries.custom = sit;
+    deliveries.preview();
+    if (!pathGoesIn(deliveries.path)) break;
+  }
   deliveries.clear(); deliveries.attempt = null;
   holdBall();
   deliveries.preview();
   sc.prepared = true; sc.ranUp = false;
+}
+// would this predicted flight ({t, x, y, z} points) end up in the goal by itself?
+// (the line stops after a couple of bounces - from there it rolls on, slowing)
+function pathGoesIn(path) {
+  const inGoal = (p) => p.z < GOAL_Z - BALL_R && p.z > GOAL_Z - 2 && Math.abs(p.x) < GOAL_HALF_W && p.y < GOAL_H;
+  if (!path?.length) return false;
+  if (path.some(inGoal)) return true;
+  const a = path[path.length - 2], b = path[path.length - 1];
+  if (!a) return false;
+  const dt = Math.max(1e-3, b.t - a.t), vx = (b.x - a.x) / dt, vz = (b.z - a.z) / dt, k = 0.19;
+  for (let t = 0.1; t < 8; t += 0.1) {
+    const e = (1 - Math.exp(-k * t)) / k, p = { x: b.x + vx * e, y: BALL_R, z: b.z + vz * e };
+    if (inGoal(p)) return true;
+    if (p.z < GOAL_Z - 2 || Math.abs(p.x) > 30) break;
+  }
+  return false;
 }
 // who's next, as soon as the last ball's dead (the camera turns to him at once)
 // (user: "whichever attacker the ball is nearest to could be the one to cross it in next")
@@ -772,6 +812,7 @@ function drawWarmup() {
   if (gameMode !== 'warmup') return;
   if (warm.finished) {
     if (!localStorage.getItem(WARMUP_KEY)) localStorage.setItem(WARMUP_KEY, '1');
+    warmDone = true; newHereEl.classList.add('off');
     earn('warmup');
     setText(warmPartEl, `WARM-UP · ${STEPS.length} / ${STEPS.length}`); setText(warmTitleEl, 'Warmed up!');
     setText(warmCoachEl, "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
@@ -1180,7 +1221,7 @@ function trackKicks() {
 function physicsStep(s) {
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
-  keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched);
+  keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched) && gameMode !== 'scramble';   // (scramble: he deals with anything)
   keeper.step(STEP);
   const dat = deliveries.attempt;
   const dl = deliveries.live;   // (he reads the pass until it arrives, then goes for the ball itself)

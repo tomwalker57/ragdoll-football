@@ -37,7 +37,11 @@
     @keyframes sclockPulse { 0%, 100% { text-shadow: 0 0 0 rgba(255,59,59,0); } 50% { text-shadow: 0 0 18px rgba(255,59,59,0.9); transform: scale(1.0); } }
     #sclock .side { background: rgba(8,10,14,0.92); color: #cfd6df; font: 700 11px system-ui, sans-serif; padding: 0 12px 0 0;
                     display: flex; flex-direction: column; justify-content: center; letter-spacing: 0.06em; }
-    #sclock .side b { color: #fff; font-size: 15px; }    #toast {
+    #sclock .side b { color: #fff; font-size: 15px; }    /* first-time players: pointed at the warm-up (the tutorial) */
+    .newhere { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #ffd23a; color: #111; font-size: 11px; font-weight: 900; letter-spacing: 0.06em; vertical-align: middle; animation: newPulse 1.6s ease-in-out infinite; }
+    .newhere.off { display: none; }
+    @keyframes newPulse { 50% { box-shadow: 0 0 12px rgba(255,210,58,0.9); } }
+    #toast {
       position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%);
       color: #fff; font-size: 30px; font-weight: 800; text-align: center;
       background: rgba(10,14,20,0.75); padding: 14px 26px; border-radius: 14px;
@@ -244,7 +248,7 @@
   </div>
   <div id="menu" class="panel">
     <h1>RAGDOLL FOOTBALL</h1>
-    <div class="opt sel" data-opt="0">WARM-UP<small>training: learn the moves, step by step</small></div>
+    <div class="opt sel" data-opt="0">WARM-UP <span id="newHere" class="newhere">NEW? START HERE</span><small>the tutorial: learn the moves step by step on the training ground</small></div>
     <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">up to ★★★ a level · pick any level you've unlocked</small></div>
     <div class="opt" data-opt="2">SUDDEN DEATH<small id="menuSudden">every level in order, one go each - miss and you're out</small></div>
     <div class="opt" data-opt="3">PRACTICE<small>endless random balls · play each out as long as you like · ↓ ball at your feet</small></div>
@@ -324,7 +328,7 @@
         <p>Levels: score for ★, then go back for ★★ and ★★★ - each level says what it wants (a header, feet off the grass, a volley before it bounces, a hard shot…). Options → LEVELS lists them all.</p>
         <p>From level 16 there's a <b>defender</b> (red). He gets between the ball and the goal, closes you down and sticks a leg out (or slides) at shots: hit it hard and wide of him, or take a touch to the side and shoot before he gets back across. Hang on to the ball near him and he'll slide in or kick it away - and he'll knock you over. He wins a cross you let reach him.</p>
         <p>Levels 21–25 are the hard ones: high crosses, further out, the defender right on you - and they only count done properly (a header / volley before it bounces). Anything else is <b>No goal</b>.</p>
-        <p>Easy / Medium difficulty draw the ball's flight and slow time as it arrives. Hold a kick trigger and a <b>ring</b> appears on the flight where your kick would meet the ball: let go as it shrinks onto the ball and turns <b>green</b>. Red = out of reach from where you are - move or set your leg.</p>
+        <p>Easy / Medium difficulty draw the ball's flight and slow time as it arrives. Hold a kick trigger and a <b>ring</b> appears on the flight where your kick would meet the ball: it shrinks onto the ball - let go the moment it <b>closes</b> (it's <b>green</b> while you're in time; don't wait to see green and react, that's too late for a volley). Red = out of reach from where you are - move or set your leg.</p>
       </div>
     </div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ scroll · ○ back</div>

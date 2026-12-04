@@ -201,10 +201,10 @@ const GHOST_NEAR = 0.25;     // m: the arrival spot is fully green when part of 
 const GHOST_FAR = 1.2;       // ...and plain yellow from this far
 const CUE_AHEAD = 1.5;      // s of the flight the release cue looks along
 const CUE_REACH = 0.4;      // m: the ball passing this close to where the kick's foot will be = in reach
-const CUE_REACT = 0.2;      // real s: a thumb lets go about this long after it sees green... (0.12 left no time to see it and react - user)
+const CUE_REACT = 0.02;     // real s: green opens this much (× time scale) before the window, a moment to see it
 const CUE_BEFORE = 0.012;   // ...green opens that + this (game s) before the best moment...
 const CUE_AFTER = 0.006;    // ...and stays green until this long after it
-const CUE_SHRINK = 6;       // ring size per s still to wait (1 = on the ball)
+const CUE_SHRINK = 2.5;     // ring size per REAL s still to wait (1 = closed onto the ball = let go)
 const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.Color(0x3cff6a);
 
 // Launch velocity that reaches `dp` after T seconds with linear damping k:
@@ -429,7 +429,9 @@ export class Deliveries {
     for (const p of this.path) {
       if (p.t < d.t) continue;
       if (p.t > d.t + CUE_AHEAD) break;
-      const dist = Math.hypot(p.x - plan.point.x, p.y - plan.point.y, p.z - plan.point.z);
+      // (where the foot will be: carried on by your run until then)
+      const ahead = p.t - d.t, v = plan.vel ?? { x: 0, z: 0 };
+      const dist = Math.hypot(p.x - plan.point.x - v.x * ahead, (p.y - plan.point.y) * (plan.yScale ?? 1), p.z - plan.point.z - v.z * ahead);
       if (!best || dist < best.dist) best = { ...p, dist };
     }
     if (!best) return null;
@@ -440,19 +442,27 @@ export class Deliveries {
     // the connecting window is only ~0.03 s of game time. Green now opens your
     // reaction time early (CUE_REACT real s = that × time scale in game s) and
     // stays a moment past the best moment.)
-    const open = CUE_REACT * (plan.ts ?? 1) + CUE_BEFORE;
-    if (reach && left < -CUE_AFTER) return { left, reach, open };   // (too late now - nothing to show)
+    // (user, later: "letting go after the green, what feels too late, but still
+    // swinging too early"): waiting to SEE green and then reacting can't hit a
+    // ~0.015 s volley window - reactions vary by more than that. Now it's about
+    // anticipation: the ring closes onto the ball exactly at the moment to let go
+    // (shrinking at the same real-time pace whatever the slow-mo), and green is
+    // only the window that really connects (plan.before / after: measured - a
+    // ground kick's aim gives it ~0.05 s either side, a volley ~0.01).
+    const ts = Math.max(0.05, plan.ts ?? 1);
+    const open = (plan.before ?? CUE_BEFORE) + CUE_REACT * ts, after = plan.after ?? CUE_AFTER;
+    if (reach && left < -after) return { left, reach, open };   // (too late now - nothing to show)
     this.cue.position.set(best.x, best.y, best.z);
     this.cueDot.position.copy(this.cue.position);
     if (camera) this.cue.quaternion.copy(camera.quaternion);
-    const now = reach && left <= open && left >= -CUE_AFTER;
-    const s = reach ? 1 + Math.max(0, left - open) * CUE_SHRINK : 1.2;
+    const now = reach && left <= open && left >= -after;
+    const s = reach ? 1 + Math.max(0, left) / ts * CUE_SHRINK : 1.2;
     this.cue.scale.set(s, s, s);
     this.cueMat.color.set(!reach ? 0xff5050 : now ? 0x3cff6a : 0xffffff);
     this.cueMat.opacity = now ? 1 : reach ? 0.85 : 0.55;
     this.cue.visible = true;
-    this.cueDot.visible = now;
-    this.cueDot.material.color.set(0x3cff6a);
+    this.cueDot.visible = reach;   // (the dot: the ball's spot the ring closes onto)
+    this.cueDot.material.color.set(now ? 0x3cff6a : 0xffffff);
     return { left, reach, now, open };
   }
 

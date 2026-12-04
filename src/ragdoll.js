@@ -98,7 +98,8 @@ export class Ragdoll {
       .setLinearDamping(0.05)
       .setAngularDamping(0.6)
       .setCanSleep(false)
-      .setCcdEnabled(!!shape.ccd); // fast parts (feet, shins, head) mustn't pass through the ball
+      .setCcdEnabled(!!shape.ccd) // fast parts (feet, shins, head) mustn't pass through the ball
+      .setSoftCcdPrediction(shape.ccd ? 0.3 : 0); // (and get their contacts with it a step early - see ball.js)
     const body = world.createRigidBody(desc);
 
     let cdesc, geom;

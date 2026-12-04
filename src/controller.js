@@ -167,7 +167,10 @@ const SWING_KICK_TIME = 0.4;   // s a swing-through (MOVE) kick lasts
 const SWING_KNEE_DELAY = 0.09;
 const SWING_BACKSWING = 0.6;// rad the thigh draws back at full charge (easy-mode kicks) // s the thigh drives through before the knee whips straight
 const SWING_HIP_BOOST = 3.0; // hip strength multiplier driving the thigh through (x power)
-const KICK_REACH = 1.2;          // m: easy-mode kicks aim at a ball up to this far ahead
+const KICK_AIM_LEAD = 0.085;     // s: easy-mode kicks aim at where the ball will be this long after the release (~when the foot gets there)
+const BALL_R_C = 0.11;
+const KICK_AIM_LAT = 1.5;        // easy-mode kick aim: sideways reach gain (see kickAim)
+const KICK_REACH = 1.2;         // m: easy-mode kicks aim at a ball up to this far ahead
 const KICK_FOLLOW_THROUGH = 1.0;  // rad of swing past the ball (so the leg is still accelerating at contact)
 const KICK_SWING_HIPZ = -0.02;// MOVE kicks: the foot swings through under the hip, towards the middle
 const KICK_DIR_ASSIST = 0.85;
@@ -2101,7 +2104,11 @@ export class BodyController {
   kickAim(leg, power = 1) {
     const ball = this.ball;
     if (!ball) return null;
-    const { fwd, lat, y } = this.ballFromHip(leg);
+    // (where the ball WILL be when the foot gets there, ~KICK_AIM_LEAD s on - it used
+    // to aim at where the ball was at the release: a ball rolling across at 5 m/s
+    // had moved ~0.4 m by then, so only one moment in ~0.025 s connected, user:
+    // "he misses it so often when you try to kick a moving ball")
+    const { fwd, lat, y } = this.ballFromHip(leg, KICK_AIM_LEAD);
     if (fwd < -0.1 || fwd > KICK_REACH || Math.abs(lat) > 0.6 || y > 0.7) return null;
     // With a kick direction (right stick while moving, a = angle from straight
     // ahead, + = right) the foot sweeps across the ball towards it instead of
@@ -2109,16 +2116,21 @@ export class BodyController {
     const a = this.slowKick ? 0 : clamp(this.kickDirA ?? 0, -KICK_LEG_DIR_MAX, KICK_LEG_DIR_MAX);
     return {
       x: clamp(Math.atan2(fwd, 0.85) + KICK_FOLLOW_THROUGH * (0.6 + 0.4 * power) * Math.max(0.2, Math.cos(a)), 0.4, 1.8),
-      z: clamp(Math.atan2(lat, 0.85) + KICK_SWEEP * Math.sin(a), -0.8, 0.8), // + = foot to the right (either leg)
+      // (× KICK_AIM_LAT: with the thigh swinging through, the hip's sideways angle
+      // put the foot only ~60% as far across as the plain geometry says - balls
+      // rolling in from the kicking side were missed on the inside)
+      z: clamp(Math.atan2(lat * KICK_AIM_LAT, 0.85) + KICK_SWEEP * Math.sin(a), -0.8, 0.8), // + = foot to the right (either leg)
     };
   }
 
   // Where the ball is from this leg's hip: fwd (m ahead along the facing),
   // lat (m to the right), y (height), closing (m/s the gap is shrinking)
-  ballFromHip(leg) {
+  // (ahead: s - where the ball will be then, relative to where your hip will be)
+  ballFromHip(leg, ahead = 0) {
     const P = this.player, h = this.heading;
     const hip = P.parts['thigh' + leg].body.translation(); // ~ the hip joint
-    const b = this.ball.pos, bv = this.ball.vel, pv = P.parts.pelvis.body.linvel();
+    const b0 = this.ball.pos, bv = this.ball.vel, pv = P.parts.pelvis.body.linvel();
+    const b = ahead ? { x: b0.x + (bv.x - pv.x) * ahead, y: Math.max(BALL_R_C, b0.y + bv.y * ahead - 4.9 * ahead * ahead), z: b0.z + (bv.z - pv.z) * ahead } : b0;
     const dx = b.x - hip.x, dz = b.z - hip.z;
     const fx = -Math.sin(h), fz = -Math.cos(h);
     return {
@@ -2509,8 +2521,14 @@ export class BodyController {
     const th = P.parts['thigh' + leg].body.translation(), h = this.heading;
     const F = { x: -Math.sin(h), z: -Math.cos(h) }, R = { x: Math.cos(h), z: -Math.sin(h) };
     let lead, fwd, out, down;
+    let yScale = 1, before, after;
     if (this.layer === 'walk' && !P.airborne) {
-      lead = 0.085; fwd = 0.15; out = 0; down = 0.55;
+      // (MOVE kicks aim at the ball - kickAim - so the foot goes where it is: the
+      // ring looks for the ball passing through the strike zone in front of the
+      // hip, low, a little ahead; height matters less, the aim lifts the foot)
+      // (measured, ball rolled across / at him / jogging / chasing: releases connect
+      // from ~0.06 s before to ~0.09 s after 0.085 - centred on 0.07, green ±0.05)
+      lead = 0.07; fwd = 0.35; out = 0; down = th.y - 0.15; yScale = 0.5; before = 0.05; after = 0.055;
     } else {
       const hip = P.pose['hip' + leg], x0 = hip.x, o0 = sgn * hip.z;
       const side = clamp((o0 - 0.35) / 0.5, 0, 1);
@@ -2525,7 +2543,10 @@ export class BodyController {
     // (measured: the best release is ~CUE_EARLY before this estimate. The ring
     // allows for your reaction itself - deliveries.updateCue, `ts` below)
     lead = Math.max(0, lead + CUE_EARLY);
-    return { lead, ts: this.timeScale ?? 1, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
+    // (vel: you're moving - by the time the foot strikes it's further on; user: "if
+    // your body and momentum shifts... the circle's position and timing might have to shift")
+    const pv = P.parts.pelvis.body.linvel();
+    return { lead, before, after, ts: this.timeScale ?? 1, yScale, vel: { x: pv.x, y: 0, z: pv.z }, point: { x: th.x + F.x * fwd + R.x * sgn * out, y: th.y - down, z: th.z + F.z * fwd + R.z * sgn * out } };
   }
 
   // a kick being struck, through its whole sweep (user: scissor / flying volleys
