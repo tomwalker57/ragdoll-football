@@ -11,7 +11,7 @@ import { Deliveries, SITUATIONS, OLD_LEVEL_ORDER } from './deliveries.js';
 import { practiceSituation } from './practice.js';
 import { scrambleBall, scrambleDefenders, pickCrosser, ballOut, rng, Wingers, SCRAMBLE_TIME, WINGER_WINDUP } from './scramble.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
-import { Defender } from './defender.js';
+import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT } from './looks.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
@@ -57,6 +57,8 @@ window.addEventListener('resize', () => {
 
 // ---------- physics world ----------
 const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+// (the defenders' contact hook only runs when the world is stepped with an event queue)
+const stepEvents = new RAPIER.EventQueue(true);
 world.timestep = STEP;
 
 function fixedBox(hx, hy, hz, x, y, z, restitution = 0.5) {
@@ -1231,11 +1233,13 @@ function physicsStep(s) {
   wingers.step(STEP);
   const hear = !simulating && sound.ready;
   if (hear) soundBefore();
-  world.step();
+  world.step(stepEvents, defenderHooks);   // (defenders vs you: found, not solved - defender.pushPlayer)
+  stepEvents.clear();
   if (hear) soundAfter();
   // (the defender blocked / won it: the result panel says so, and it costs a star where a level asks)
   if (defender.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
   if (defender2.afterStep() && hear && ball.speed > 2) sound.body(ball.speed);
+  defender.pushPlayer(player); defender2.pushPlayer(player);   // (you and them: equal weights, equal and opposite)
   const dwon = defender.won || defender2.won;
   if (dat && dwon && !dat.defended) { dat.defended = dwon; if (counting()) stats.bump('defended'); }
   controller.postStep(); // (air kicks: keep the trunk steady)

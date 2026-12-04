@@ -26,6 +26,35 @@ import { keeperBody, kitLeg, defenderArm, DEFENDER_KIT } from './looks.js';
 // ball AND your ragdoll - he's kinematic, so running / sliding into you shoves you over.
 // (+ member 4 to tell him apart; filter: world + ragdoll)
 const GROUP_DEFENDER = ((0x0001 | 0x0004) << 16) | 0x0003;
+// (user: "my hits should hurt them as much as their hits hurt me - momentum and
+// weight") the physics solver only pushes him against the world / ball (a kinematic
+// body is infinitely heavy: he flattened you and never budged). Against your ragdoll
+// the contacts are still found, and pushPlayer() swaps momentum as between two
+// bodies of the same weight: equal and opposite.
+// (solver groups were ignored for this pair in this Rapier build - the contacts
+// still pushed you as before - so a contact-pair hook does it: main.js steps the
+// world with `defenderHooks` and an event queue, or the hook never runs)
+const NO_SOLVE = new Set();   // collider handles of every defender
+export const defenderHooks = {
+  filterContactPair(c1, c2) {
+    const a = NO_SOLVE.has(c1), b = NO_SOLVE.has(c2);
+    if (a === b) return 1;   // (him and the world / ball / each other: as normal)
+    const other = a ? c2 : c1;
+    return defenderHooks.isPlayer?.(other) ? 0 : 1;   // you: contacts found, not solved
+  },
+  filterIntersectionPair() { return true; },
+  isPlayer: null,
+};
+const KNOCK_E = 0.2;         // how much you bounce off each other
+const KNOCK_PUSH = 8;        // 1/s: overlapping bodies are pushed apart at depth × this...
+const KNOCK_PUSH_MAX = 1.5;  // ...m/s at most
+// how much of your weight is behind a hit with each part (a shoulder charge has
+// the whole body behind it, a flicking boot very little)
+const KNOCK_SHARE = { torso: 0.7, pelvis: 0.7, head: 0.35, thigh: 0.35, shin: 0.2, foot: 0.15, arm: 0.1 };
+const KNOCK_STUMBLE = 0.8;   // m/s knocked (walking into each other isn't one): he stumbles (no control, leaning away)...
+const KNOCK_FALL = 2.0;      // ...this hard: he goes down (on his backside, then up)
+const KNOCK_DOWN_T = 0.6;    // s lying there after a knock-down (then SLIDE_UP)
+const KNOCK_FADE = Math.exp(-1 / (120 * 0.15));   // per step: knocks add up over ~0.15 s
 const G = 9.81;
 const STAND_Y = 0.97;        // torso capsule centre standing (boots on the grass)
 const TORSO_HALF = 0.45, TORSO_R = 0.21, HEAD_UP = 0.85, HEAD_R = 0.12;
@@ -92,7 +121,7 @@ export class Defender {
   constructor(RAPIER, world, scene, ball, goal, kit = DEFENDER_KIT) {
     this.R = RAPIER; this.world = world; this.ball = ball; this.goal = goal;
     const kin = () => world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -20, 0));
-    const col = (desc, body) => world.createCollider(desc.setCollisionGroups(GROUP_DEFENDER).setRestitution(0.3).setFriction(0.6), body);
+    const col = (desc, body) => world.createCollider(desc.setCollisionGroups(GROUP_DEFENDER).setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS).setRestitution(0.3).setFriction(0.6), body);
     this.torso = kin();
     col(RAPIER.ColliderDesc.capsule(TORSO_HALF, TORSO_R), this.torso);
     col(RAPIER.ColliderDesc.ball(HEAD_R).setTranslation(0, HEAD_UP, 0), this.torso);
@@ -102,7 +131,7 @@ export class Defender {
     for (const a of this.arms) col(RAPIER.ColliderDesc.capsule(ARM_HALF, ARM_R), a);
     this.bodies = [this.torso, ...this.legs, ...this.arms];
     this.handles = new Set();
-    for (const b of this.bodies) for (let i = 0; i < b.numColliders(); i++) this.handles.add(b.collider(i).handle);
+    for (const b of this.bodies) for (let i = 0; i < b.numColliders(); i++) { this.handles.add(b.collider(i).handle); NO_SOLVE.add(b.collider(i).handle); }
 
     // looks: body (no legs), legs (origin at the hip) and arms - separate
     // objects so a replay records the legs going out to block
@@ -377,19 +406,21 @@ export class Defender {
     s.yaw += clamp(dy, -20 * dt, 20 * dt);
     s.spread = Math.max(0, s.spread - dt * 4);
     // the sliding boot gets a slowish ball on the grass: his
-    if (sl.t < SLIDE_GO + SLIDE_DOWN && s.cool <= 0 && b.y < 0.5 && this.ball.speed < 9) {
+    const down = sl.down ?? SLIDE_DOWN;
+    if (!sl.knocked && sl.t < SLIDE_GO + down && s.cool <= 0 && b.y < 0.5 && this.ball.speed < 9) {
       const toe = this.legEnds?.[1]?.foot;
       if (toe && Math.hypot(b.x - toe.x, b.z - toe.z) < SLIDE_TOE_R) this.clear('tackled');
     }
-    if (sl.t > SLIDE_GO + SLIDE_DOWN + SLIDE_UP) { s.slide = null; s.slideCool = SLIDE_COOL; }
+    if (sl.t > SLIDE_GO + down + SLIDE_UP) { s.slide = null; s.slideCool = SLIDE_COOL; }
   }
   // how far down he is in a slide (0 standing - 1 on the grass)
   slideAmt() {
     const sl = this.s.slide;
     if (!sl) return 0;
     if (sl.t < 0.12) return sl.t / 0.12;
-    if (sl.t < SLIDE_GO + SLIDE_DOWN) return 1;
-    return clamp(1 - (sl.t - SLIDE_GO - SLIDE_DOWN) / SLIDE_UP, 0, 1);
+    const down = sl.down ?? SLIDE_DOWN;
+    if (sl.t < SLIDE_GO + down) return 1;
+    return clamp(1 - (sl.t - SLIDE_GO - down) / SLIDE_UP, 0, 1);
   }
 
   // (user: "could kick the ball away himself") a tackle is a kick: the leg nearer
@@ -448,6 +479,84 @@ export class Defender {
     }
     this.touching = hit;
     return hit;
+  }
+
+  // you and him (after world.step): momentum swapped as between two bodies of the
+  // same weight (his = your whole body's), equal and opposite - the part of you that
+  // hit him gets the impulse (the joints share it out), he's knocked by the same
+  // impulse: a stumble, or down on his backside if it's hard enough
+  pushPlayer(player) {
+    if (!player) return;
+    if (!defenderHooks.isPlayer) {
+      const mine = new Set(Object.values(player.parts).map((p) => p.collider.handle));
+      defenderHooks.isPlayer = (h) => mine.has(h);
+    }
+    if (!this.on) return;
+    const M = player.totalMass, s = this.s;
+    let kx = 0, kz = 0;
+    const hits = [];
+    for (const [name, p] of Object.entries(player.parts)) {
+      const key = Object.keys(KNOCK_SHARE).find((k) => name.toLowerCase().includes(k));
+      const share = KNOCK_SHARE[key] ?? 0.2;
+      this.world.contactPairsWith(p.collider, (other) => {
+        if (!this.handles.has(other.handle)) return;
+        this.world.contactPair(p.collider, other, (m) => {
+          const nc = m.numContacts();
+          if (!nc) return;
+          let dist = Infinity;
+          for (let i = 0; i < nc; i++) dist = Math.min(dist, m.contactDist(i));
+          if (dist > 0.005) return;
+          const db = other.parent(), pb = p.body;
+          const pp = pb.translation(), dp = db.translation();
+          let n = m.normal();
+          // (pointing from him to you, whichever way round Rapier gave it)
+          if ((pp.x - dp.x) * n.x + (pp.y - dp.y) * n.y + (pp.z - dp.z) * n.z < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+          // (knocked down, his limbs flop about - their animation speed isn't a hit:
+          // the legs going up feet first swiped you over)
+          const vp = pb.linvel(), vd = s.slide?.knocked ? { x: 0, y: 0, z: 0 } : db.linvel();
+          const vrel = (vp.x - vd.x) * n.x + (vp.y - vd.y) * n.y + (vp.z - vd.z) * n.z;   // < 0: coming together
+          hits.push({ pb, share, n, dist, vrel });
+        });
+      });
+    }
+    // ONE exchange per step for the whole collision (each part taking its own full
+    // hit added up to far more than your momentum - you stopped dead): the part with
+    // the most weight behind it decides it, the impulse is shared by the parts touching
+    if (hits.length) {
+      // (a part still coming together counts first)
+      const score = (x) => x.share - (x.vrel < 0 ? 0 : 1);
+      const h = hits.reduce((a, b) => (score(b) > score(a) || (score(b) === score(a) && b.vrel < a.vrel) ? b : a));
+      const dist = Math.min(...hits.map((x) => x.dist));
+      let after = h.vrel < 0 ? -KNOCK_E * h.vrel : h.vrel;
+      after = Math.max(after, Math.min(-dist * KNOCK_PUSH, KNOCK_PUSH_MAX));
+      const dv = after - h.vrel;
+      if (dv > 0) {
+        const mEff = Math.max(h.pb.mass(), h.share * M);
+        const j = dv / (1 / mEff + 1 / M), n = h.n;
+        const bodies = [...new Set(hits.map((x) => x.pb))], mt = bodies.reduce((a, b) => a + b.mass(), 0);
+        for (const b of bodies) { const f = j * b.mass() / mt; b.applyImpulse({ x: n.x * f, y: n.y * f, z: n.z * f }, true); }
+        kx = -n.x * j / M; kz = -n.z * j / M;
+        if (this.debug) this.debug.push({ share: h.share, vrel: +h.vrel.toFixed(2), dist: +dist.toFixed(3), j: +j.toFixed(1), n: [n.x, n.y, n.z].map((v) => +v.toFixed(2)), nb: bodies.length });
+      }
+    }
+    // (a hit is shared out over a few steps and parts: add it up over ~0.15 s)
+    s.knockSum = s.knockSum ? { x: s.knockSum.x * KNOCK_FADE, z: s.knockSum.z * KNOCK_FADE } : { x: 0, z: 0 };
+    if (Math.hypot(kx, kz) < 1e-4) return;
+    if (s.slide && !s.slide.knocked) return;   // (sliding in, he carries on through you)
+    s.vx += kx; s.vz += kz;
+    s.knockSum.x += kx; s.knockSum.z += kz;
+    kx = s.knockSum.x; kz = s.knockSum.z;
+    const k = Math.hypot(kx, kz);
+    if (k > KNOCK_FALL && s.y <= 0.05 && !s.slide) {
+      // down: skids back the way he was knocked, facing you, on his backside
+      s.slide = { t: 0, dx: kx / k, dz: kz / k, v: Math.min(k * 0.7, 3), yaw: Math.atan2(-kx, -kz), knocked: true, down: KNOCK_DOWN_T };
+      s.lungeT = 0; s.lunge = 0; s.shift = 0; s.kick = null; s.bump = 0;
+      this.knocked = (this.knocked ?? 0) + 1;
+    } else if (k > KNOCK_STUMBLE) {
+      s.bump = Math.max(s.bump, BUMP_TIME * Math.min(1.5, k / 1.2));
+      s.bumpDir = { x: kx / k, z: kz / k };
+      s.lungeT = 0;
+    }
   }
 
   headPos() {
