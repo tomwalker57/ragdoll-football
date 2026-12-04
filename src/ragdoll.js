@@ -136,6 +136,16 @@ export class Ragdoll {
 
   // Swap the plain collider-shaped meshes for the shaped body parts in looks.js
   // (same body frames, so the physics is untouched)
+  // change kit later (keeper sandbox): the parts keep their own top-level groups -
+  // replays record those - only what's inside them is swapped
+  setOutfit(groups) {
+    for (const [name, grp] of Object.entries(groups)) {
+      const p = this.parts[name];
+      if (!p) continue;
+      p.mesh.clear();
+      for (const c of [...grp.children]) p.mesh.add(c);
+    }
+  }
   dress(groups) {
     for (const [name, grp] of Object.entries(groups)) {
       const p = this.parts[name];

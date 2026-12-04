@@ -215,7 +215,8 @@ export function playerParts(k = PLAYER_KIT) {
     P['foot' + s] = boot(k.boots, k.bootAccent);
     // upper arm (shoulder +0.12, elbow -0.14): deltoid in the sleeve, biceps, elbow
     const ua = new THREE.Group();
-    ua.add(mesh(limb(0.034, 0.046, -0.15, 0.1, 0.006, 0.55), skin));
+    // (a keeper's kit, k.glove: long sleeves and gloves)
+    ua.add(mesh(limb(0.034, 0.046, -0.15, 0.1, 0.006, 0.55), k.glove ? shirt : skin));
     ua.add(mesh(limb(0.055, 0.062, -0.01, 0.15), shirt));
     const delt = mesh(new THREE.SphereGeometry(0.062, 14, 12), shirt, 0, 0.1, 0);
     delt.scale.set(1, 1.1, 1); ua.add(delt);
@@ -225,14 +226,31 @@ export function playerParts(k = PLAYER_KIT) {
     P['upperArm' + s] = ua;
     // forearm (elbow +0.135) + wrist + hand
     const la = new THREE.Group();
-    la.add(mesh(limb(0.024, 0.038, -0.12, 0.14, 0.006, 0.7), skin));
-    la.add(mesh(new THREE.SphereGeometry(0.031, 12, 10), skin, 0, 0.135, 0));     // elbow
-    const hand = handGroup(skin); hand.position.y = -0.155;
+    la.add(mesh(limb(0.024, 0.038, -0.12, 0.14, 0.006, 0.7), k.glove ? shirt : skin));
+    la.add(mesh(new THREE.SphereGeometry(0.031, 12, 10), k.glove ? shirt : skin, 0, 0.135, 0));     // elbow
+    const hand = k.glove ? gloveHand(k) : handGroup(skin); hand.position.y = -0.155;
     if (s === 'L') hand.scale.x = -1; // (thumb on the inside)
     la.add(hand);
     P['lowerArm' + s] = la;
   }
   return P;
+}
+
+// you in goal (keeper sandbox): your own keeper kit - not the AI keeper's colours
+export const MY_KEEPER_KIT = { shirt: 0xff8a1f, trim: 0x1d1d1d, shorts: 0x1d1d1d, socks: 0xff8a1f, boots: 0x1b1b1b, bootAccent: 0xff8a1f, skin: 0xe0ac69, hair: 0x3a2618, glove: 0xf4f4f4, gloveAccent: 0x2fbf5a, number: 1 };
+// a goalkeeper's glove on the ragdoll's forearm (hand end at the group's origin, fingers down -Y)
+function gloveHand(k) {
+  const g = new THREE.Group(), glove = mat(k.glove, 0.45), accent = mat(k.gloveAccent, 0.5);
+  g.add(mesh(limb(0.042, 0.046, 0.0, 0.07), accent));                        // cuff / strap
+  const palm = mesh(new THREE.SphereGeometry(0.06, 14, 10), glove, 0, -0.045, 0);
+  palm.scale.set(1.15, 1.15, 0.6); g.add(palm);
+  for (let i = 0; i < 4; i++) {
+    const f = mesh(new THREE.CapsuleGeometry(0.017, 0.06, 4, 8), glove, -0.042 + i * 0.028, -0.12, 0);
+    g.add(f);
+  }
+  const thumb = mesh(new THREE.CapsuleGeometry(0.018, 0.045, 4, 8), glove, 0.07, -0.05, 0.02);
+  thumb.rotation.z = 0.7; g.add(thumb);
+  return g;
 }
 
 // ---------- the goalkeeper (kinematic, see keeper.js) ----------

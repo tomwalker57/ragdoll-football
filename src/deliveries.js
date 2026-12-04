@@ -209,12 +209,12 @@ const GHOST_FAR_COLOR = new THREE.Color(0xffd23a), GHOST_NEAR_COLOR = new THREE.
 
 // Launch velocity that reaches `dp` after T seconds with linear damping k:
 // d = v0 (1 - e^-kT)/k sideways; vertically with gravity added.
-function launchVelocity(dp, T) {
+export function launchVelocity(dp, T) {
   const k = BALL_DRAG, f = (1 - Math.exp(-k * T)) / k;
   return { x: dp.x / f, y: (dp.y + (G * T) / k) / f - G / k, z: dp.z / f };
 }
 // A ball rolled along the grass (it slows a bit faster than in the air)
-function rollVelocity(dp, T) {
+export function rollVelocity(dp, T) {
   const f = (1 - Math.exp(-ROLL_DRAG * T)) / ROLL_DRAG;
   return { x: dp.x / f, y: 0, z: dp.z / f };
 }
@@ -225,7 +225,7 @@ function posAt(d, t) {
   return { x: d.p0.x + d.v0.x * e, y: BALL_R, z: d.p0.z + d.v0.z * e };
 }
 // Ball position t seconds after launch (same model)
-function flightPos(p0, v0, t) {
+export function flightPos(p0, v0, t) {
   const k = BALL_DRAG, e = (1 - Math.exp(-k * t)) / k;
   return {
     x: p0.x + v0.x * e,

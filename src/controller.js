@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { STANCE } from './ragdoll.js';
 import { ATTRIBUTES as A } from './attributes.js';
+import { keeperLimbs } from './keeperplayer.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -375,6 +376,7 @@ export class BodyController {
   }
 
   reset() {
+    this.keeperHands = null;   // (keeper sandbox: glove / punch state)
     this.crouch = 0;
     this.jumpTimer = 0;
     this.takeoffSpin = null; this.releaseVel = null;
@@ -401,6 +403,21 @@ export class BodyController {
   step(s, dt, assistLevel) {
     const P = this.player;
     const p = P.pose;
+    // (keeper sandbox, see keeperplayer.js: R1 = HANDS - the sticks are your arms and
+    // L2 / R2 your gloves, he stands; without R1 L2 / R2 are leg blocks, not kicks)
+    this.hands = null; this.legBlock = null;
+    if (this.keeperMode) {
+      if (s.legs && !s.body) {
+        const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+        const toBody = (x, y) => [ch * x - sh * y, sh * x + ch * y];
+        const [lx, ly] = toBody(s.lx, s.ly), [rx, ry] = toBody(s.rx, s.ry);
+        this.hands = { lx, ly, rx, ry, l2: s.l2, r2: s.r2 };
+        s = { ...s, legs: false, lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0 };
+      } else {
+        this.legBlock = { L: s.l2, R: s.r2 };
+        s = { ...s, l2: 0, r2: 0 };
+      }
+    }
     // (set again by manualLeg this step; a leg that wasn't moved by hand last
     // step starts from a centred stick - R1 pressed with the stick already
     // pushed out read as "not moving": held back by the hold damping, no
@@ -1818,6 +1835,8 @@ export class BodyController {
     p.shoulderR.z = lerp(p.shoulderR.z, spread, t);
     p.elbowL = lerp(p.elbowL, elbow, t);
     p.elbowR = lerp(p.elbowR, elbow, t);
+    // (keeper sandbox: hands, gloves, punches, leg blocks, the star)
+    if (this.keeperMode) keeperLimbs(this, p, t, dt, { airborne, busy: this.down || this.getUp > 0 || this.dive || this.slide || this.inJump });
 
     // ---------- balance assist ----------
     // The assist only ever helps you stay up; it never follows the sticks.

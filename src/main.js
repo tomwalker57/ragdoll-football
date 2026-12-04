@@ -12,7 +12,8 @@ import { practiceSituation } from './practice.js';
 import { scrambleBall, scrambleDefenders, pickCrosser, ballOut, rng, Wingers, SCRAMBLE_TIME, WINGER_WINDUP } from './scramble.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
-import { DEFENDER_KIT } from './looks.js';
+import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
+import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT } from './keepersandbox.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -138,6 +139,7 @@ function checkGoal(dt) {
   const b = ball.pos;
   if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
     goalCooldown = 3;
+    if (gameMode === 'keeper') { keeperBox.conceded(); return; }   // (you're in goal: that's one against you)
     pendingSave = 0; // (he touched it but it still went in)
     // (user: an achievement for scoring with a handball - it went in off your hand)
     if (handAgo < 3) { earn('handOfGod'); if (!simulating) setTimeout(() => showToast('HAND OF GOD!', "the referee didn't see a thing"), 900); }
@@ -248,7 +250,7 @@ const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
 let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'practice' | 'scramble' | ...
 const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
 const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
-const PLAY_MODES = ['warmup', 'levels', 'sudden', 'practice', 'scramble'];
+const PLAY_MODES = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'keeper'];
 const MENU_PAGES = ['menu', 'levelsel', 'settings', 'howto', 'records', 'achievements', 'replays'];   // (over a game: it's paused)
 const inPlay = () =>inLevels() || gameMode === 'practice' || gameMode === 'scramble';
 // PRACTICE (user: "endless deliveries one after another"): seeded random balls
@@ -387,8 +389,35 @@ function practiceStep(dt) {
   if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
   if (practice.feet) freePlayStep(dt);
 }
-// SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new
-// ball from a winger whenever the last one's dead - score as many as you can
+// KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
+// gloves, leg blocks and the star are in keeperplayer.js (controller.keeperMode)
+function keeperToLine() {
+  player.reset({ x: 0, z: GOAL_Z + KEEPER_SPOT, yaw: Math.PI }); controller.reset();
+  controller.heading = Math.PI; movement.momentum = 0; movement.amp = 0;
+}
+function startKeeper() {
+  gameMode = 'keeper';
+  if (instant?.rp) endInstant(); else instant = null;
+  newSequence();
+  deliveries.clear(); deliveries.custom = null; deliveries.attempt = null; launchIn = -1;
+  keeper.setLevel(0);
+  defender.setup(null); defender2.setup(null);
+  wingers.show(true); wingers.men.forEach((w, i) => { if (i) for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = false; });
+  controller.keeperMode = true;
+  player.setOutfit(playerParts(MY_KEEPER_KIT));
+  keeperBox.difficulty = settings.difficulty;
+  keeperBox.setup(0);
+  camSnap = true;
+  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms · L2 + R2 = catch, let go = punch · L1 lean + X = dive · L2 / R2 alone = leg block, both = star', 4500);
+}
+function stopKeeper() {
+  keeperBox.release(); keeperBox.s = null;
+  controller.keeperMode = false; controller.holding = false;
+  player.setOutfit(playerParts(PLAYER_KIT));
+  wingers.show(false);
+  applyDifficulty();
+}
+// SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new// ball from a winger whenever the last one's dead - score as many as you can
 let scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: -1, over: false };
 function startScramble() {
   gameMode = 'scramble';
@@ -659,6 +688,9 @@ let assistLevel = 1.0;
 const controller = new BodyController(player, movement);
 controller.ball = ball; // easy-mode kicks aim at it
 const hints = new Hints(player, controller);
+// KEEPER SANDBOX (keepersandbox.js, keeperplayer.js): you in goal - only on the dev server for now
+const keeperBox = new KeeperSandbox({ world, ball, player, controller, wingers, goal: { z: GOAL_Z, halfW: GOAL_HALF_W, h: GOAL_H },
+  toast: (a, b) => { if (!simulating) showToast(a, b, 2200); }, onShot: () => keeperToLine() });
 const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
 controller.isEasy = () => deliveries.easy; // (easy mode: R1 / L1 kick timing help)
 hints.deliveries = deliveries;
@@ -1272,6 +1304,7 @@ function physicsStep(s) {
   if (inLevels()) levelStep(STEP);
   else if (gameMode === 'practice') practiceStep(STEP);
   else if (gameMode === 'scramble') scrambleStep(STEP);
+  else if (gameMode === 'keeper') keeperBox.step(STEP);
   else if (gameMode === 'warmup') {
     if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
     warm.ctx.raw = s; warm.update(STEP);
@@ -1353,6 +1386,14 @@ function drawAchievements() {
 const menuSettingsEl = document.getElementById('menuSettings');
 const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
+// (the keeper sandbox: only on the dev server - the published game doesn't have it yet, user)
+if (import.meta.env.DEV) {
+  const rows = menuEl.querySelectorAll('.opt'), row = document.createElement('div');
+  row.className = 'opt'; row.dataset.opt = String(MENU.length);
+  row.innerHTML = 'KEEPER SANDBOX<small>in goal - hands, gloves, dives, blocks · only on your computer</small>';
+  rows[rows.length - 1].after(row);
+  MENU.push('keeper');
+}
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
 const [levelStar, levelT, levelS, levelRows, levelK] = levelEl.children;
@@ -1417,6 +1458,10 @@ function drawHud(s, dt) {
   if (gameMode === 'scramble') {
     setText(deliveryEl, `Goalmouth scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
     setText(deliveryKeyEl, '□ restart');
+  } else if (gameMode === 'keeper') {
+    const kt = keeperBox.tally;
+    setText(deliveryEl, `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · caught ${kt.catches}`);
+    setText(deliveryKeyEl, '□ again · ○ next · ↑ shots');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
     setText(deliveryKeyEl, practice.feet ? '○ next ball · □ last ball' : '□ again · ○ next · ↓ ball');
@@ -1661,11 +1706,13 @@ function frame() {
     if (s.pressed.confirm || s.pressed.cross) {
       sound.select();
       const opt = MENU[menuSel];
+      if (controller.keeperMode && opt !== 'keeper' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
       if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
       else if (opt === 'sudden') startSudden();
       else if (opt === 'practice') startPractice();
       else if (opt === 'scramble') startScramble();
+      else if (opt === 'keeper') startKeeper();
       else if (opt === 'replays') openReplays(); else if (opt === 'records') openRecords(); else { gameMode = 'settings'; settingsSel = 0; }
     }
     Object.assign(s, blankInput());
@@ -1737,6 +1784,12 @@ function frame() {
     if (s.pressed.ballFeet || s.pressed.dRight) playPractice(practice.n + 1);
     if (s.pressed.dLeft && practice.n > 0) playPractice(practice.n - 1);
     if (s.pressed.dDown) practiceFeet();                                          // ↓ ball at your feet (free play)
+  } else if (gameMode === 'keeper') {
+    // □ this shot again · ○ / → the next · ← the one before · ↑ kind of shot
+    if (s.pressed.dUp) { keeperBox.kind = (keeperBox.kind + 1) % KEEPER_KINDS.length; keeperBox.setup(keeperBox.n + 1); showToast(`Shots: ${KEEPER_KINDS[keeperBox.kind]}`, '↑ to change', 1500); }
+    if (s.pressed.cross) keeperBox.setup(keeperBox.n);
+    if (s.pressed.ballFeet || s.pressed.dRight) keeperBox.setup(keeperBox.n + 1);
+    if (s.pressed.dLeft && keeperBox.n > 0) keeperBox.setup(keeperBox.n - 1);
   }
   // Share: the controls panel (shown in the warm-up, hidden in levels / free
   // play unless you ask - user)
@@ -1800,6 +1853,7 @@ function frame() {
   if (camRedecide) { camAutoSide = null; camRedecide = false; }
   const want = fr
     ? { back: Math.min(CAM_BACK_MAX, 3.6 + 0.35 * fr.dist), up: Math.min(3.4, 1.9 + 0.1 * fr.dist), side: 1.2, look: 0.3, fov: 70 }
+    : gameMode === 'keeper' ? { back: 1.7, up: 1.95, side: 0, look: 0, fov: 72 }   // (inside the goal, under the bar: from behind the net it was all netting)
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };
   const snap = camSnap; camSnap = false;
   for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * (snap ? 1 : Math.min(1, dt * 2.5));
@@ -1819,7 +1873,9 @@ function frame() {
   }
   if (!fr) camAutoSide = null;
   camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * (snap ? 1 : Math.min(1, dt * 2));
-  camYawNow = camOrbit.yaw + camAuto;
+  // (in goal: the camera behind you, looking out - the sticks turn with it)
+  const inGoal = gameMode === 'keeper' || (MENU_PAGES.includes(gameMode) && lastMode === 'keeper');
+  camYawNow = camOrbit.yaw + camAuto + (inGoal ? Math.PI : 0);
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
     const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;
@@ -1854,7 +1910,7 @@ window.game = {
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
   progress, startLevel, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
-   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
+   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, keeperBox, startKeeper, stopKeeper, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
