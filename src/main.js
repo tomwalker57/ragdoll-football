@@ -412,7 +412,7 @@ function startKeeper() {
   keeperBox.difficulty = settings.difficulty;
   keeperBox.setup(0);
   camSnap = true;
-  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms · + L2 / R2 = elbows, both round the ball = catch, let go = punch · L1 lean + X = dive · L2 / R2 alone = leg block, both = star', 4500);
+  if (!simulating) showToast('KEEPER SANDBOX', 'Sticks = arms · L2 / R2 = elbows, both round the ball = catch, let go = punch · R1 = move (+ L2 / R2 = leg block, both = star) · L1 lean + X = dive', 4500);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null;
