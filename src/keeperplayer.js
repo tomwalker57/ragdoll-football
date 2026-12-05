@@ -82,7 +82,6 @@ const PUNCH_BOOST = 2.5;     // × on top of the stiffness while punching
 const BLOCK_OUT = 0.85, BLOCK_HIP = 0.15, BLOCK_KNEE = -1.05, BLOCK_STAND_KNEE = -0.45;
 const STAR_OUT = 0.6, STAR_ARMS = 1.5;
 const BLOCK_QUICK = 4, BLOCK_BOOST = 2.5;   // leg blocks: × the pose's follow rate (capped at straight there), × hip / knee strength
-const REACH_BEND = 0.6, REACH_BOOST = 3;    // in the air: chest bend (rad) at full right stick, × spine strength
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
@@ -155,7 +154,10 @@ export function keeperLimbs(c, p, t, dt, o) {
           pt.x -= near * ACROSS_SHORT * X * X;
           pt.z = Math.min(pt.z, -ACROSS_FRONT * across);
         }
-        pt.applyAxisAngle(UP, -tau);   // (into the torso's frame)
+        // (into the torso's frame. In the air - diving, he's on his side - the stick is
+        // "as you see it" from where he stood: up = up the screen, not over his head)
+        if (c.keeperAirArms) pt.applyAxisAngle(UP, c.heading).applyQuaternion(new THREE.Quaternion(tq.x, tq.y, tq.z, tq.w).invert());
+        else pt.applyAxisAngle(UP, -tau);
         const sh = st[leg].shift;
         const aim = pt.sub(V.set(sx * SHOULDER_AT.x + sh.x, SHOULDER_AT.y, sh.z)).normalize();
         want = ready.clone().lerp(aim, w).normalize();
@@ -222,14 +224,6 @@ export function keeperLimbs(c, p, t, dt, o) {
       sh.x = toward(sh.x, 0, k); sh.z = toward(sh.z, 0, k);
       if (Math.abs(sh.x) + Math.abs(sh.z) < 1e-4) { st[leg].shift = null; if (P.armShift) delete P.armShift[leg]; }
     }
-  }
-
-  // ---- in the air (or flying from a right-stick save): the right stick bends the chest that way, quickly ----
-  // (user: "a slight upper body reangle to reach a ball you're nearly at, a speedy one")
-  const r = c.keeperReach;
-  if (r && !h) {
-    p.spine.x = REACH_BEND * r.y; p.spine.z = REACH_BEND * -r.x;   // (signs measured: head goes the way you push)
-    P.jointBoost.spine = Math.max(P.jointBoost.spine ?? 1, REACH_BOOST);
   }
 
   // ---- leg blocks and the star (no R1, on the grass) ----
