@@ -396,7 +396,7 @@ function practiceStep(dt) {
 // follows, where it looks (m out from the line, height), fov, the net's opacity
 // (user: "a bit lower would be easier to judge" - was 4 m up, looking down at 0.6 m;
 // now just over the bar, which fades while it's in the way: BAR_FADE)
-const KEEPER_CAM = { back: 4.6, up: 2.6, side: 0.45, lookOut: 8, lookY: 1.1, fov: 64, net: 0.18 };
+const KEEPER_CAM = { back: 3.4, up: 2.5, side: 0.45, lookOut: 8, lookY: 1.1, fov: 64, net: 0.18 };
 const BAR_FADE = 0.3, BAR_FADE_NEAR = 0.25;   // crossbar opacity while in the way; m around it that counts
 let netFaded = false;
 // KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
@@ -418,7 +418,7 @@ function startKeeper() {
   keeperBox.difficulty = settings.difficulty;
   keeperBox.setup(0);
   camSnap = true;
-  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms (in the air: always) · L2 / R2 = elbows, both round the ball = catch · L1 + stick = drop · hold X + stick, let go = dive (stick up = higher) · no R1: L2 / R2 = leg block', 4500);
+  if (!simulating) showToast('KEEPER SANDBOX', 'R1 + sticks = arms (in the air: always) · L2 / R2 = elbows, both round the ball = catch · L1 + stick = lean (down = low) · + hold X, let go = dive (longer = further) · no R1: L2 / R2 = leg block', 4500);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null;
@@ -1889,8 +1889,7 @@ function frame() {
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };
   const snap = camSnap; camSnap = false;
   for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * (snap ? 1 : Math.min(1, dt * 2.5));
-  if (Math.abs(camera.fov - camFrame.fov) > 0.05) { camera.fov = camFrame.fov; camera.updateProjectionMatrix(); }
-  camTarget.lerp(new THREE.Vector3(pp.x, 1.0, pp.z), snap ? 1 : 0.1);
+  if (Math.abs(camera.fov - camFrame.fov) > 0.05) { camera.fov = camFrame.fov; camera.updateProjectionMatrix(); }  camTarget.lerp(new THREE.Vector3(pp.x, 1.0, pp.z), snap ? 1 : 0.1);
   // Crosses: the camera swings round a little towards the wing the ball comes
   // from, so its flight across you shows some depth (from straight behind it's
   // hard to tell whether it'll pass in front of or behind your head). Decided
