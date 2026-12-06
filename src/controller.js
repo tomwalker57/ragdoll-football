@@ -101,6 +101,15 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 // balance help, no air steering, the sticks are the arms, spin off his forward axis
 // eased at KS_STEADY; flattens out past KS_FLAT rad of tilt).
 const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;
+// the keeper's step into a dive (L1 lean with a sideways share past minSide): that foot
+// out `out` m in `time` s (lifted `lift`, at most `speed` m/s), then planted (studs
+// `grip`) with the knee bent `knee` (pose: hip out `hipOut`, forward `hipFwd`, more
+// while lifting); quick = × the pose follow rate
+const KSTEP = { out: 0.3, reach: 0.45, minStep: 0.06,time: 0.14, lift: 0.07, speed: 3.5, grip: 0.8, minSide: 0.35, hipOut: 0.25, hipFwd: 0, liftHip: 0.25, liftKnee: 1.1, knee: 0.85, kneeBoost: 1.5, quick: 4 };
+// the dive keeps the speed he already has along it, up to KC_KEEP_MAX m/s; a dive with no
+// sideways push (straight up) keeps KC_KEEP_UP of his ground speed
+const KC_KEEP_MAX = 1.2, KC_KEEP_UP = 0.5;
+const COIL_BRAKE = 8, COIL_ROLL_BRAKE = 10;   // /s: leaning in goal stops drift against / across the lean, and toppling away from it
 const KEEPER_COIL_DOWN = 0.4;   // m: a keeper leaning (L1) only counts as fallen with the head below this
 const STAR_CROUCH = 0.8;   // the starfish's crouch (as X's): low, legs spread   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
 const KEEPER_LEAN = 1.4;      // × the whole-body lean in goal (no chest bend there)
@@ -115,6 +124,7 @@ const KL_BEND = { side: 0.95, fwd: 0.4, armFwd: 0.9, armOut: 0.35, armAcross: 0.
 const KL_BEND_LOW = 1.6, KL_BEND_SIDE = 1.6, KL_BEND_QUICK = 3, KL_BEND_UNLEAN = 0.45;
 const keeperBendK = (l) => Math.min(1, KL_BEND_LOW * l.low) * Math.min(1, KL_BEND_SIDE * Math.abs(l.bx));   // low dives: thighs up, knees folded (no push off the grass)
 const KS_COOL = 0.4, KS_TIME = 0.12, KS_FLY = 1.0, KS_STEADY = 6, KS_FACE = 4;
+const KS_COMMIT = { time: 0.35, tilt: 0.6, v: 0.9, w: 0.8, rate: 12, against: 0.15, leanAway: 0.03 };
 // (user: dives ended as side flips) the spring decides how far over he goes: past KS_TILT rad from upright
 // (less for high dives, KS_TILT_UP × up share) the roll is stopped at KS_ROLL_STOP /s - the flight itself carries on
 const KEEPER_HOP_STEADY = 10;   // 1/s: a keeper's plain jump (no L1 spring) has its pitch / roll spin stopped this fast
@@ -1973,6 +1983,15 @@ export class BodyController {
         }
       }
     }
+    // the step into a dive: that leg out to its spot, lifted on the way, then bent to push off
+    const kst = this.keeperMode && this.ks?.coil ? this.ks.step : null;
+    if (kst) {
+      const hip = p['hip' + kst.leg], lift = kst.t < KSTEP.time ? 1 : 0, k = Math.min(1, t * KSTEP.quick);
+      hip.z = lerp(hip.z, kst.sg * (STANCE.hipZ + KSTEP.hipOut), k);
+      hip.x = lerp(hip.x, STANCE.hipX + KSTEP.hipFwd + KSTEP.liftHip * lift, k);
+      p['knee' + kst.leg] = lerp(p['knee' + kst.leg], -(lift ? KSTEP.liftKnee : KSTEP.knee), k);
+      P.jointBoost['knee' + kst.leg] = Math.max(P.jointBoost['knee' + kst.leg] ?? 1, KSTEP.kneeBoost);
+    }
     if (this.keeperMode && this.ks?.fly > 0 && !this.ks.push) {   // (user: the top leg stuck right up) legs together along the body
       for (const leg of ['L', 'R']) { const sg = leg === 'R' ? 1 : -1; p['hip' + leg].z = lerp(p['hip' + leg].z, sg * STANCE.hipZ * (1 - KD_LEGS.together), t); }
     }
@@ -2186,6 +2205,7 @@ export class BodyController {
     // (only once he's really in the air: switched on during the take-off - feet just off the
     // grass, legs still pushing - it froze the trunk against the push and flipped him onto
     // his face; user: "in mid-air and upright and the ball hits him" - R1 held for the save)
+    if (this.keeperMode) this.keeperStepFoot(dt);
     if (this.keeperMode && this.hands && !this.trunkHold && !P.touchingGround() && P.airborne && !(this.jumpTimer > 0) && !this.takeoffSpin && !this.ks?.push) {
       const hold = {};
       for (const n of ['pelvis', 'torso', 'head']) { const w = P.parts[n].body.angvel(); hold[n] = { x: w.x, y: w.y, z: w.z }; }
@@ -2841,9 +2861,28 @@ export class BodyController {
       ks.low = +low;   // (0..1 how low: the knees stay that folded all the way - KD_LEGS; straightening out of the squat sprang him back up)
       // (the spring SETS the upward speed: leaning hard he's already falling a little,
       // which ate a high dive's lift)
-      const vy = setUp ? Math.max(0, up - P.centreOfMass().vel.y) : up;
-      // tipping that way = spin about up × dir
-      ks.push = { left: KS_TIME, vx: dx * hs, vy, vz: dz * hs, wx: dz * sp, wz: -dx * sp };
+      const cm = P.centreOfMass().vel;
+      const vy = setUp ? Math.max(0, up - cm.y) : up;
+      // (user: "diving a bit imprecise especially when you're already side stepping"):
+      // the dive SETS his speed along the ground - what he already has along the dive
+      // is kept (up to KC_KEEP_MAX), drift the other way / towards the pitch is cancelled
+      let tx, tz;
+      if (hs > 0) { const keep = Math.max(0, Math.min(KC_KEEP_MAX, cm.x * dx + cm.z * dz)); tx = dx * (hs + keep); tz = dz * (hs + keep); }
+      else { tx = cm.x * KC_KEEP_UP; tz = cm.z * KC_KEEP_UP; }
+      // tipping that way = spin about up × dir - also SET, not added: a shuffle leaves him
+      // toppling the way he was going, which carried a dive back against it (a tap dive
+      // the other way out of a shuffle still went 1.4 m the shuffle's way)
+      const F = { x: -Math.sin(this.heading), z: -Math.cos(this.heading) };
+      let rx = 0, rz = 0, ms = 0;
+      for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); rx += w.x * pm; rz += w.z * pm; ms += pm; }
+      const roll = ms > 0 ? (rx * F.x + rz * F.z) / ms : 0;
+      ks.push = { left: KS_TIME, vx: tx - cm.x, vy, vz: tz - cm.z, wx: dz * sp - roll * F.x, wz: -dx * sp - roll * F.z };
+      ks.step = null;
+      // (committed: keeperFlight keeps the dive's speed and tip while the feet are still on the grass)
+      // - only when he was moving against the dive: on standing up-diagonal taps it tipped him over short)
+      const pq = P.parts.pelvis.body.rotation();
+      const leanTo = 2 * (pq.x * pq.y - pq.w * pq.z) * dx + 2 * (pq.y * pq.z + pq.w * pq.x) * dz;   // pelvis up · dive direction
+      ks.dir = hs > 0 && (cm.x * dx + cm.z * dz < -KS_COMMIT.against || leanTo < -KS_COMMIT.leanAway) ? { x: dx, z: dz, v: Math.hypot(tx, tz), w: sp, t: 0 } : null;
       // (and no more than that: the legs straightening out of the crouch added their own push on top - hips 1.86 m on a straight-up spring vs 1.44 for a jump)
       ks.capVy = setUp ? up : null; ks.capT = KS_CAP_TIME;
       ks.fly = KS_FLY; ks.tilt = KS_TILT; ks.prevTilt = null; this.airMoved = true; this.crouch = 0; this.fallSpring = null; this.glide = null;
@@ -2875,6 +2914,43 @@ export class BodyController {
     const leanOn = s.body && !s.legs && m > KL_STICK;   // (user: without L1 X + stick is a jump - the shuffle hop - never a dive)
     if (!ks.coil && leanOn && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) ks.coil = { x: s.lx, y: s.ly, m, xT: s.jump ? this.crouch * KC_FULL : 0, fullT: 0, wasX: false };   // (X already held: its charge so far counts)
     const c = ks.coil;
+    if (!c) ks.step = null;
+    // (user: "step into the dive when you lean with L1 like a real keeper does - the
+    // leg in the direction he's diving would step and bend allowing him to push off in
+    // that direction"): once per lean, a lean with a real sideways share steps that foot
+    // out KSTEP.out (keeperStepFoot guides it), and it plants with the knee bent
+    // (to KSTEP.reach out from the hips, not KSTEP.out from where the foot was: after a
+    // shuffle that way the foot was already wide and the step put it 0.7 m out - a base
+    // so wide a tap dive skated along upright instead of going over)
+    if (c && !c.stepped && m > KL_STICK) {
+      const cv = chest(s.lx, s.ly), feet = P.groundedFeet();
+      if (Math.abs(cv.bx) > KSTEP.minSide && feet.length === 2) {
+        c.stepped = true;
+        const leg = cv.bx > 0 ? 'R' : 'L', sg = Math.sign(cv.bx), fp = P.parts['foot' + leg].body.translation();
+        const pv = P.parts.pelvis.body.translation();
+        const lat = ((fp.x - pv.x) * right.x + (fp.z - pv.z) * right.z) * sg;
+        const d = Math.min(KSTEP.out, KSTEP.reach - lat);
+        if (d > KSTEP.minStep) ks.step = { leg, sg, t: 0, to: { x: fp.x + right.x * sg * d, z: fp.z + right.z * sg * d } };
+      }
+    }
+    // (and planting into the lean stops him: carrying a shuffle into the crouch, he
+    // toppled over the way he'd been going before X was let go - dives out of a shuffle
+    // went anywhere from 3 m the right way to the wrong way). On the grass while leaning:
+    // speed against the lean / towards the pitch is braked, along it kept up to
+    // KC_KEEP_MAX, and toppling away from the lean is damped
+    if (c && !P.airborne) {
+      const cv = chest(c.x, c.y), k = Math.min(1, COIL_BRAKE * dt), cm = P.centreOfMass().vel;
+      let dx = 0, dz = 0;
+      if (Math.abs(cv.bx) > 0.3) { const sg = Math.sign(cv.bx); dx = right.x * sg; dz = right.z * sg; }
+      const along = cm.x * dx + cm.z * dz, keep = Math.max(0, Math.min(KC_KEEP_MAX, along));
+      P.addVelocity({ x: ((keep - along) * dx - (cm.x - along * dx)) * k, y: 0, z: ((keep - along) * dz - (cm.z - along * dz)) * k });
+      if (dx || dz) {
+        let wx = 0, wz = 0, ms = 0;
+        for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); wx += w.x * pm; wz += w.z * pm; ms += pm; }
+        const tip = (wx * dz - wz * dx) / ms;   // spin tipping him towards the lean (+) or away (-)
+        if (tip < 0) P.addSpin(new THREE.Vector3(dz, 0, -dx).multiplyScalar(-tip * Math.min(1, COIL_ROLL_BRAKE * dt)));
+      }
+    }
     if (c) {
       if (m > 0.2) { c.x = s.lx; c.y = s.ly; c.m = m; }
       const xHeld = s.jump;
@@ -2899,6 +2975,25 @@ export class BodyController {
     return { x: ch * bx * k, z: -sh * bx * k, low: Math.max(0, -v) * k, held: !!s.jump, bx };
   }
 
+  // the keeper's step into a dive (see keeperSaveStep): the foot is carried out to its
+  // spot over KSTEP.time, lifted a little on the way, then held there (studs)
+  keeperStepFoot(dt) {
+    const ks = this.ks, st = ks?.step;
+    if (!st) return;
+    if (!ks.coil || ks.push || this.player.airborne) { ks.step = null; return; }
+    const b = this.player.parts['foot' + st.leg].body, p = b.translation(), v = b.linvel();
+    st.t += dt;
+    if (st.t < KSTEP.time) {
+      const left = Math.max(dt, KSTEP.time - st.t);
+      let vx = (st.to.x - p.x) / left, vz = (st.to.z - p.z) / left;
+      const vm = Math.hypot(vx, vz);
+      if (vm > KSTEP.speed) { vx *= KSTEP.speed / vm; vz *= KSTEP.speed / vm; }
+      const vyUp = KSTEP.lift / (KSTEP.time / 2);
+      const vy = st.t < KSTEP.time / 2 ? vyUp : (p.y > 0.09 ? -vyUp : v.y);
+      b.setLinvel({ x: vx, y: vy, z: vz }, true);
+    } else b.setLinvel({ x: v.x * (1 - KSTEP.grip), y: v.y, z: v.z * (1 - KSTEP.grip) }, true);
+  }
+
   // the flight after a keeper's spring: tipping (rolled aside, the push), then flattened
   // out, and kept in the goal's plane - no twisting round towards / away from the pitch
   keeperFlight(dt) {
@@ -2910,6 +3005,23 @@ export class BodyController {
       P.addSpin(new THREE.Vector3(f.wx * share, 0, f.wz * share));
       for (const k of ['vx', 'vy', 'vz', 'wx', 'wz']) f[k] *= 1 - share;
       if ((f.left -= dt) <= 1e-6) ks.push = null;
+    }
+    // (a dive against a shuffle stalled ~1 in 5 times - feet still on the grass, the legs
+    // ate the tip and he skated along upright, or the shuffle's way): until he's tipped
+    // KS_COMMIT.tilt towards the dive (or KS_COMMIT.time is up / the feet are off), the
+    // dive's speed along the ground and its tip are kept up to KS_COMMIT.v / .w of the push
+    const d = ks.dir;
+    if (d && !ks.push && ks.fly > 0 && (d.t += dt) < KS_COMMIT.time && P.groundedFeet().length) {
+      const q = P.parts.pelvis.body.rotation();
+      const toward = 2 * (q.x * q.y - q.w * q.z) * d.x + 2 * (q.y * q.z + q.w * q.x) * d.z;   // pelvis up · dive direction
+      if (toward < Math.sin(KS_COMMIT.tilt)) {
+        const k = Math.min(1, KS_COMMIT.rate * dt), v = P.centreOfMass().vel, along = v.x * d.x + v.z * d.z;
+        if (along < d.v * KS_COMMIT.v) P.addVelocity({ x: d.x * (d.v * KS_COMMIT.v - along) * k, y: 0, z: d.z * (d.v * KS_COMMIT.v - along) * k });
+        let rx = 0, rz = 0, ms = 0;
+        for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); rx += w.x * pm; rz += w.z * pm; ms += pm; }
+        const r = ms > 0 ? (rx * d.z - rz * d.x) / ms : 0, want = d.w * KS_COMMIT.w;   // tip rate about (dz, 0, -dx)
+        if (r < want) P.addSpin(new THREE.Vector3(d.z * (want - r) * k, 0, -d.x * (want - r) * k));
+      }
     }
     if (ks.capT > 0 && ks.capVy != null) {
       ks.capT -= dt;
