@@ -100,13 +100,14 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 // = a little dive (KL_TIP_POWER). Applied over KS_TIME, then KS_FLY s of flight (no
 // balance help, no air steering, the sticks are the arms, spin off his forward axis
 // eased at KS_STEADY; flattens out past KS_FLAT rad of tilt).
-const KEEPER_LEAN = 1.4;       // × the whole-body lean in goal (no chest bend there)
+const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
+const KEEPER_LEAN = 1.4;      // × the whole-body lean in goal (no chest bend there)
 const KEEPER_LEAN_RATE = 3;    // × how fast it gets there (5 was too sudden to aim, 1 too slow - user)
 const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.35;
-const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.4, 3.0], KC_UP = [0.8, 5.5], KC_UP_MAX = 4.6, KC_SPIN = [4.5, 0];
+const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 3.0], KC_UP = [1.2, 5.5], KC_UP_MAX = 4.6, KC_SPIN = [4.5, 0];
 const KC_LOW_H = 0.5, KC_LOW_SPIN = 0.6, KC_LOW_FLAT = 0.6;   // straight-down share: × further, × tip, - this share of the lift
 const KD_LEGS = { hip: 0.9, knee: 1.6 };   // low dives: thighs up, knees folded (no push off the grass)
-const KS_COOL = 0.4, KS_TIME = 0.08, KS_FLY = 1.0, KS_FLAT = 1.4, KS_STEADY = 10, KS_FACE = 6, KS_LAND_DAMP = 12;
+const KS_COOL = 0.4, KS_TIME = 0.12, KS_FLY = 1.0, KS_STEADY = 6, KS_FACE = 4;
 const AIR_LETGO_SLOW = 6;   // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
 const AIR_HOLD = 30;       // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -439,6 +440,15 @@ export class BodyController {
         s = { ...s, pressed: { ...s.pressed, getUp: false } };
       }
       if (this.keeperXCancel) { if (s.jump) s = { ...s, jump: false }; else this.keeperXCancel = false; }
+      // The keeper's READY STANCE (user: "a slight squat naturally like a goalkeeper
+      // stance so even a quick X can do a bit of jumping / diving", the left stick a
+      // squatted side-step): on his feet he's always in a light crouch - the jump's own
+      // crouch held as a pretend X, up to KEEPER_READY - and moving is the squat shimmy
+      // (a shuffle). A real X press charges on from there; letting it go is the release.
+      const realX = s.jump, realRelease = this.keeperPrevX && !realX;
+      this.keeperPrevX = realX;
+      const stanceOn = !P.airborne && !this.inJump && !(this.jumpTimer > 0) && !this.down && !(this.getUp > 0) && !(this.ks?.fly > 0) && P.headHeight > 1.1;
+      const readyCrouch = (cap) => { if (!realX) this.crouch = Math.min(cap, this.crouch + this.realDt(dt) * KL_LOW_RATE); };
       const airNow = P.airborne || this.ks?.fly > 0;
       const lean = this.keeperSaveStep(s, dt);   // (the L1 lean, X's spring)
       this.keeperFlight(dt);
@@ -451,15 +461,18 @@ export class BodyController {
         const [lx, ly] = toBody(s.lx, s.ly), [rx, ry] = toBody(s.rx, s.ry);
         this.hands = { lx, ly, rx, ry, l2: s.l2, r2: s.r2 };
         this.keeperAirArms = !s.legs || airNow;
-        s = { ...s, legs: false, body: false, lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0 };
+        // (arms on the ground: he stays in his ready crouch - standing up out of it popped him up)
+        const keep = stanceOn && !airNow && !realRelease;
+        if (keep) readyCrouch(KEEPER_READY);
+        s = { ...s, legs: false, body: false, lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || keep };
       } else if (coiling) {
         // the lean: the whole-body lean from the ankles, sideways part only (up / down on
         // the stick is the spring's height, not a forward / back lean). Down = lower:
         // the knees bend (the jump's crouch, held as a pretend X that never springs -
         // KL_LOW of the way - until X itself is pressed and it charges for real)
-        if (!lean.held) this.crouch = Math.min(KL_LOW * lean.low, this.crouch + this.realDt(dt) * KL_LOW_RATE);
+        readyCrouch(KEEPER_READY + (KL_LOW - KEEPER_READY) * lean.low);
         this.legBlock = null;
-        s = { ...s, legs: false, body: true, lx: lean.x, ly: lean.z, rx: 0, ry: 0, l2: 0, r2: 0, jump: lean.held || lean.low > 0.05 };
+        s = { ...s, legs: false, body: true, lx: lean.x, ly: lean.z, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || stanceOn };
       } else {
         this.legBlock = { L: s.l2, R: s.r2 };
         // (user: "feet should stay planted if you haven't moved them") a left stick
@@ -468,10 +481,15 @@ export class BodyController {
         // (and nothing leans forward / back in goal - user: "focus on coverage of the goal")
         if (this.keeperArmStick && Math.hypot(s.lx, s.ly) < 0.2) this.keeperArmStick = false;
         const still = this.keeperArmStick || s.body ? { lx: 0, ly: 0 } : {};
-        s = { ...s, ...still, legs: false, body: false, rx: 0, ry: 0, l2: 0, r2: 0 };
+        const ready = stanceOn && !realRelease && !(s.l2 > 0.2 || s.r2 > 0.2);   // (not with a leg block out)
+        if (ready) { readyCrouch(KEEPER_READY); if (!realX) this.shimmy = true; }   // (moving = the squat shuffle, never a run-up)
+        s = { ...s, ...still, legs: false, body: false, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || ready };
       }
       if (handsHeld && !this.keeperAirArms) this.keeperArmStick = Math.hypot(this.hands.lx, this.hands.ly) >= 0.2;
       else if (handsHeld) this.keeperArmStick = true;
+      // (the pretend X ending without a real release - R1, a leg block, a dive - must
+      // never fire a jump from the ready crouch)
+      if (!s.jump && !realRelease) this.crouch = 0;
     }
     // (set again by manualLeg this step; a leg that wasn't moved by hand last
     // step starts from a centred stick - R1 pressed with the stick already
@@ -765,7 +783,10 @@ export class BodyController {
     // go and a lean toppled him in 0.25 s before he could spring)
     const fyMax = Math.max(P.parts.footL.body.translation().y, P.parts.footR.body.translation().y);
     const squatStand = s.jump && this.shimmied && this.crouch > 0 && this.jumpTimer <= 0 && !this.down && fyMax < SQUAT_FOOT_Y && P.headHeight > 0.9;
-    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding || oneLegStand || headerStand || squatStand) && !this.inJump);
+    P.updateContact(dt, ((layer === 'walk' && !this.standing) || this.runOut > 0 || (this.glide && layer !== 'walk') || legsStanding || oneLegStand || headerStand || squatStand) && !this.inJump
+      // (a keeper's dive is a flight: counted as walking, the walk brake slowed it 4 -> 1 m/s in the air)
+      && !(this.keeperMode && this.ks?.fly > 0));
+    this.movement.noPush = this.keeperMode && this.ks?.fly > 0;
     // Soft landing: for a moment after touching down the body can't spring back
     // up faster than LAND_MAX_RISE - landing a flip in a deep tucked squat, the
     // legs straightening to the stance threw him ~1 m back into the air
@@ -1360,10 +1381,11 @@ export class BodyController {
         const ln = legLean(leg); // holding R1 while charging = leaning crouch (sets up rotation)
         // (deeper the longer you hold - a full hold is a real coiled squat)
         p['hip' + leg].x = lerp(p['hip' + leg].x, STANCE.hipX + CROUCH_HIP * c + ln.hipX, t);
-        p['hip' + leg].z = lerp(p['hip' + leg].z, sign * STANCE.hipZ + ln.hipZ, t);
+        const kw = this.keeperMode ? KEEPER_WIDE : 0;   // (a keeper's base is wider)
+        p['hip' + leg].z = lerp(p['hip' + leg].z, sign * (STANCE.hipZ + kw) + ln.hipZ, t);
         p['knee' + leg] = lerp(p['knee' + leg], STANCE.knee - CROUCH_KNEE * c, t);
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + CROUCH_ANKLE * c + ln.ankleX, t);
-        p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ + ln.ankleZ, t);
+        p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * (STANCE.hipZ + kw) + ln.ankleZ, t);
       }
     } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && (!airborne || (!this.inJump && P.airTime < JUMP_GRACE && P.headHeight > 1.0) || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
       // (out of the shimmy a full lean tips you so fast that the feet are off
@@ -2781,26 +2803,28 @@ export class BodyController {
       // with the stick's angle, no separate low dive: down on the stick = flatter (less
       // lift), a bit further along, tipping a bit quicker, the knees staying folded)
       const hs = (KC_H[0] + KC_H[1] * pw) * side * (1 - 0.35 * upK) * (1 + KC_LOW_H * lowK);
-      const up = Math.min(KC_UP_MAX, KC_UP[0] * (0.4 + 0.6 * pw) * (1 - KC_LOW_FLAT * lowK) + KC_UP[1] * pw * upK);
+      const up = Math.min(KC_UP_MAX, KC_UP[0] * (0.3 + 0.7 * pw) * (1 - KC_LOW_FLAT * lowK) + KC_UP[1] * pw * upK);
       // (tip: a little more for a steep stick, so a tap up or down a steep line still goes over)
       const sp = (KC_SPIN[0] + KC_SPIN[1] * pw) * Math.max(side, 0.6) * (1 - 0.2 * upK) * (1 + KC_LOW_SPIN * lowK);
       go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, true, lowK);
     };
-    // ---- L1 + left stick: the lean ----
-    const leanOn = s.body && !s.legs && m > KL_STICK;
-    if (!ks.coil && leanOn && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) ks.coil = { x: s.lx, y: s.ly, m, xT: 0, fullT: 0, wasX: s.jump };
+    // ---- X (knees bend) + left stick = coiled that way (L1 + stick leans the same) ----
+    // (user: "holding X should bend his knees and then moving the left stick round
+    // should get him ready to spring in any direction") X with the stick in the middle
+    // is a plain jump; pushed, he leans that way from the ankles in the crouch.
+    const leanOn = (s.jump || s.body) && !s.legs && m > KL_STICK;
+    if (!ks.coil && leanOn && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) ks.coil = { x: s.lx, y: s.ly, m, xT: s.jump ? this.crouch * KC_FULL : 0, fullT: 0, wasX: false };   // (X already held: its charge so far counts)
     const c = ks.coil;
     if (c) {
       if (m > 0.2) { c.x = s.lx; c.y = s.ly; c.m = m; }
-      // (X already down when L1 came on doesn't count until it's pressed again)
-      if (!s.jump) c.wasX = false;
-      const xHeld = s.jump && !c.wasX;
+      const xHeld = s.jump;
       if (xHeld) c.xT += real;
       if (P.airborne || this.down || this.getUp > 0 || s.legs) { ks.coil = null; this.crouch = 0; }
+      else if (xHeld && m < 0.15 && !s.body) ks.coil = null;   // stick back to the middle: just a jump again (the crouch stays)
       else if (c.xT > 0 && !xHeld) {
         // let go of X: spring along the lean - a tap a little way, a long hold a full dive
         spring(c, KC_MIN + (1 - KC_MIN) * Math.min(1, c.xT / KC_FULL));
-      } else if (!s.body && !xHeld) { ks.coil = null; this.crouch = 0; }   // let go of L1: stand up again
+      } else if (!s.body && !xHeld) { ks.coil = null; this.crouch = 0; }   // let go: stand up again
       else {
         c.fullT = !xHeld && c.m > KL_FULL && Math.abs(chest(c.x, c.y).bx) > 0.3 ? c.fullT + real : 0;
         if (c.fullT > KL_TIP_AFTER) {   // leaned right over: a little fall that way, no lift
@@ -2811,7 +2835,7 @@ export class BodyController {
     if (!ks.coil) return null;
     const { bx, v } = chest(ks.coil.x, ks.coil.y);
     const k = Math.min(1, ks.coil.m);
-    return { x: ch * bx * k, z: -sh * bx * k, low: Math.max(0, -v) * k, held: !!(s.jump && !ks.coil.wasX), bx };
+    return { x: ch * bx * k, z: -sh * bx * k, low: Math.max(0, -v) * k, held: !!s.jump, bx };
   }
 
   // the flight after a keeper's spring: tipping (rolled aside, the push), then flattened
@@ -2828,35 +2852,27 @@ export class BodyController {
     }
     if (ks.fly > 0) {
       ks.fly -= dt; this.airMoved = true;
-      // (user: "he always ends up twisting in the air") only the roll about his
-      // forward axis is free: the chest is steered (KS_FACE /s) back to facing out
-      // along his heading - the coil's crouch and the push pitched him face down - and
-      // drifting towards / away from the pitch eases off (KS_STEADY)
+      // (user: "the dive needs to carry through the momentum, not just freeze in the
+      // air") nothing steers the flight any more - no facing fix, no stopping the tip
+      // once flat, no landing damping: he flies and lands on what the push gave him.
+      // Only a gentle hold against twisting OUT of the goal's plane (chest rolling to face
+      // the sky / the grass, drifting towards / away from the pitch); the roll of the
+      // dive itself is left alone, never slowed or stopped.
       const F = new THREE.Vector3(-Math.sin(this.heading), 0, -Math.cos(this.heading));
       let wx = 0, wy = 0, wz = 0, ms = 0;
       for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); wx += w.x * pm; wy += w.y * pm; wz += w.z * pm; ms += pm; }
-      if (ms > 0) {
+      if (ms > 0 && ks.fly > 0) {
         const w = new THREE.Vector3(wx / ms, wy / ms, wz / ms);
-        const off = w.clone().addScaledVector(F, -w.dot(F));               // the spin that isn't the roll
+        const off = w.clone().addScaledVector(F, -w.dot(F));
         const tq = P.parts.torso.body.rotation();
         const chest = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(tq.x, tq.y, tq.z, tq.w));
-        const fix = chest.clone().cross(F).multiplyScalar(KS_FACE);       // turns the chest towards F
+        const fix = chest.clone().cross(F).multiplyScalar(KS_FACE);
         fix.addScaledVector(F, -fix.dot(F));
         const k = Math.min(1, KS_STEADY * dt);
         P.addSpin(fix.sub(off).multiplyScalar(k));
         const v = P.centreOfMass().vel, vf = v.x * F.x + v.z * F.z;
         P.addVelocity({ x: -k * vf * F.x, y: 0, z: -k * vf * F.z });
       }
-      // landing: the body settles on the grass instead of flopping over (a high dive's
-      // impact rolled the hips ~20 rad/s face up / down)
-      if (!ks.push && P.touchingGround() && P.headHeight < 1.0) {
-        const k = Math.min(1, KS_LAND_DAMP * dt);
-        for (const part of Object.values(P.parts)) { const w = part.body.angvel(); part.body.setAngvel({ x: w.x * (1 - k), y: w.y * (1 - k), z: w.z * (1 - k) }, true); }
-      }
-      // gone flat: stop tipping (he'd go on over onto his head)
-      const q = P.parts.pelvis.body.rotation();
-      const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
-      if (!ks.push && Math.acos(clamp(upY, -1, 1)) > KS_FLAT) P.steerSpin({ pitch: 0, roll: 0 }, this.heading, 0.3);
       if (ks.fly <= 0) ks.cool = KS_COOL;
     }
   }

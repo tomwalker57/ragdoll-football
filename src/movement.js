@@ -89,7 +89,7 @@ export class AssistedMovement {
     }
 
     // Nothing carries you through the air: no push or support while airborne
-    if (this.player.airborne) return;
+    if (this.player.airborne || this.noPush) return;   // (noPush: a keeper's dive under way)
     if (carryVel) this.pushTowards(carryVel.x, carryVel.z, dt);
     else this.carry(moveX, moveZ, dt, heading);
     this.supportHips(dt, HIP_HEIGHT - SQUAT.drop * squat);
