@@ -104,7 +104,9 @@ const KEEPER_LEAN = 1.4;       // × the whole-body lean in goal (no chest bend 
 const KEEPER_LEAN_RATE = 3;    // × how fast it gets there (5 was too sudden to aim, 1 too slow - user)
 const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.35, KL_TIP = [1.2, 4.5];
 const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.4, 3.0], KC_UP = [0.8, 5.5], KC_UP_MAX = 4.6, KC_SPIN = [4.5, 0];
-const KC_LOW_H = 0.3, KC_LOW_SPIN = 1.5, KC_LOW_DOWN = 1.5;
+const KC_LOW_H = 0.5, KC_LOW_SPIN = 1.0, KC_LOW_UP = 0.6;
+const KL_CROC = [0.5, 2.0, 5.5];   // the down-lean tip: m/s along, m/s down, rad/s tip
+const KD_LEGS = { hip: 0.9, knee: 1.6 };   // low dives: thighs up, knees folded (no push off the grass)
 const KS_COOL = 0.4, KS_TIME = 0.08, KS_FLY = 1.0, KS_FLAT = 1.4, KS_STEADY = 10, KS_FACE = 6;
 const AIR_LETGO_SLOW = 6;   // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
 const AIR_HOLD = 30;       // how firmly the chosen rotation is held (1/s) - strong, so
@@ -1893,6 +1895,9 @@ export class BodyController {
     p.elbowR = lerp(p.elbowR, elbow, t);
     // (keeper sandbox: hands, gloves, punches, leg blocks, the star)
     if (this.keeperMode) keeperLimbs(this, p, t, dt, { airborne, busy: this.down || this.getUp > 0 || this.dive || this.slide || this.inJump });
+    if (this.keeperMode && this.ks?.fly > 0 && this.ks.low) {
+      for (const leg of ['L', 'R']) { p['hip' + leg].x = STANCE.hipX + KD_LEGS.hip; p['knee' + leg] = -KD_LEGS.knee; }
+    }
 
     // ---------- balance assist ----------
     // The assist only ever helps you stay up; it never follows the sticks.
@@ -2089,6 +2094,15 @@ export class BodyController {
       // facing target itself swivels, see kickSwivel)
       ...(this.kickSwivel && !airborne && !this.down && !this.dive ? { yawHold: YAW_HOLD_KICK, yawDamp: LEGS_YAW_DAMP } : {}),
     });
+    // In goal, off the grass with the arms in use: the arms barely move the body (user:
+    // "the arms should have very minimal effect on his balance" - waving them in a jump
+    // turned him over, and dives went wild). The trunk keeps the spin it had before the
+    // physics step (postStep, like an air kick), so it carries on the dive's momentum.
+    if (this.keeperMode && this.hands && !this.trunkHold && !P.touchingGround()) {
+      const hold = {};
+      for (const n of ['pelvis', 'torso', 'head']) { const w = P.parts[n].body.angvel(); hold[n] = { x: w.x, y: w.y, z: w.z }; }
+      this.trunkHold = hold;
+    }
   }
 
   // Turn a body part towards a tilt at a capped rate (rad/s) by setting its
@@ -2735,7 +2749,8 @@ export class BodyController {
     ks.cool = Math.max(0, ks.cool - real);
     const ready = !P.airborne && !this.inJump && !(this.jumpTimer > 0) && !this.down && !(this.getUp > 0) && !this.dive
       && !ks.push && ks.fly <= 0 && ks.cool <= 0;
-    const go = (dx, dz, hs, up, sp, setUp = false) => {
+    const go = (dx, dz, hs, up, sp, setUp = false, low = false) => {
+      ks.low = low;   // (a low dive: the knees stay bent all the way - KD_LEGS; straightening out of the squat sprang him back up)
       // (the spring SETS the upward speed: leaning hard he's already falling a little,
       // which ate a high dive's lift)
       const vy = setUp ? Math.max(0, up - P.centreOfMass().vel.y) : up;
@@ -2752,13 +2767,14 @@ export class BodyController {
       const { bx, v } = chest(c.x, c.y);
       const side = Math.abs(bx), upK = Math.max(0, v), lowK = Math.max(0, -v), sg = Math.sign(bx) || 1;
       const hs = (KC_H[0] + KC_H[1] * pw) * side * (1 - 0.35 * upK) * (1 + KC_LOW_H * lowK);
-      // (a tap barely lifts him - it hopped him up and back onto his feet; down on the
-      // stick pushes him down at the grass instead of lifting: KC_LOW_DOWN)
+      // (a tap barely lifts him - it hopped him up and back onto his feet. Down on the
+      // stick (user: "spring along the ground for longer low saves") = a flat spring:
+      // only KC_LOW_UP lift, laid flat quickly, the knees kept bent)
       const lowDive = lowK > 0.3 && side > 0.15;
-      const up = lowDive ? -KC_LOW_DOWN * lowK
+      const up = lowDive ? KC_LOW_UP
         : Math.min(KC_UP_MAX, (KC_UP[0] * (0.4 + 0.6 * pw) + KC_UP[1] * pw * upK) * (1 - 0.9 * lowK));
       const sp = (KC_SPIN[0] + KC_SPIN[1] * pw) * side * (1 - 0.4 * upK) * (1 + KC_LOW_SPIN * lowK);
-      go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, !lowDive);
+      go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, true, lowDive);
     };
     // ---- L1 + left stick: the lean ----
     const leanOn = s.body && !s.legs && m > KL_STICK;
@@ -2777,9 +2793,12 @@ export class BodyController {
       } else if (!s.body && !xHeld) { ks.coil = null; this.crouch = 0; }   // let go of L1: stand up again
       else {
         c.fullT = !xHeld && c.m > KL_FULL ? c.fullT + real : 0;
-        if (c.fullT > KL_TIP_AFTER) {   // leaned right over: a little fall that way, no lift
-          const { bx } = chest(c.x, c.y), sg = Math.sign(bx) || 1;
-          go(right.x * sg, right.z * sg, KL_TIP[0], 0, KL_TIP[1]);
+        if (c.fullT > KL_TIP_AFTER * (chest(c.x, c.y).v < -0.3 ? 0.6 : 1)) {   // leaned right over: a little fall that way, no lift
+          const { bx, v } = chest(c.x, c.y), sg = Math.sign(bx) || 1;
+          // down on the stick = the crocodile: straight down to the grass that way,
+          // arms reaching (user: "getting straight down to the ground with your arms")
+          if (-v > 0.3) go(right.x * sg, right.z * sg, KL_CROC[0], -KL_CROC[1], KL_CROC[2], false, true);
+          else go(right.x * sg, right.z * sg, KL_TIP[0], 0, KL_TIP[1]);
         }
       }
     }
