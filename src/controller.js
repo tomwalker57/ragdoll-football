@@ -101,6 +101,9 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 const KEEPER_LEAN = 1.4;       // × the whole-body lean in goal (no chest bend there)
 const KEEPER_LEAN_RATE = 5;    // × how fast it gets there (user: "it takes so long to lean that it's too late")
 const KD_STICK = 0.3, KD_H = [0.5, 1.3], KD_UP = 0.1, KD_SPIN = [3.5, 1.5];
+// the drop's stick is in the plane of his chest: down-and-sideways = KD_LOW_* (faster
+// along, pushed down, tipping quicker - a low hard shot near him), up = KD_HOP lift
+const KD_SIDE_MIN = 0.25, KD_LOW_H = 0.3, KD_LOW_DOWN = 2.5, KD_LOW_SPIN = 1.6, KD_HOP = 2.2;
 const KC_STICK = 0.3, KC_MIN = 0.35, KC_H = [2.5, 3.5], KC_UP = [0.8, 5.5], KC_UP_MAX = 4.6, KC_SPIN = [1.5, 1.5];
 const KS_WINDOW = 0.05, KS_COOL = 0.4, KS_TIME = 0.08, KS_FLY = 1.0, KS_FLAT = 1.4;
 const AIR_LETGO_SLOW = 6;   // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
@@ -429,6 +432,7 @@ export class BodyController {
     if (this.keeperMode) {
       const airNow = P.airborne || this.ks?.fly > 0;
       const coiling = this.keeperSaveStep(s, dt);   // (drops, the coil's spring, the flight)
+      this.keeperCoiling = coiling;
       const handsHeld = (s.legs && !coiling) || airNow || this.ks?.fly > 0;
       if (handsHeld) {
         const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
@@ -452,7 +456,13 @@ export class BodyController {
         // it's been back to the middle; with L1 the stick is the drop, not walking
         if (this.keeperArmStick && Math.hypot(s.lx, s.ly) < 0.2) this.keeperArmStick = false;
         const still = this.keeperArmStick || s.body ? { lx: 0, ly: 0 } : {};
-        s = { ...s, ...still, legs: false, body: false, rx: 0, ry: 0, l2: 0, r2: 0 };
+        // L1 + right stick = lean forward / back only (the whole-body lean at its usual
+        // pace; the left stick with L1 is the drop, sideways / up / down - user: "saves
+        // a lot of accidentally falling over forward and backwards")
+        const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+        const by = sh * s.rx + ch * s.ry;              // his backwards
+        const fb = s.body && !this.ks?.arm && Math.abs(by) > 0.15 ? { body: true, lx: sh * by, ly: ch * by } : { body: false };
+        s = { ...s, ...still, legs: false, ...fb, rx: 0, ry: 0, l2: 0, r2: 0 };
       }
       if (handsHeld && !this.keeperAirArms) this.keeperArmStick = Math.hypot(this.hands.lx, this.hands.ly) >= 0.2;
       else if (handsHeld) this.keeperArmStick = true;
@@ -837,8 +847,8 @@ export class BodyController {
       // (in slow-mo the lean follows the stick quicker in game time - by the square
       // root, like the header stick: it took ~2 s real to lean in deep slow-mo)
       // (in goal the lean goes further - it's all from the ankles, no chest bend, and it's how he sets himself to dive)
-      let mx = BODY_LEAN_RATE * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)); const cv = curveStick(leanRRaw, leanFRaw), kg = this.keeperMode ? KEEPER_LEAN : 1;
-      if (this.keeperMode) mx *= KEEPER_LEAN_RATE;
+      let mx = BODY_LEAN_RATE * dt / Math.sqrt(Math.max(0.3, this.timeScale ?? 1)); const cv = curveStick(leanRRaw, leanFRaw), kg = this.keeperMode && this.keeperCoiling ? KEEPER_LEAN : 1;
+      if (this.keeperMode && this.keeperCoiling) mx *= KEEPER_LEAN_RATE;
       ls.f += clamp(cv.y * kg - ls.f, -mx, mx); ls.r += clamp(cv.x * kg - ls.r, -mx, mx);
     }
     const leanF = ls.f, leanR = ls.r;
@@ -2765,8 +2775,19 @@ export class BodyController {
       if (m > 0.3) { a.x = s.lx; a.y = s.ly; }
       if (!ready || !s.body) ks.arm = null;
       else if (a.t >= KS_WINDOW) {
+        // (user: "all about what direction… in the plane parallel with his chest") the
+        // stick is sideways + up / down as you see him, never forward / back: sideways
+        // = which way, down on it = a quicker, lower dive at the floor, up = a hop up
         const pw = clamp((a.max - KD_STICK) / (0.95 - KD_STICK), 0, 1), dm = Math.hypot(a.x, a.y) || 1;
-        go(a.x / dm, a.y / dm, KD_H[0] + KD_H[1] * pw, KD_UP, KD_SPIN[0] + KD_SPIN[1] * pw);
+        const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+        const bx = (ch * a.x - sh * a.y) / dm, v = -(sh * a.x + ch * a.y) / dm;   // his right / screen-up share
+        const side = Math.abs(bx), upK = Math.max(0, v), lowK = Math.max(0, -v), sg = Math.sign(bx) || 1;
+        if (side > KD_SIDE_MIN) {
+          const hs = (KD_H[0] + KD_H[1] * pw) * (1 + KD_LOW_H * lowK) * (1 - 0.3 * upK);
+          const up = KD_UP + KD_HOP * pw * upK - KD_LOW_DOWN * lowK;
+          const sp = (KD_SPIN[0] + KD_SPIN[1] * pw) * (1 + KD_LOW_SPIN * lowK) * (1 - 0.5 * upK);
+          go(right.x * sg, right.z * sg, hs, up, sp);
+        }   // (straight up / down: nothing - X is the jump)
         ks.arm = null;
       }
     }
