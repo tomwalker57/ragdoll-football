@@ -2144,7 +2144,10 @@ export class BodyController {
     // "the arms should have very minimal effect on his balance" - waving them in a jump
     // turned him over, and dives went wild). The trunk keeps the spin it had before the
     // physics step (postStep, like an air kick), so it carries on the dive's momentum.
-    if (this.keeperMode && this.hands && !this.trunkHold && !P.touchingGround()) {
+    // (only once he's really in the air: switched on during the take-off - feet just off the
+    // grass, legs still pushing - it froze the trunk against the push and flipped him onto
+    // his face; user: "in mid-air and upright and the ball hits him" - R1 held for the save)
+    if (this.keeperMode && this.hands && !this.trunkHold && !P.touchingGround() && P.airborne && !(this.jumpTimer > 0) && !this.takeoffSpin && !this.ks?.push) {
       const hold = {};
       for (const n of ['pelvis', 'torso', 'head']) { const w = P.parts[n].body.angvel(); hold[n] = { x: w.x, y: w.y, z: w.z }; }
       this.trunkHold = hold;
