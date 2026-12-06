@@ -2762,18 +2762,19 @@ export class BodyController {
         go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, true);
         ks.coil = null;
       }
-    } else if (s.jump && m > KC_STICK && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) {
+    } else if (s.jump && !s.legs && m > KC_STICK && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) {
       ks.coil = { x: s.lx, y: s.ly, m };
     }
     // ---- L1 + left stick: a quick drop that way (a low ball near him) ----
-    const dropOn = s.body && !s.jump && !ks.coil && m > KD_STICK;
+    // (R1 beats L1: with both held the sticks are the arms, never a drop)
+    const dropOn = s.body && !s.legs && !s.jump && !ks.coil && m > KD_STICK;
     if (!ks.arm && dropOn && !ks.prevDrop && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) ks.arm = { t: 0, max: m, x: s.lx, y: s.ly };
     ks.prevDrop = dropOn;
     if (ks.arm) {
       const a = ks.arm;
       a.t += real; if (m > a.max) a.max = m;
       if (m > 0.3) { a.x = s.lx; a.y = s.ly; }
-      if (!ready || !s.body) ks.arm = null;
+      if (!ready || !s.body || s.legs) ks.arm = null;
       else if (a.t >= KS_WINDOW) {
         // (user: "all about what direction… in the plane parallel with his chest") the
         // stick is sideways + up / down as you see him, never forward / back: sideways

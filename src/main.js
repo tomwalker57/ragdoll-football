@@ -103,7 +103,10 @@ let venue;   // { stadium, training } groups (scenery.js)
     scene.add(post);
     fixedBox(r, GOAL_H / 2, r, x, GOAL_H / 2, GOAL_Z);
   }
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(r, r, GOAL_HALF_W * 2 + r * 2, 16), postMat);
+  // (its own material: in goal it fades when it's between the camera and the ball / you)
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(r, r, GOAL_HALF_W * 2 + r * 2, 16), postMat.clone());
+  bar.material.transparent = true;
+  scene.userData.goalBar = bar;
   bar.rotation.z = Math.PI / 2;
   bar.position.set(0, GOAL_H, GOAL_Z);
   bar.castShadow = true;
@@ -391,7 +394,10 @@ function practiceStep(dt) {
 }
 // the camera in goal: m behind the goal line, m up, × your sideways position it
 // follows, where it looks (m out from the line, height), fov, the net's opacity
-const KEEPER_CAM = { back: 4.6, up: 4.0, side: 0.45, lookOut: 8, lookY: 0.6, fov: 60, net: 0.18 };
+// (user: "a bit lower would be easier to judge" - was 4 m up, looking down at 0.6 m;
+// now just over the bar, which fades while it's in the way: BAR_FADE)
+const KEEPER_CAM = { back: 4.6, up: 2.6, side: 0.45, lookOut: 8, lookY: 1.1, fov: 64, net: 0.18 };
+const BAR_FADE = 0.3, BAR_FADE_NEAR = 0.25;   // crossbar opacity while in the way; m around it that counts
 let netFaded = false;
 // KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
 // gloves, leg blocks and the star are in keeperplayer.js (controller.keeperMode)
@@ -1630,6 +1636,8 @@ let camYawNow = 0, camAuto = 0, camAutoSide = null;
 const stickYaw = { lx: null, rx: null };   // camera yaw each stick was pushed at (held = kept)
 const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, and how fast it comes back
 let kickRushK = 0;
+const KEEPER_DIVE_SPEED = 0.25, DIVE_SLOW_IN = 8, DIVE_SLOW_OUT = 2;   // game speed mid-dive in goal; /s easing in / back out
+let keeperDiveK = 1;
 const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
 let inputRush = 0, prevIn = null;
 function inputActivity(s, dt) {
@@ -1663,8 +1671,15 @@ function frame() {
   // (the game speed itself is never lifted for a kick - user: time lurching faster
   // on every R2 release felt weird; game speed and ball speed stay as set)
   const speedNow = gameSpeed();
-  acc += dt * speedNow * slow;
-  controller.timeScale = speedNow * slow;
+  // (in goal, user: "slow down a bit more when you're mid dive so you have time to get
+  // the hands right") once a drop / spring is under way the whole game eases down to
+  // KEEPER_DIVE_SPEED - a press mid-dive (the gloves) doesn't lift it
+  const diving = gameMode === 'keeper' && controller.ks?.fly > 0 && !controller.ks.push
+    && player.parts.pelvis.body.translation().y > 0.35;   // (not once he's lying on the grass)
+  const base = speedNow * slow, diveTo = diving && base > KEEPER_DIVE_SPEED ? KEEPER_DIVE_SPEED / base : 1;
+  keeperDiveK = diveTo < keeperDiveK ? Math.max(diveTo, keeperDiveK - dt * DIVE_SLOW_IN) : Math.min(diveTo, keeperDiveK + dt * DIVE_SLOW_OUT);
+  acc += dt * base * keeperDiveK;
+  controller.timeScale = base * keeperDiveK;
 
   // (replays: the free camera takes the sticks as they are - screen-relative)
   if (gameMode === 'replay' && replayPlayer) replayPlayer.steer(s, dt);
@@ -1896,7 +1911,8 @@ function frame() {
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
     const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;
-    camera.position.lerp(new THREE.Vector3(camTarget.x + ox, Math.max(0.4, camFrame.up + camOrbit.pitch * 2), camTarget.z + oz), snap ? 1 : 0.08);
+    // (not in goal: there it's KEEPER_CAM alone - both pulling each frame left it halfway)
+    if (!inGoal) camera.position.lerp(new THREE.Vector3(camTarget.x + ox, Math.max(0.4, camFrame.up + camOrbit.pitch * 2), camTarget.z + oz), snap ? 1 : 0.08);
   }
   const lookAt = new THREE.Vector3(camTarget.x - 2 * Math.sin(camYawNow), 1.0, camTarget.z - 2 * Math.cos(camYawNow));
   if (fr) camBall.copy(fr.ball);
@@ -1911,6 +1927,28 @@ function frame() {
     camera.lookAt(KEEPER_CAM.side * 1.3 * pp.x, KEEPER_CAM.lookY, GOAL_Z + KEEPER_CAM.lookOut);
   }
   if (netFaded !== inGoal) { netFaded = inGoal; venue.netSeeThrough?.(inGoal ? KEEPER_CAM.net : 1); }
+  // the crossbar fades while it's between the camera and the ball, your head or gloves
+  // (user: the lower camera looks past it)
+  {
+    const barM = scene.userData.goalBar?.material;
+    let hide = false;
+    if (inGoal && barM) {
+      const c = camera.position;
+      const pts = [ball.body.translation(), player.parts.head.body.translation(),
+        player.parts.lowerArmL.body.translation(), player.parts.lowerArmR.body.translation()];
+      for (const p of pts) {
+        const dz = p.z - c.z; if (Math.abs(dz) < 1e-3) continue;
+        const k = (GOAL_Z - c.z) / dz; if (k <= 0 || k >= 1) continue;   // the line of sight crosses the goal line
+        const y = c.y + (p.y - c.y) * k, x = c.x + (p.x - c.x) * k;
+        if (Math.abs(y - GOAL_H) < BAR_FADE_NEAR && Math.abs(x) < GOAL_HALF_W + BAR_FADE_NEAR) { hide = true; break; }
+      }
+    }
+    if (barM) {
+      const to = hide ? BAR_FADE : 1;
+      barM.opacity += Math.sign(to - barM.opacity) * Math.min(Math.abs(to - barM.opacity), dt * 6);
+      barM.depthWrite = barM.opacity > 0.95;
+    }
+  }
   if (window.game.camView) { const v = window.game.camView; camera.position.set(...v.pos); camera.lookAt(...v.look); }
   sun.target.position.copy(camTarget);
 
