@@ -10,12 +10,13 @@
 //    = out to that side, down = down by your leg, across = round in front of you -
 //    the elbow straightening as it goes (a half push = half way). It moves at
 //    ARM_SPEED, held firm (ARM_STIFF - the normal arm muscles are floppy).
-//    L2 / R2 = that elbow: squeezing bends it, the forearm comes forward (the
-//    catching shape). A catch needs BOTH squeezed with the ball between the gloves
-//    (keepersandbox.js). Letting go of a firmly squeezed one = a punch: the elbow
-//    snaps straight.
+//    L2 / R2 = that arm gathers in to the chest, elbow bent (the catch: pressed as the
+//    ball reaches your hands - keepersandbox.js). Letting go quickly after a firm
+//    squeeze = a punch: the arm is thrown back out along its stick (straight out in
+//    front, fists together, if the stick is centred).
 //  No R1 (MOVE or L1): L2 / R2 = a leg block - that leg goes out low and bent to stop a ball
-//    going past it; both = the star (legs and arms spread wide, for a 1 v 1).
+//    going past it; both = the starfish (the first trigger's leg leads forward and out,
+//    the other trails back and out, arms spread, low).
 import * as THREE from 'three';
 import { STANCE } from './ragdoll.js';
 
@@ -60,12 +61,14 @@ const ACROSS_ELBOW = 0.5;    // an arm right across the body bends its elbow onl
 const SHOULDER_AT = { x: 0.24, y: 0.17 };   // shoulder joint, torso frame (ragdoll.js build)
 const ARM_LEN = 0.6;          // m, shoulder to the middle of the glove
 const ACROSS_SHORT = 0.12, ACROSS_FRONT = 0.2;
+const NEAR_BLEND = 0.5;       // stick across share at which the far arm reaches from the other shoulder
 const TWIST_MAX = 0.75;       // rad of chest twist with an arm right across
 const TWIST_SPEED = 4;        // rad/s (real) (6: frantic side-to-side flailing swung the hips ±0.5 rad)
 const PROTRACT = { in: 0.06, fwd: 0.12 }, PROTRACT_SPEED = 0.8;   // m, m/s (real)
 // (exported so tests can try values: ARM.speed / stiff / damp)
 export const ARM = {
   speed: 11,   // rad/s (real) an arm's aim turns at
+  airSpeed: 16,   // ... in the air (user: arms up too slow when jumping)
   stiff: 10,   // shoulder strength × (normal arms are floppy)
   damp: 4,     // extra damping on shoulder + elbow (no wobble at the end of a move; the motors follow the aim's speed, so it doesn't slow the move)
   grav: 1,     // share of the arm's weight the shoulder carries
@@ -73,14 +76,22 @@ export const ARM = {
 const SHOULDER_UP = 0.13;    // m from the upper arm's centre up to the shoulder joint
 const ELBOW_STIFF = 6;       // elbow strength ×
 const ELBOW_REST = 0.25;     // rad, the arm reached right out, trigger off
-const ELBOW_MAX = 1.75;      // rad, trigger fully squeezed
 const ELBOW_SPEED = 14;      // rad/s (real)
+// a squeezed trigger gathers that arm into the chest: upper arm direction (out, down,
+// forward parts, torso frame), elbow bend, how fast the arm turns there (rad/s real)
+const GATHER = { out: 0.25, down: 0.7, fwd: 0.65, elbow: 1.9, speed: 20 };
 export const PUNCH_TIME = 0.18;   // s (real) an arm punches for
 const PUNCH_FIRM = 0.5;      // a glove squeezed past this and let go quickly = a punch
+const PUNCH_RELEASE = 0.15;  // s (real): ...let go within this of being firm
+const PUNCH_SPEED = 26;      // rad/s (real) the arm is thrown back out at
+const PUNCH_DIR = { out: -0.2, up: 0.15 };   // stick centred: the punch goes straight out in front, fists together (torso frame; 0.12 out: the ball went through the gap)
 const PUNCH_BOOST = 2.5;     // × on top of the stiffness while punching
 // leg blocks (no R1): the leg out low and bent; both = the star
 const BLOCK_OUT = 0.85, BLOCK_HIP = 0.15, BLOCK_KNEE = -1.05, BLOCK_STAND_KNEE = -0.45;
-const STAR_OUT = 0.6, STAR_ARMS = 1.5;
+const STAR_ARMS = 1.5;
+// the starfish split (rad): lead leg forward + out, trailing leg back + out, hips turned
+export const STAR_GRIP = null;   // the feet's friction in the starfish (0.2: he slid 1.6 m sideways; null = normal)
+export const STAR_SPLIT = { fwd: 0.65, back: 0.85, outLead: 0.45, outTrail: 0.55, kneeLead: -0.2, kneeTrail: -0.35, turn: 0.3 };
 const BLOCK_QUICK = 4, BLOCK_BOOST = 2.5;   // leg blocks: × the pose's follow rate (capped at straight there), × hip / knee strength
 
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -90,10 +101,12 @@ export function keeperLimbs(c, p, t, dt, o) {
   const st = c.keeperHands ??= { L: { g: 0, punch: 0, th: null, el: null }, R: { g: 0, punch: 0, th: null, el: null } };
   const real = c.realDt ? c.realDt(dt) : dt;
   const toward = (v, to, max) => v + Math.max(-max, Math.min(max, to - v));
-  // gloves and punches
+  // gloves and punches: a squeeze gathers that glove into the chest; let go quickly
+  // after a firm squeeze and the hand is thrown back out (a punch / parry)
   for (const leg of ['L', 'R']) {
     const a = st[leg], g = h ? (leg === 'L' ? h.l2 : h.r2) : 0;
-    if (h && a.g > PUNCH_FIRM && g < 0.15 && !c.holding) a.punch = PUNCH_TIME;
+    a.sinceFirm = g > PUNCH_FIRM ? 0 : (a.sinceFirm ?? 9) + real;
+    if (h && a.g >= 0.15 && g < 0.15 && a.sinceFirm < PUNCH_RELEASE && !c.holding) a.punch = PUNCH_TIME;
     a.g = g;
     a.punch = Math.max(0, a.punch - real);
   }
@@ -148,7 +161,10 @@ export function keeperLimbs(c, p, t, dt, o) {
         // points to, an arm's length that way; the far arm a little short of it and in
         // front of the chest. Then aimed from this arm's (twisted, slid) shoulder.
         const X = x / (m || 1), Y = -y / (m || 1), across = Math.max(0, -sx * X);
-        const near = Math.sign(X) || sx, dir = V.set(X, Y, -ARM_FWD).normalize();
+        // (the side the hand point is reached from blends from this arm's own shoulder to
+        // the other one as the stick goes across - it used to flip on the sign of X, so a
+        // stick pushed straight UP a hair off-centre sent both arms out to that side)
+        const near = sx + (-sx - sx) * Math.min(1, across / NEAR_BLEND), dir = V.set(X, Y, -ARM_FWD).normalize();
         const pt = new THREE.Vector3(near * SHOULDER_AT.x, SHOULDER_AT.y, 0).addScaledVector(dir, ARM_LEN);
         if (across > 0) {
           pt.x -= near * ACROSS_SHORT * X * X;
@@ -163,12 +179,20 @@ export function keeperLimbs(c, p, t, dt, o) {
         want = ready.clone().lerp(aim, w).normalize();
       }
       if (w > 0) { a.full = want.clone(); a.fullW = w; }
+      // (user: "r2 and l2 should grab the ball into your chest with both hands… moving the
+      // elbow into the chest and bending them, and releasing should throw the hands back
+      // out"): the squeeze takes the arm from its aim in towards the chest
+      // (a punch with the stick centred goes straight out in front, arm straight - from
+      // ready it only went back to the gloves in front of the chest and the ball came
+      // off at ~5 m/s)
+      if (a.punch > 0 && w < 0.3) want = want.clone().lerp(V.set(sx * PUNCH_DIR.out, PUNCH_DIR.up, -1).normalize(), 1 - w / 0.3).normalize();
+      if (!c.holding && a.g > 0) want = want.clone().lerp(V.set(sx * GATHER.out, -GATHER.down, -GATHER.fwd).normalize(), a.g).normalize();
       let el = 0;   // (set below, once the arm has moved)
       if (c.holding) { want = V.set(sx * 0.25, -0.7, -0.65).normalize().clone(); el = 1.9; }   // the ball gathered into the chest
       if (!a.d) { a.d = upperArmDir(P, leg); a.el = p['elbow' + leg]; }
       // turn toward it at ARM_SPEED
       const d0 = a.d.clone(), el0 = a.el;
-      const ang = a.d.angleTo(want), step = ARM.speed * real;
+      const ang = a.d.angleTo(want), step = (a.punch > 0 ? PUNCH_SPEED : a.g > 0.05 ? GATHER.speed : c.keeperAirArms && !c.holding ? ARM.airSpeed : ARM.speed) * real;
       if (ang <= step) a.d.copy(want);
       else {
         const axis = V.crossVectors(a.d, want);
@@ -181,7 +205,7 @@ export function keeperLimbs(c, p, t, dt, o) {
       if (!c.holding) {
         const prog = a.full ? Math.min(1, ready.angleTo(a.d) / Math.max(0.05, ready.angleTo(a.full))) : 0;
         const ext = READY_ARM.elbow + (ELBOW_REST - READY_ARM.elbow) * prog * (a.fullW ?? 0);
-        el = ext + (ELBOW_MAX - ext) * a.g;
+        el = ext + (GATHER.elbow - ext) * a.g;
       }
       const across = Math.min(1, Math.max(0, -sx * a.d.x) / 0.6);   // how far across the body it reaches
       el *= 1 - ACROSS_ELBOW * across;
@@ -229,22 +253,36 @@ export function keeperLimbs(c, p, t, dt, o) {
   // ---- leg blocks and the star (no R1, on the grass) ----
   // (user: "the L2 / R2 leg reactions should be quicker"): the targets jump straight
   // there and the hips / knees are BLOCK_BOOST stronger while blocking
+  // (which trigger went down first = the starfish's lead leg; kept through a hop into it)
+  const tL = lb ? lb.L : 0, tR = lb ? lb.R : 0;
+  if (tL <= 0.05 && tR <= 0.05) st.firstTrig = null;
+  else if (!st.firstTrig) st.firstTrig = tL > 0.05 ? 'L' : 'R';
   const blocking = lb && !o.airborne && !o.busy && (lb.L > 0.05 || lb.R > 0.05);
   if (blocking) {
     const star = Math.min(lb.L, lb.R), own = { L: Math.max(0, lb.L - star), R: Math.max(0, lb.R - star) };
     const S = STANCE, k = Math.min(1, t * BLOCK_QUICK);
+    // the starfish (user: "one leg goes out one way and the other trails back out the
+    // other way, similar to the splits… usually the hips turn slightly one way"): the
+    // leg whose trigger went down first leads (forward and out), the other trails
+    // back and out; the hips turn a little towards the trailing side
+    const lead = st.firstTrig ?? 'R';
+    // (the feet slide apart into it: gripping, the lead foot just kicked up in front)
+    P.setFootGrip(star > 0.3 && STAR_GRIP != null ? STAR_GRIP : null);
     for (const [leg, sx, other] of [['L', -1, 'R'], ['R', 1, 'L']]) {
-      const hip = p['hip' + leg], a = own[leg];
-      hip.x = lerp(hip.x, lerp(S.hipX, BLOCK_HIP, a) - 0.25 * star, k);
-      hip.z = lerp(hip.z, sx * (S.hipZ + BLOCK_OUT * a + STAR_OUT * star), k);
+      const hip = p['hip' + leg], a = own[leg], ld = leg === lead;
+      hip.x = lerp(hip.x, lerp(S.hipX, BLOCK_HIP, a) + star * (ld ? STAR_SPLIT.fwd : -STAR_SPLIT.back), k);
+      hip.z = lerp(hip.z, sx * (S.hipZ + BLOCK_OUT * a + star * (ld ? STAR_SPLIT.outLead : STAR_SPLIT.outTrail)), k);
+      hip.y = lerp(hip.y ?? 0, star * (lead === 'R' ? -1 : 1) * STAR_SPLIT.turn, k);
       // the blocking leg bends; the one you stand on gives a little too
-      const knee = S.knee * (1 - 0.6 * star) + (BLOCK_KNEE - S.knee) * a + (BLOCK_STAND_KNEE) * own[other];
+      const knee = S.knee * (1 - star) + star * (ld ? STAR_SPLIT.kneeLead : STAR_SPLIT.kneeTrail) + (BLOCK_KNEE - S.knee) * a + (BLOCK_STAND_KNEE) * own[other];
       p['knee' + leg] = lerp(p['knee' + leg], knee, k);
       if (a + star > 0.05) { P.jointBoost['hip' + leg] = BLOCK_BOOST; P.jointBoost['knee' + leg] = BLOCK_BOOST; }
     }
     st.blocked = true;
   } else if (st.blocked) {
     st.blocked = false;
+    P.setFootGrip(null);
+    for (const leg of ['L', 'R']) p['hip' + leg].y = 0;
     for (const leg of ['L', 'R']) { P.jointBoost['hip' + leg] = 1; P.jointBoost['knee' + leg] = 1; }
   }
   if (blocking) {

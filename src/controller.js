@@ -100,13 +100,20 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 // = a little dive (KL_TIP_POWER). Applied over KS_TIME, then KS_FLY s of flight (no
 // balance help, no air steering, the sticks are the arms, spin off his forward axis
 // eased at KS_STEADY; flattens out past KS_FLAT rad of tilt).
-const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
+const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;
+const KEEPER_COIL_DOWN = 0.4;   // m: a keeper leaning (L1) only counts as fallen with the head below this
+const STAR_CROUCH = 0.8;   // the starfish's crouch (as X's): low, legs spread   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
 const KEEPER_LEAN = 1.4;      // × the whole-body lean in goal (no chest bend there)
 const KEEPER_LEAN_RATE = 3;    // × how fast it gets there (5 was too sudden to aim, 1 too slow - user)
 const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.6;
 const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 3.0], KC_UP = [1.2, 5.5], KC_UP_MAX = 3.8, KC_SPIN = [4.5, 0];
 const KC_LOW_H = 0.5, KC_LOW_SPIN = 1.0, KC_LOW_FLAT = 0.6, KC_LOW_SIDE = 0.8;   // straight-down share: × further, × tip, - this share of the lift
-const KD_LEGS = { hip: 0.35, knee: 1.3, together: 0.7 };   // low dives: thighs up, knees folded (no push off the grass)
+const KD_LEGS = { hip: 0.35, knee: 1.3, together: 0.7 };
+// low sideways lean in goal: the chest bends down that side, gloves down there
+// (rad; × min(1, KL_BEND_LOW × down share) × min(1, KL_BEND_SIDE × sideways share))
+const KL_BEND = { side: 0.95, fwd: 0.4, armFwd: 0.9, armOut: 0.35, armAcross: 0.2, elbow: 0.45 };
+const KL_BEND_LOW = 1.6, KL_BEND_SIDE = 1.6, KL_BEND_QUICK = 3, KL_BEND_UNLEAN = 0.45;
+const keeperBendK = (l) => Math.min(1, KL_BEND_LOW * l.low) * Math.min(1, KL_BEND_SIDE * Math.abs(l.bx));   // low dives: thighs up, knees folded (no push off the grass)
 const KS_COOL = 0.4, KS_TIME = 0.12, KS_FLY = 1.0, KS_STEADY = 6, KS_FACE = 4;
 // (user: dives ended as side flips) the spring decides how far over he goes: past KS_TILT rad from upright
 // (less for high dives, KS_TILT_UP × up share) the roll is stopped at KS_ROLL_STOP /s - the flight itself carries on
@@ -453,13 +460,16 @@ export class BodyController {
       // (a shuffle). A real X press charges on from there; letting it go is the release.
       const realX = s.jump, realRelease = this.keeperPrevX && !realX;
       this.keeperPrevX = realX;
-      const stanceOn = !P.airborne && !this.inJump && !(this.jumpTimer > 0) && !this.down && !(this.getUp > 0) && !(this.ks?.fly > 0) && P.headHeight > 1.1;
+      const stanceOn = !P.airborne && !this.inJump && !(this.jumpTimer > 0) && !this.down && !(this.getUp > 0) && !(this.ks?.fly > 0) && P.headHeight > (this.keeperCoiling ? 0.75 : 1.1);   // (the low side lean puts the head ~1.05 m: counting that as not standing let go of the pretend X and he jumped)
       const readyCrouch = (cap) => { if (!realX) this.crouch = Math.min(cap, this.crouch + this.realDt(dt) * KL_LOW_RATE); };
-      const airNow = P.airborne || this.ks?.fly > 0;
+      // (the arms are live from the moment a jump is let go - they used to wait for
+      // `airborne`, 0.3 s into a 0.75 s jump, user: "slow getting his arms up in the air")
+      const airNow = P.airborne || this.ks?.fly > 0 || this.jumpTimer > 0 || (this.inJump && !realX);
       const lean = this.keeperSaveStep(s, dt);   // (the L1 lean, X's spring)
       this.keeperFlight(dt);
       const coiling = !!lean;
       this.keeperCoiling = coiling;
+      this.keeperLeanNow = lean;
       const handsHeld = (s.legs && !coiling) || airNow || this.ks?.fly > 0;
       if (handsHeld) {
         const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
@@ -478,7 +488,10 @@ export class BodyController {
         // KL_LOW of the way - until X itself is pressed and it charges for real)
         readyCrouch(KEEPER_READY + (KL_LOW - KEEPER_READY) * lean.low);
         this.legBlock = null;
-        s = { ...s, legs: false, body: true, lx: lean.x, ly: lean.z, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || stanceOn };
+        // (bent down low to the side, the chest does the reaching: less of the whole-body
+        // lean, else the weight went past his feet and he toppled out of the ready shape)
+        const un = 1 - KL_BEND_UNLEAN * keeperBendK(lean);
+        s = { ...s, legs: false, body: true, lx: lean.x * un, ly: lean.z * un, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || stanceOn };
       } else {
         this.legBlock = { L: s.l2, R: s.r2 };
         // (user: "feet should stay planted if you haven't moved them") a left stick
@@ -487,15 +500,21 @@ export class BodyController {
         // (and nothing leans forward / back in goal - user: "focus on coverage of the goal")
         if (this.keeperArmStick && Math.hypot(s.lx, s.ly) < 0.2) this.keeperArmStick = false;
         const still = this.keeperArmStick || s.body ? { lx: 0, ly: 0 } : {};
-        const ready = stanceOn && !realRelease && !(s.l2 > 0.2 || s.r2 > 0.2);   // (not with a leg block out)
-        if (ready) { readyCrouch(KEEPER_READY); if (!realX) this.shimmy = true; }   // (moving = the squat shuffle, never a run-up)
+        // (not with a leg block out - but the starfish stays crouched, deeper: standing up
+        // out of the crouch as the legs spread lifted him off the grass)
+        const starOn = s.l2 > 0.2 && s.r2 > 0.2;
+        const ready = stanceOn && !realRelease && (starOn || !(s.l2 > 0.2 || s.r2 > 0.2));
+        if (ready) { readyCrouch(starOn ? STAR_CROUCH : KEEPER_READY); if (!realX && !starOn) this.shimmy = true; }   // (moving = the squat shuffle, never a run-up)
         s = { ...s, ...still, legs: false, body: false, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || ready };
       }
       if (handsHeld && !this.keeperAirArms) this.keeperArmStick = Math.hypot(this.hands.lx, this.hands.ly) >= 0.2;
       else if (handsHeld) this.keeperArmStick = true;
       // (the pretend X ending without a real release - R1, a leg block, a dive - must
       // never fire a jump from the ready crouch)
-      if (!s.jump && !realRelease) this.crouch = 0;
+      // (and isn't a release at all: an L2 / R2 leg block dropped the pretend X and the
+      // jump code still saw "X let go" - a little hop, with the triggers turning into the
+      // elbows in the air and the starfish forgetting which leg leads)
+      if (!s.jump && !realRelease) { this.crouch = 0; this.prevJump = false; }
     }
     // (set again by manualLeg this step; a leg that wasn't moved by hand last
     // step starts from a centred stick - R1 pressed with the stick already
@@ -986,7 +1005,8 @@ export class BodyController {
       const chargingJump = layer === 'walk' && this.crouch > 0 && !this.fallSpring && !this.dive;
       const falling = (this.dive && !this.dive.sliding) || (!chargingJump && tilt > FALL_SPRING_TILT && P.headHeight < FALL_SPRING_LOW) || tilt > FALL_SPRING_TILT_BIG;
       const can = falling && fy < FALL_SPRING_FOOT && P.headHeight > FALL_SPRING_HEAD && !this.inJump && !this.slide
-        && !this.down && !(this.getUp > 0) && !(this.fallSpringCool > 0);
+        && !this.down && !(this.getUp > 0) && !(this.fallSpringCool > 0)
+        && !this.keeperMode;   // (in goal the spring is keeperSaveStep's: the low side lean dipped the head under FALL_SPRING_LOW, this took over and he bobbed)
       if (can) this.fallSpringNear = FALL_SPRING_GRACE; else this.fallSpringNear = Math.max(0, (this.fallSpringNear ?? 0) - dt);
       if (jumpHeld && can) {
         // (a squat already charging when you tipped over carries on into it)
@@ -1056,7 +1076,8 @@ export class BodyController {
     }
     // Fallen over (head near the grass, not mid-move): stay down until △.
     // The balance help lets go so you lie there like a real fall.
-    const lowNow = P.headHeight < DOWN_HEAD && !airborne && !this.slide && !this.dive && !(this.getUp > 0) && !this.inJump;
+    const lowNow = P.headHeight < DOWN_HEAD && !airborne && !this.slide && !this.dive && !(this.getUp > 0) && !this.inJump
+      && !(this.keeperMode && this.keeperCoiling && P.headHeight > KEEPER_COIL_DOWN);   // (a keeper bent low to the side + X's crouch: head ~0.65, ready to spring - not fallen)
     this.lowTime = lowNow ? (this.lowTime ?? 0) + dt : 0;
     if (this.lowTime > 0.3) { this.down = true; this.glide = null; this.recover = 0; this.runOut = 0; }
     // Landing on your head, upside down: you crumple at once (muscles go, the
@@ -1934,6 +1955,24 @@ export class BodyController {
     p.elbowR = lerp(p.elbowR, elbow, t);
     // (keeper sandbox: hands, gloves, punches, leg blocks, the star)
     if (this.keeperMode) keeperLimbs(this, p, t, dt, { airborne, busy: this.down || this.getUp > 0 || this.dive || this.slide || this.inJump });
+    // (user: "L1 and down diagonally right should bend his knees… but also lean his upper
+    // body right down to the right so he's ready to make a quick low save"): a low
+    // sideways lean bends the chest down that side and takes the gloves down there
+    const kl = this.keeperMode && this.keeperCoiling ? this.keeperLeanNow : null;
+    if (kl && !this.hands) {
+      const sg = Math.sign(kl.bx) || 1, k = keeperBendK(kl);
+      if (k > 0.01) {
+        const kt = Math.min(1, t * KL_BEND_QUICK);
+        p.spine.z = lerp(p.spine.z, -sg * KL_BEND.side * k, kt);
+        p.spine.x = lerp(p.spine.x, STANCE.spineX + KL_BEND.fwd * k, kt);
+        for (const [leg, ls] of [['L', -1], ['R', 1]]) {
+          const near = ls === sg, sh = p['shoulder' + leg];
+          sh.x = lerp(sh.x, KL_BEND.armFwd, k * kt);
+          sh.z = lerp(sh.z, sg * (near ? KL_BEND.armOut : KL_BEND.armAcross), k * kt);
+          p['elbow' + leg] = lerp(p['elbow' + leg], KL_BEND.elbow, k * kt);
+        }
+      }
+    }
     if (this.keeperMode && this.ks?.fly > 0 && !this.ks.push) {   // (user: the top leg stuck right up) legs together along the body
       for (const leg of ['L', 'R']) { const sg = leg === 'R' ? 1 : -1; p['hip' + leg].z = lerp(p['hip' + leg].z, sg * STANCE.hipZ * (1 - KD_LEGS.together), t); }
     }

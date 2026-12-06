@@ -3,28 +3,70 @@
 // and over. Try the hands (R1 + sticks, L2 / R2 gloves), dives (L1 lean + X),
 // leg blocks (L2 / R2) and the star (both).
 //
-// A catch: both elbows squeezed (L2 and R2, R1 held) with the ball between the
-// gloves (CATCH_R of the line joining them, gloves ≤ CATCH_SPAN apart), and it
-// isn't coming too fast for the difficulty (pace at the first touch).
+// A catch: L2 + R2 pressed as the ball reaches your hands (between / at both gloves,
+// or gathered at the chest) - within a window that shrinks with the shot's pace - or
+// one trigger with the ball right in that palm (half the window). A squeeze pulls the
+// arms in; letting go quickly throws them out (a punch: the ball comes off livelier).
 // Then it's held to your chest until you let go of both, and rolled out.
 import { launchVelocity } from './deliveries.js';
 import { handPoints } from './keeperplayer.js';
-import { BALL_R } from './ball.js';
+import { BALL_R, BALL_DRAG } from './ball.js';
 import { WINGER_WINDUP } from './scramble.js';
 
 export const KINDS = ['Mixed', 'Low', 'Mid height', 'High', 'At you', 'Penalty', 'Close range'];
 // shot speeds (m/s) by difficulty: easy / medium / hard
 const SPEEDS = [[12, 16], [16, 21], [20, 26]];
-const CATCH_SPEED = [20, 15, 11];   // m/s at most (ball vs gloves) to hold on to it
+// a catch = pressing the trigger(s) as the ball reaches your hands: the window (± s of
+// game time) is CATCH_W_K / pace (m/s), at most CATCH_W_MAX, × CATCH_DIFF by difficulty
+// (36 km/h ±0.14 s, 72 km/h ±0.07, 100 km/h ±0.05 on medium); one hand × ONE_HAND_K
+const CATCH_W_K = 1.4, CATCH_W_MAX = 0.2, CATCH_DIFF = [1.3, 1, 0.75], ONE_HAND_K = 0.5;
+const PRESS_AT = 0.5;               // trigger amount that counts as the press
 const CATCH_R = 0.22;               // m from the ball's centre to the line between the gloves...
 const CATCH_SPAN = 0.85;            // ...with the gloves at most this far apart
+const TWO_R = 0.3;                  // m: or within this of both gloves
+const CHEST_R = 0.38, CHEST_GLOVES = 0.5;   // m: or at the chest with both gloves round it
+const ONE_R = 0.24;                 // m from a glove's centre: right in the palm (touching = glove 0.075 + ball 0.11; a fast ball moves ~0.2 m a step)
+const ONE_LAT = 0.11;              // m: ...with the glove at most this far off the ball's line of flight
+const KEEP_NEAR = 0.9;              // m: a late grab (inside the window) still counts while the ball is this near a glove (0.5: at 90 km/h it had bounced past that 0.03 s after)
 const READY_TIME = 1.0;             // s on your line before the striker starts his run
 const RESULT_WAIT = 1.6;            // s after the result before the next shot
 const PARRY_E = 0.35;               // how much of its pace into the glove comes back off it
+const PUNCH_E = 0.7;                // ...off a glove being thrown out (a punch: released squeeze)
 const DANGER_AT = 0.8;             // s after a parry it's judged (away from danger or not)...
 const DANGER_LOOK = 0.5;            // ...from where it'll be this much later
 const ROLL_OUT = 7;                // m/s a caught ball is rolled out at
 export const KEEPER_SPOT = 0.6;     // m in front of the goal line he starts
+
+// (user: "a measure of how close to the top and bottom corners that shot is so we can
+// use that in future to grade difficulty"): where a shot crosses the goal line (x
+// across, y up), as seen from the keeper. `corner` = metres from the ball's centre to
+// the nearest corner it could be in (post / bar / grass), `score` 1 = right in the
+// corner .. 0 = dead centre of the goal (by distance from the corner, over the centre's);
+// `post` / `edge` = metres in from the post / up from the grass or down from the bar.
+// null if it's off target.
+export function shotPlacement(x, y, G) {
+  if (Math.abs(x) > G.halfW || y > G.h || y < 0) return null;
+  const fromPost = Math.max(0, G.halfW - BALL_R - Math.abs(x));
+  const top = y > G.h / 2, fromEdge = Math.max(0, top ? G.h - BALL_R - y : y - BALL_R);
+  const corner = Math.hypot(fromPost, fromEdge);
+  const centre = Math.hypot(G.halfW - BALL_R, G.h / 2 - BALL_R);
+  // (the keeper faces +z: x < 0 is his right)
+  return { x, y, corner, post: fromPost, edge: fromEdge, score: Math.max(0, Math.min(1, 1 - corner / centre)),
+    which: `${top ? 'top' : 'bottom'} ${x < 0 ? 'right' : 'left'}` };
+}
+// where a ball from p with velocity v crosses the goal plane (gravity + the ball's air
+// drag, as Rapier steps it), or null if it doesn't get there
+export function goalCrossing(p, v, G, step = 1 / 120) {
+  let x = p.x, y = p.y, z = p.z, vx = v.x, vy = v.y, vz = v.z;
+  for (let i = 0; i < 1200 && z > G.z; i++) {
+    vy -= 9.81 * step; const k = 1 / (1 + step * BALL_DRAG); vx *= k; vy *= k; vz *= k;
+    const nz = z + vz * step;
+    if (nz <= G.z) { const f = (z - G.z) / (z - nz || 1); return { x: x + vx * step * f, y: y + vy * step * f }; }
+    x += vx * step; y += vy * step; z = nz;
+    if (y < BALL_R) { y = BALL_R; vy = Math.abs(vy) * 0.65; }   // (a bounce on the way)
+  }
+  return null;
+}
 
 const rnd = (r, a, b) => a + (b - a) * r();
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -107,6 +149,10 @@ export class KeeperSandbox {
       const v0 = launchVelocity({ x: s.target.x - p0.x, y: s.target.y - p0.y, z: s.target.z - p0.z }, s.T);
       this.ball.place(p0.x, p0.y, p0.z, v0);
       this.sound?.kick?.(s.speed);
+      // how near the corner it's going (for grading shots later)
+      const cr = goalCrossing(p0, v0, this.goal);
+      s.place = cr ? shotPlacement(cr.x, cr.y, this.goal) : null;
+      (this.tally.places ??= []).push(s.place ? +s.place.score.toFixed(2) : null);
     }
     if (!s.launched) return;
     const b = this.ball.pos, bv = this.ball.vel;
@@ -117,13 +163,19 @@ export class KeeperSandbox {
     if (!s.parried && !this.holding) {
       const gl = this.gloveHit();
       if (gl) {
-        const u = s.prevV ?? bv, c = gl.translation();
+        // (relative to the glove's own motion: a hand thrown out at it - releasing a
+        // squeeze, keeperplayer.js - sends it away along that swing: a punch / parry)
+        const u0 = s.prevV ?? bv, c = gl.translation(), body = gl.parent(), bc = body.translation(), lv = body.linvel(), av = body.angvel();
+        const rx = c.x - bc.x, ry = c.y - bc.y, rz = c.z - bc.z;
+        const gv = { x: lv.x + av.y * rz - av.z * ry, y: lv.y + av.z * rx - av.x * rz, z: lv.z + av.x * ry - av.y * rx };
+        const u = { x: u0.x - gv.x, y: u0.y - gv.y, z: u0.z - gv.z };
         let nx = b.x - c.x, ny = b.y - c.y, nz = b.z - c.z; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
         const vn = u.x * nx + u.y * ny + u.z * nz;
         if (vn < 0) {
           s.parried = true;
-          const k = (1 + PARRY_E) * vn;
-          this.ball.body.setLinvel({ x: u.x - k * nx, y: u.y - k * ny, z: u.z - k * nz }, true);
+          const k = (1 + (this.controller.gloves?.punching ? PUNCH_E : PARRY_E)) * vn;
+          this.ball.body.setLinvel({ x: u.x - k * nx + gv.x, y: u.y - k * ny + gv.y, z: u.z - k * nz + gv.z }, true);
+          s.gloveV = Math.hypot(gv.x, gv.y, gv.z);
         }
       }
     }
@@ -134,25 +186,71 @@ export class KeeperSandbox {
       const u = s.prevV ?? bv; s.hitV = Math.hypot(u.x, u.y, u.z); s.hitT = s.t;   // its pace as it reached you
     }
 
-    // a catch: both gloves closed round it, not too fast
+    // a catch (user: "if he's got two hands on the ball and L2 and R2 are pressed at the
+    // right time he should catch it. One hand can work too if the hand is in perfect
+    // position. The speed of the shot should just affect the timing"): the ball
+    // reaching your hands (`arrive`) and the trigger presses must come within a window
+    // of each other - CATCH_W_K / pace, so a fast shot leaves a sliver of time
     const g = this.controller.gloves;
-    if (!this.holding && !s.result && g && g.L > 0.5 && g.R > 0.5) {
-      const hp = handPoints(this.player);
+    s.press ??= { L: null, R: null };
+    for (const leg of ['L', 'R']) {
+      const now = g ? g[leg] : 0;
+      if (now > PRESS_AT && !((s.prevG ?? {})[leg] > PRESS_AT)) { s.press[leg] = s.t; (s.pressPos ??= {})[leg] = { ...handPoints(this.player)[leg] }; }
+      (s.prevG ??= {})[leg] = now;
+    }
+    // (a save already called - it came off the gloves - can still become a catch inside the window)
+    const lastArrive = Math.max(s.arrive2 ?? -9, ...Object.values(s.arrive1 ?? {}).map((v) => v ?? -9));
+    if (!this.holding && (!s.result || (s.result === 'SAVED!' && s.t - lastArrive <= CATCH_W_MAX * 1.3))) {
+      const hp = handPoints(this.player), tp = this.player.parts.torso.body.translation();
+      const d = (p) => Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
+      const dL = d(hp.L), dR = d(hp.R);
       // the ball between the gloves: near the line from one to the other, the gloves not too far apart
       const ex = hp.R.x - hp.L.x, ey = hp.R.y - hp.L.y, ez = hp.R.z - hp.L.z, span = Math.hypot(ex, ey, ez);
       const u = Math.max(0, Math.min(1, ((b.x - hp.L.x) * ex + (b.y - hp.L.y) * ey + (b.z - hp.L.z) * ez) / (span * span || 1)));
       const off = Math.hypot(hp.L.x + ex * u - b.x, hp.L.y + ey * u - b.y, hp.L.z + ez * u - b.z);
-      if (span < CATCH_SPAN && off < CATCH_R) {
-        // judged on the ball's speed coming in (the step before: a ball already off your chest reads slow)
-        const hv = this.player.parts.lowerArmL.body.linvel(), hv2 = this.player.parts.lowerArmR.body.linvel(), pv = s.prevV ?? bv;
-        const rel = Math.max(s.hitT != null && s.t - s.hitT < 0.25 ? s.hitV : 0, ...[bv, pv].map((u) => Math.hypot(u.x - (hv.x + hv2.x) / 2, u.y - (hv.y + hv2.y) / 2, u.z - (hv.z + hv2.z) / 2)));
-        s.lastCatchTry = rel;
-        if (rel < CATCH_SPEED[this.difficulty ?? 0]) {
-          this.holding = true; this.controller.holding = true; s.caught = true; s.touched = true;
-          this.ballGroups = this.ball.collider.collisionGroups();
-          this.ball.collider.setCollisionGroups(0);
-          this.result('CAUGHT!', 'held on to it');
-        } else if (!s.tooFast) { s.tooFast = true; this.toast?.('Too hot to hold', `${Math.round(rel * 3.6)} km/h - punch or parry that one`); }
+      const two = (span < CATCH_SPAN && off < CATCH_R) || (dL < TWO_R && dR < TWO_R)
+        || (d(tp) < CHEST_R && dL < CHEST_GLOVES && dR < CHEST_GLOVES);   // (gathered in: hugged to the chest)
+      const pace = () => { const pv = s.prevV ?? bv; return Math.max(3, Math.hypot(pv.x, pv.y, pv.z)); };
+      if (two && s.arrive2 == null) { s.arrive2 = s.t; s.pace2 = pace(); }
+      // one hand: right in the palm - the glove close to the ball's line of flight (not a graze)
+      const pv0 = s.prevV ?? bv, pm = Math.hypot(pv0.x, pv0.y, pv0.z) || 1;
+      const lateral = (p) => { const x = p.x - b.x, y = p.y - b.y, z = p.z - b.z, vx = pv0.x / pm, vy = pv0.y / pm, vz = pv0.z / pm; return Math.hypot(y * vz - z * vy, z * vx - x * vz, x * vy - y * vx); };
+      // (judged where the glove was when you pressed too: the squeeze starts pulling it in
+      // at once, so a press a moment early took the palm out of the ball's way)
+      const palm = (p) => p && d(p) < ONE_R && lateral(p) < ONE_LAT;
+      for (const leg of ['L', 'R']) {
+        const pp = s.pressPos?.[leg] && s.t - s.press[leg] < CATCH_W_MAX ? s.pressPos[leg] : null;
+        if ((palm(hp[leg]) || palm(pp)) && (s.arrive1 ??= {})[leg] == null) { s.arrive1[leg] = s.t; (s.pace1 ??= {})[leg] = pace(); }
+      }
+      const W = (p) => Math.min(CATCH_W_MAX, CATCH_W_K / p) * CATCH_DIFF[this.difficulty ?? 0];
+      const near = Math.min(dL, dR) < KEEP_NEAR;   // (a late grab still needs it at your hands)
+      const inTime = (pt, at, w) => pt != null && at != null && Math.abs(pt - at) <= w && s.t - at <= w;
+      let how = null;
+      if (s.arrive2 != null && near) {
+        const w = W(s.pace2);
+        if (inTime(s.press.L, s.arrive2, w) && inTime(s.press.R, s.arrive2, w)) how = 'two hands';
+      }
+      for (const leg of ['L', 'R']) {
+        const at = s.arrive1?.[leg];
+        if (!how && at != null && near && inTime(s.press[leg], at, W(s.pace1[leg]) * ONE_HAND_K)) how = 'one hand!';
+      }
+      if (how) {
+        this.holding = true; this.controller.holding = true; s.caught = true; s.touched = true;
+        this.ballGroups = this.ball.collider.collisionGroups();
+        this.ball.collider.setCollisionGroups(0);
+        const at = how === 'two hands' ? s.arrive2 : Math.min(...Object.values(s.arrive1).filter((v) => v != null));
+        const off = Math.max(...['L', 'R'].map((l) => s.press[l] != null ? Math.abs(s.press[l] - at) : 0));
+        if (s.result === 'SAVED!') { s.result = ''; this.tally.saves--; }
+        this.result('CAUGHT!', `${how} · timing ${off < 0.02 ? 'perfect' : off.toFixed(2) + ' s off'}`);
+      } else if (!s.missToast && (s.arrive2 != null || s.arrive1) && !near && s.t - (s.arrive2 ?? 0) > 0.05) {
+        // it got to your hands and went: say how the timing was
+        s.missToast = true;
+        const at = s.arrive2 ?? Math.min(...Object.values(s.arrive1 ?? {}).filter((v) => v != null));
+        const pr = [s.press.L, s.press.R].filter((v) => v != null && Math.abs(v - at) < 0.8);
+        if (pr.length) {
+          const dt0 = pr.reduce((a, v) => (Math.abs(v - at) > Math.abs(a - at) ? v : a), pr[0]) - at;
+          this.toast?.(dt0 < 0 ? 'Grabbed too early' : 'Grabbed too late', `by ${Math.abs(dt0).toFixed(2)} s · window ±${W(s.pace2 ?? pace()).toFixed(2)} s at ${Math.round((s.pace2 ?? pace()) * 3.6)} km/h`);
+        }
       }
     }
     if (this.holding) {
@@ -194,7 +292,13 @@ export class KeeperSandbox {
     s.result = what;
     if (what === 'SAVED!') this.tally.saves++;
     if (what === 'CAUGHT!') { this.tally.saves++; this.tally.catches++; }
-    this.toast?.(what, `${sub ? sub + ' · ' : ''}${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
+    this.toast?.(what, `${sub ? sub + ' · ' : ''}${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()}${this.placeText()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
+  }
+  // " · 0.4 m from the top left (corner 82%)" / " · off target"
+  placeText() {
+    const p = this.s?.place;
+    if (!this.s?.launched) return '';
+    return p ? ` · ${p.corner.toFixed(1)} m from the ${p.which} (corner ${Math.round(p.score * 100)}%)` : ' · off target';
   }
   // main.js: the ball went in
   conceded() {
@@ -202,7 +306,7 @@ export class KeeperSandbox {
     if (!s || s.result) return;
     this.release();
     s.result = 'GOAL'; this.tally.goals++;
-    this.toast?.('GOAL', `${s.touched ? 'got a touch, not enough' : 'beaten'} · ${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
+    this.toast?.('GOAL', `${s.touched ? 'got a touch, not enough' : 'beaten'} · ${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()}${this.placeText()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
   }
 
   // the glove collider the ball is touching (ragdoll setGloves), or null

@@ -91,9 +91,22 @@ export class Ragdoll {
     // (Rapier averages the two surfaces' friction by default, so the grass's grip
     // would still half-stop a "slippery" body - use the lower of the two instead)
     const rule = this.R.CoefficientCombineRule;
+    this.footGrip = null;
     for (const p of Object.values(this.parts)) {
       p.collider.setFriction(on ? 0.06 : p.friction);
       p.collider.setFrictionCombineRule(on ? rule.Min : rule.Average);
+    }
+  }
+
+  // the feet's grip on their own (null = normal): the keeper's starfish slides them apart
+  setFootGrip(f) {
+    if (this.footGrip === f) return;
+    this.footGrip = f;
+    const rule = this.R.CoefficientCombineRule;
+    for (const n of ['footL', 'footR']) {
+      const p = this.parts[n];
+      p.collider.setFriction(f == null ? p.friction : f);
+      p.collider.setFrictionCombineRule(f == null ? rule.Average : rule.Min);
     }
   }
 
