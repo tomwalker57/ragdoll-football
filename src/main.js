@@ -1480,7 +1480,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
-    setText(deliveryEl, `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches}`);
+    setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches}`);
     setText(deliveryKeyEl, '□ again · ○ next · ↑ shots');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
@@ -1816,7 +1816,12 @@ function frame() {
     if (s.pressed.dLeft && practice.n > 0) playPractice(practice.n - 1);
     if (s.pressed.dDown) practiceFeet();                                          // ↓ ball at your feet (free play)
   } else if (gameMode === 'keeper') {
-    // □ this shot again · ○ / → the next · ← the one before · ↑ kind of shot
+    // □ this shot again · ○ / → the next · ← the one before · ↑ kind of shot · ↓ shots on / off
+    // (shots off: □ / ○ / → / ← just put you back on your line)
+    if (s.pressed.dDown) {
+      keeperBox.noShots = !keeperBox.noShots; keeperBox.setup(keeperBox.n + 1);
+      showToast(keeperBox.noShots ? 'Shots OFF' : 'Shots ON', keeperBox.noShots ? 'practise your dives · □ back on your line · ↓ shots on' : '↓ to turn them off', 1800);
+    }
     if (s.pressed.dUp) { keeperBox.kind = (keeperBox.kind + 1) % KEEPER_KINDS.length; keeperBox.setup(keeperBox.n + 1); showToast(`Shots: ${KEEPER_KINDS[keeperBox.kind]}`, '↑ to change', 1500); }
     if (s.pressed.cross) keeperBox.setup(keeperBox.n);
     if (s.pressed.ballFeet || s.pressed.dRight) keeperBox.setup(keeperBox.n + 1);

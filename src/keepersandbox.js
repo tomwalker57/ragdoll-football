@@ -43,6 +43,16 @@ export class KeeperSandbox {
     this.n = n;
     this.release();
     this.onShot?.();   // (main.js: back on your line, facing out)
+    // shots off (D-pad ↓, user: "literally just practice diving and movement"): no
+    // shot, the ball and the striker wait out on the pitch
+    if (this.noShots) {
+      this.s = null;
+      this.ball.place(0, BALL_R, this.goal.z + 22);
+      const w = this.wingers.men[0];
+      w.home = { x: 0, z: this.goal.z + 24, number: 9 };
+      w.x = w.home.x; w.z = w.home.z; w.kick = -1;
+      return;
+    }
     const r = rng(this.base * 7919 + n * 104729 + this.kind * 31), G = this.goal;
     let kind = KINDS[this.kind];
     if (kind === 'Mixed') kind = KINDS[1 + Math.floor(r() * (KINDS.length - 1))];
