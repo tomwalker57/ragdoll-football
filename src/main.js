@@ -418,7 +418,7 @@ function startKeeper() {
   keeperBox.difficulty = settings.difficulty;
   keeperBox.setup(0);
   camSnap = true;
-  if (!simulating) showToast('KEEPER SANDBOX', 'Left stick = shuffle across · hold X + left stick = coil that way, let go = dive (longer = further, down = low) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = elbows, both round the ball = catch · D-pad ↓ = shots off', 4500);
+  if (!simulating) showToast('KEEPER SANDBOX', 'Left stick = shuffle across · X = jump · L1 + left stick = lean that way (down = low), + hold X, let go = dive (longer = further) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = elbows, both round the ball = catch · D-pad ↓ = shots off', 4500);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null;

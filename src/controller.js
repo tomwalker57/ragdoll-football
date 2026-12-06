@@ -103,11 +103,16 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
 const KEEPER_LEAN = 1.4;      // × the whole-body lean in goal (no chest bend there)
 const KEEPER_LEAN_RATE = 3;    // × how fast it gets there (5 was too sudden to aim, 1 too slow - user)
-const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.35;
-const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 3.0], KC_UP = [1.2, 5.5], KC_UP_MAX = 4.6, KC_SPIN = [4.5, 0];
-const KC_LOW_H = 0.5, KC_LOW_SPIN = 0.6, KC_LOW_FLAT = 0.6;   // straight-down share: × further, × tip, - this share of the lift
-const KD_LEGS = { hip: 0.9, knee: 1.6 };   // low dives: thighs up, knees folded (no push off the grass)
+const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.6;
+const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 3.0], KC_UP = [1.2, 5.5], KC_UP_MAX = 3.8, KC_SPIN = [4.5, 0];
+const KC_LOW_H = 0.5, KC_LOW_SPIN = 1.0, KC_LOW_FLAT = 0.6, KC_LOW_SIDE = 0.8;   // straight-down share: × further, × tip, - this share of the lift
+const KD_LEGS = { hip: 0.35, knee: 1.3, together: 0.7 };   // low dives: thighs up, knees folded (no push off the grass)
 const KS_COOL = 0.4, KS_TIME = 0.12, KS_FLY = 1.0, KS_STEADY = 6, KS_FACE = 4;
+// (user: dives ended as side flips) the spring decides how far over he goes: past KS_TILT rad from upright
+// (less for high dives, KS_TILT_UP × up share) the roll is stopped at KS_ROLL_STOP /s - the flight itself carries on
+const KEEPER_HOP_STEADY = 10;   // 1/s: a keeper's plain jump (no L1 spring) has its pitch / roll spin stopped this fast
+const KS_CAP_TIME = 0.3;   // s: a keeper's spring can't rise faster than it set for this long
+const KS_TILT = 1.5, KS_TILT_UP = 0.45, KS_TILT_EASE = 0.35, KS_ROLL_STOP = 20;
 const AIR_LETGO_SLOW = 6;   // 1/s: L1 let go in the air - the pitch / roll spin eases off at this rate (~0.17 s)
 const AIR_HOLD = 30;       // how firmly the chosen rotation is held (1/s) - strong, so
                             // torso moves (headers) don't tip the legs the other way
@@ -345,6 +350,7 @@ const JUMP_BUFFER = 0.25;       // s (game time): let go of X this long before l
 const JUMP_GRACE = 0.25;        // s: let go of X this soon after bouncing off the grass (a landing's rebound) still jumps
 const TAKEOFF_MIN = 0.06;        // s: the take-off can't end before this (feet briefly off the grass on the toes at release)
 const JUMP_CEIL = 1.0;           // standing take-off speed is at most this x JUMP_TOPUP_STAND (the legs used to add ~1 m on top)
+const JUMP_CEIL_RUN = 1.1;       // running take-off speed is at most this x its top-up speed (it had no ceiling)
 const RUN_TOPUP = 1.05;          // running jumps: at least this x a standing jump's take-off speed
 // Jumping from a lean: the legs spring along the lean, so you head off that way
 const LEAN_TRAVEL = 0.8;      // horizontal take-off speed = upward speed x tan(weight lean) x this
@@ -1251,7 +1257,8 @@ export class BodyController {
         // leave the legs' push on top and lift the feet ~1.5 m (a second in the
         // air). Now the standing take-off speed is at most `want` (feet ~0.6 m
         // at full power - a top footballer's standing leap).
-        else if (!this.runningJump && vy > want * JUMP_CEIL) P.addVelocity({ y: (want * JUMP_CEIL - vy) * (ending ? 1 : 0.5) });
+        // (running too - user: a jump straight off a running landing went way up, hips 1.76 m vs 1.35)
+        else if (vy > want * (this.runningJump ? JUMP_CEIL_RUN : JUMP_CEIL)) P.addVelocity({ y: (want * (this.runningJump ? JUMP_CEIL_RUN : JUMP_CEIL) - vy) * (ending ? 1 : 0.5) });
         if (dj?.push) {
           dj.given ??= 0;
           const share = ending ? 1 - dj.given : Math.min(1 - dj.given, dt / (this.takeoffDur ?? JUMP_TIME));
@@ -1274,7 +1281,7 @@ export class BodyController {
         P.steerSpin({ pitch: ts.pitch, roll: ts.roll }, ts.heading, ending ? 0.6 : 0.15);
         if (ending) {
           // (the legs may still be extending: a standing jump stays capped for the rest of the push)
-          this.jumpCapVy = !this.runningJump ? want * JUMP_CEIL : null;
+          this.jumpCapVy = want * (this.runningJump ? JUMP_CEIL_RUN : JUMP_CEIL);
           this.airSpin = { pitch: ts.pitch, roll: ts.roll }; // air control starts from the earned spin
           this.takeoffSpin = null; this.releaseVel = null;
         }
@@ -1720,6 +1727,9 @@ export class BodyController {
       // flying and turning as it was (user: "if you're diving and then switch to
       // arms you're still diving"). Back on L1 it carries on from the spin you have.
       this.airSpin = null;
+      // (but a plain jump in goal - no L1 spring - doesn't tumble: a lean from the shuffle sent
+      // him over in the air, 2 falls in 12 runs of shuffling and jumping without L1)
+      if (this.keeperMode && !(this.ks?.fly > 0)) P.steerSpin({ pitch: 0, roll: 0 }, this.heading, Math.min(1, KEEPER_HOP_STEADY * dt));
     } else if (inAir) {
       if (!this.airSpin || layer !== 'body') this.airSpin = P.getSpin(this.heading); // base rotation
       if (layer === 'body') {
@@ -1924,6 +1934,9 @@ export class BodyController {
     p.elbowR = lerp(p.elbowR, elbow, t);
     // (keeper sandbox: hands, gloves, punches, leg blocks, the star)
     if (this.keeperMode) keeperLimbs(this, p, t, dt, { airborne, busy: this.down || this.getUp > 0 || this.dive || this.slide || this.inJump });
+    if (this.keeperMode && this.ks?.fly > 0 && !this.ks.push) {   // (user: the top leg stuck right up) legs together along the body
+      for (const leg of ['L', 'R']) { const sg = leg === 'R' ? 1 : -1; p['hip' + leg].z = lerp(p['hip' + leg].z, sg * STANCE.hipZ * (1 - KD_LEGS.together), t); }
+    }
     if (this.keeperMode && this.ks?.fly > 0 && this.ks.low > 0) {
       const k = this.ks.low;
       for (const leg of ['L', 'R']) { p['hip' + leg].x = lerp(p['hip' + leg].x, STANCE.hipX + KD_LEGS.hip, k); p['knee' + leg] = lerp(p['knee' + leg], -KD_LEGS.knee, k); }
@@ -2789,7 +2802,9 @@ export class BodyController {
       const vy = setUp ? Math.max(0, up - P.centreOfMass().vel.y) : up;
       // tipping that way = spin about up × dir
       ks.push = { left: KS_TIME, vx: dx * hs, vy, vz: dz * hs, wx: dz * sp, wz: -dx * sp };
-      ks.fly = KS_FLY; this.airMoved = true; this.crouch = 0; this.fallSpring = null; this.glide = null;
+      // (and no more than that: the legs straightening out of the crouch added their own push on top - hips 1.86 m on a straight-up spring vs 1.44 for a jump)
+      ks.capVy = setUp ? up : null; ks.capT = KS_CAP_TIME;
+      ks.fly = KS_FLY; ks.tilt = KS_TILT; ks.prevTilt = null; this.airMoved = true; this.crouch = 0; this.fallSpring = null; this.glide = null;
       ks.coil = null;
     };
     const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
@@ -2798,21 +2813,24 @@ export class BodyController {
     const chest = (x, y) => { const d = Math.hypot(x, y) || 1; return { bx: (ch * x - sh * y) / d, v: -(sh * x + ch * y) / d }; };
     const spring = (c, pw) => {
       const { bx, v } = chest(c.x, c.y);
-      const side = Math.abs(bx), upK = Math.max(0, v), lowK = Math.max(0, -v), sg = Math.sign(bx) || 1;
+      const upK = Math.max(0, v), lowK = Math.max(0, -v), sg = Math.sign(bx) || 1;
+      // (a steep-down stick is still a low dive OUT to that side: it was slow to get down - gloves on the grass 0.6-0.8 s)
+      const side = Math.abs(bx) > 0.1 ? Math.max(Math.abs(bx), KC_LOW_SIDE * lowK) : Math.abs(bx);
       // (user: "it should be all the same mechanism" - everything here changes smoothly
       // with the stick's angle, no separate low dive: down on the stick = flatter (less
       // lift), a bit further along, tipping a bit quicker, the knees staying folded)
       const hs = (KC_H[0] + KC_H[1] * pw) * side * (1 - 0.35 * upK) * (1 + KC_LOW_H * lowK);
-      const up = Math.min(KC_UP_MAX, KC_UP[0] * (0.3 + 0.7 * pw) * (1 - KC_LOW_FLAT * lowK) + KC_UP[1] * pw * upK);
+      const up = Math.min(KC_UP_MAX, KC_UP[0] * (0.3 + 0.7 * pw) * (1 - KC_LOW_FLAT * lowK) + KC_UP[1] * pw * upK ** 0.6);   // (^0.6: 1-2 o'clock dives get most of their lift - user: they came out low)
       // (tip: a little more for a steep stick, so a tap up or down a steep line still goes over)
       const sp = (KC_SPIN[0] + KC_SPIN[1] * pw) * Math.max(side, 0.6) * (1 - 0.2 * upK) * (1 + KC_LOW_SPIN * lowK);
       go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, true, lowK);
+      ks.tilt = KS_TILT - KS_TILT_UP * upK;   // how far over the spring tips him - then the roll stops (no side flips)
     };
     // ---- X (knees bend) + left stick = coiled that way (L1 + stick leans the same) ----
     // (user: "holding X should bend his knees and then moving the left stick round
     // should get him ready to spring in any direction") X with the stick in the middle
     // is a plain jump; pushed, he leans that way from the ankles in the crouch.
-    const leanOn = (s.jump || s.body) && !s.legs && m > KL_STICK;
+    const leanOn = s.body && !s.legs && m > KL_STICK;   // (user: without L1 X + stick is a jump - the shuffle hop - never a dive)
     if (!ks.coil && leanOn && ready && P.headHeight > KEEPER_UPRIGHT_HEAD) ks.coil = { x: s.lx, y: s.ly, m, xT: s.jump ? this.crouch * KC_FULL : 0, fullT: 0, wasX: false };   // (X already held: its charge so far counts)
     const c = ks.coil;
     if (c) {
@@ -2824,9 +2842,10 @@ export class BodyController {
       else if (c.xT > 0 && !xHeld) {
         // let go of X: spring along the lean - a tap a little way, a long hold a full dive
         spring(c, KC_MIN + (1 - KC_MIN) * Math.min(1, c.xT / KC_FULL));
-      } else if (!s.body && !xHeld) { ks.coil = null; this.crouch = 0; }   // let go: stand up again
+      } else if (!s.body) { ks.coil = null; if (!xHeld) this.crouch = 0; }   // let go of L1: no dive (X still held = a plain jump)
       else {
-        c.fullT = !xHeld && c.m > KL_FULL && Math.abs(chest(c.x, c.y).bx) > 0.3 ? c.fullT + real : 0;
+        const cv = chest(c.x, c.y);   // (never for an upward lean: leaning to the top corner and then pressing X tipped him over at no power first)
+        c.fullT = !xHeld && c.m > KL_FULL && Math.abs(cv.bx) > 0.3 && cv.v < 0.2 ? c.fullT + real : 0;
         if (c.fullT > KL_TIP_AFTER) {   // leaned right over: a little fall that way, no lift
           spring(c, 0);   // (the same dive at no power)
         }
@@ -2850,6 +2869,11 @@ export class BodyController {
       for (const k of ['vx', 'vy', 'vz', 'wx', 'wz']) f[k] *= 1 - share;
       if ((f.left -= dt) <= 1e-6) ks.push = null;
     }
+    if (ks.capT > 0 && ks.capVy != null) {
+      ks.capT -= dt;
+      const vy = P.centreOfMass().vel.y;
+      if (!ks.push && vy > ks.capVy) P.addVelocity({ y: ks.capVy - vy });
+    }
     if (ks.fly > 0) {
       ks.fly -= dt; this.airMoved = true;
       // (user: "the dive needs to carry through the momentum, not just freeze in the
@@ -2870,6 +2894,12 @@ export class BodyController {
         fix.addScaledVector(F, -fix.dot(F));
         const k = Math.min(1, KS_STEADY * dt);
         P.addSpin(fix.sub(off).multiplyScalar(k));
+        // the roll stops where the spring said (only while it's still tipping him further)
+        const pq = P.parts.pelvis.body.rotation(), tilt = Math.acos(clamp(1 - 2 * (pq.x * pq.x + pq.z * pq.z), -1, 1));
+        const along = w.dot(F), rising = ks.prevTilt != null && tilt > ks.prevTilt;
+        ks.prevTilt = tilt;
+        const over = clamp((tilt - (ks.tilt ?? KS_TILT) + KS_TILT_EASE) / KS_TILT_EASE, 0, 1);
+        if (rising && over > 0 && !ks.push) P.addSpin(F.clone().multiplyScalar(-along * over * Math.min(1, KS_ROLL_STOP * dt)));
         const v = P.centreOfMass().vel, vf = v.x * F.x + v.z * F.z;
         P.addVelocity({ x: -k * vf * F.x, y: 0, z: -k * vf * F.z });
       }
