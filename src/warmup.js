@@ -126,6 +126,48 @@ export const STEPS = [
       const p = c.touchPart();
       return !!p && /^(foot|shin)/.test(p) && !c.deliveries.live?.bounced;
     } },
+  // ---- IN GOAL (user: "the level 20 tutorial... added to the end of the regular
+  // tutorial once you've reached there"): only once the keeper levels (21+) are open
+  // (ctx.keeperOpen). keeper = you're in goal; shot = a fixed, slow shot from the striker ----
+  { part: 'IN GOAL', layer: 'walk', keeper: true, title: 'Gloves on', coach: 'In goal now. Shuffle across to each post and back - stay low, stay square.',
+    how: 'Left stick = a squatted side-step. No running in goal.',
+    init(v, c) { v.x0 = c.player.pelvisPos.x; },
+    check(v, c) {
+      const x = c.player.pelvisPos.x;
+      if (x < -2) v.left = true; if (x > 2) v.right = true;
+      v.prog = ((v.left ? 1 : 0) + (v.right ? 1 : 0)) / 2; v.count = `${(v.left ? 1 : 0) + (v.right ? 1 : 0)} / 2 posts`;
+      return v.left && v.right;
+    } },
+  { part: 'IN GOAL', layer: 'legs', keeper: true, title: 'Hands', coach: 'Hold R1 - the sticks are your arms now. Both hands up high, like a ball over your head.',
+    how: 'R1 + both sticks up. Let go of R1 and the arms come back to the ready position.',
+    check(v, c, dt) { const h = c.hands(); return hold(v, dt, h.L.y > 1.72 && h.R.y > 1.72, 0.5); } },   // (full stretch in the ready squat ~1.8 m)
+  { part: 'IN GOAL', layer: 'legs', keeper: true, title: 'Reach for the bar', coach: 'Jump and touch the crossbar height - arms up as you go.',
+    how: 'X to jump. In the air the sticks are your arms anyway - push them up.',
+    check(v, c) { const h = c.hands(); if (Math.max(h.L.y, h.R.y) > 2.35) return true; v.prog = Math.min(1, Math.max(0, (Math.max(h.L.y, h.R.y) - 1.6) / 0.75)); return false; } },
+  { part: 'IN GOAL', layer: 'body', keeper: true, title: 'Dive', coach: 'Now a proper dive. Lean that way, coil, and spring - full length.',
+    how: 'Hold L1, push the left stick left or right, hold X a moment, let go. △ gets you back up.',
+    init(v, c) { v.x0 = c.player.pelvisPos.x; },
+    check(v, c) {
+      if (c.controller.ks?.fly > 0) v.flew = true;
+      const dx = Math.abs(c.player.pelvisPos.x - v.x0);
+      if (v.flew) v.prog = Math.min(1, dx / 1.8);
+      return v.flew && dx > 1.8 && c.player.pelvisPos.y < 0.5;
+    } },
+  { part: 'IN GOAL', layer: 'body', keeper: true, title: 'Low dive', coach: 'Down at the bottom corner - get a glove on the grass, quick.',
+    how: 'L1 + left stick down-left or down-right (towards the corner), a tap of X, let go.',
+    init(v, c) { v.x0 = c.player.pelvisPos.x; },
+    check(v, c) {
+      const h = c.hands(), dx = Math.abs(c.player.pelvisPos.x - v.x0);
+      return dx > 0.9 && Math.min(h.L.y, h.R.y) < 0.25;
+    } },
+  { part: 'IN GOAL', layer: 'legs', keeper: true, title: 'Catch', coach: 'I\'ll knock one at you, nice and slow. Catch it - and hold on to it.',
+    how: 'Squeeze L2 + R2 as it reaches your gloves, and keep holding until you\'re settled.',
+    speed: 0.4, shot: { spot: { x: 0.4, z: 2 }, target: { x: 0, y: 1.0, z: -11 }, speed: 13 },
+    check(v, c) { return !!c.keeperShot()?.caught; } },
+  { part: 'IN GOAL', layer: 'body', keeper: true, title: 'Save', coach: 'Last one - this one\'s going in the corner. Get across and keep it out.',
+    how: 'Dive at it (L1 + stick + X). Gloves out: tip it round the post, push it wide, or catch it.',
+    speed: 0.4, shot: { spot: { x: -3, z: 6 }, target: { x: 2.0, y: 0.75, z: -11 }, speed: 16 },
+    check(v, c) { const s = c.keeperShot(); return s?.result === 'SAVED!' || !!s?.caught; } },
 ];
 
 const HURDLE_H = 0.45, HURDLE_W = 2.4;   // m
@@ -185,25 +227,33 @@ export function makeCone(scene) {
 export class WarmUp {
   constructor(ctx) { this.ctx = ctx; this.i = 0; this.v = {}; this.doneT = -1; this.finished = false; this.redo = 0; }
   get step() { return STEPS[this.i]; }
+  // how many steps there are for you: the IN GOAL part once the keeper levels are open
+  get total() { return this.ctx.keeperOpen() ? STEPS.length : STEPS.findIndex((s) => s.keeper); }
+  get keeperFrom() { return STEPS.findIndex((s) => s.keeper); }
   start(i = 0) {
-    this.i = Math.max(0, Math.min(STEPS.length - 1, i));
+    this.i = Math.max(0, Math.min(this.total - 1, i));
     this.finished = false;
     this.begin();
   }
   begin() {
     const c = this.ctx, st = this.step;
+    c.inGoal(!!st.keeper);   // (before the step's init: it puts you on your line)
     this.v = { goals0: c.goals() }; this.doneT = -1; this.redo = 0;
     c.hideCone(); c.hideHurdle();
-    st.init?.(this.v, c);
-    this.setupBall();
+    // (in goal the setup puts you on your line first; outfield steps as they always were)
+    if (st.keeper) { this.setupBall(); st.init?.(this.v, c); } else { st.init?.(this.v, c); this.setupBall(); }
   }
   setupBall() {
     const c = this.ctx, st = this.step;
-    if (!st.ball) c.parkBall();
+    if (st.keeper) c.keeperSetup(st.shot ?? null);
+    else if (!st.ball) c.parkBall();
     else if (st.ball === 'feet') c.ballToFeet();
     else c.playIn(st.ball, st.at);
   }
-  next() { if (this.i < STEPS.length - 1) this.start(this.i + 1); else { this.finished = true; this.ctx.hideCone(); this.ctx.hideHurdle(); this.ctx.parkBall(); } }
+  next() {
+    if (this.i < this.total - 1) this.start(this.i + 1);
+    else { this.finished = true; this.ctx.hideCone(); this.ctx.hideHurdle(); this.ctx.parkBall(); this.ctx.onFinish?.(this.total); }
+  }
   // per physics step
   update(dt) {
     if (this.finished) return;
@@ -212,6 +262,12 @@ export class WarmUp {
     // (user: "if you fall over near the start it doesn't tell you how to get back up")
     if (c.controller.down && !(c.controller.getUp > 0)) { this.v.msg = "You're down - press △ to get up"; this.v.msgT = 0.3; }
     if (st.check(this.v, c, dt)) { this.doneT = 0; this.v.prog = 1; return; }
+    // a keeper shot that's over without doing the job: the same one again
+    if (st.shot) {
+      const s = c.keeperShot();
+      this.redo = s?.result && !c.holding() ? this.redo + dt : 0;
+      if (this.redo > 1.6) { this.redo = 0; this.setupBall(); this.v.msg = s.result === 'GOAL' ? 'Beaten - here it comes again' : 'Again - catch this one'; this.v.msgT = 2; }
+    }
     // ball steps: a new ball when this one's gone (no need to press anything)
     if (st.ball) {
       const b = c.ball.pos, pp = c.player.pelvisPos, live = c.deliveries.live;

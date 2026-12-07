@@ -18,6 +18,7 @@ import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
 import { WarmUp, STEPS, makeCone, makeHurdle } from './warmup.js';
+import { handPoints } from './keeperplayer.js';
 import { Sound } from './sound.js';
 import { Achievements, ACHIEVEMENTS } from './achievements.js';
 
@@ -142,7 +143,7 @@ function checkGoal(dt) {
   const b = ball.pos;
   if (goalCooldown === 0 && b.z < GOAL_Z - BALL_R && b.z > GOAL_Z - 2 && Math.abs(b.x) < GOAL_HALF_W - BALL_R && b.y < GOAL_H - BALL_R) {
     goalCooldown = 3;
-    if (gameMode === 'keeper') { keeperBox.conceded(); return; }   // (you're in goal: that's one against you)
+    if (controller.keeperMode) { keeperBox.conceded(); return; }   // (you're in goal - sandbox, keeper levels, warm-up: that's one against you)
     pendingSave = 0; // (he touched it but it still went in)
     // (user: an achievement for scoring with a handball - it went in off your hand)
     if (handAgo < 3) { earn('handOfGod'); if (!simulating) setTimeout(() => showToast('HAND OF GOD!', "the referee didn't see a thing"), 900); }
@@ -321,7 +322,7 @@ const starHtml = (n, of = 3) => '★'.repeat(n) + `<i>${'☆'.repeat(of - n)}</i
 // the three stars as rows - what each needs, ticked when done. now = this
 // attempt's {n} (the result panel: ✓ this time / ✓ before / ✗), else just the best.
 function starRows(sit, best = 0, now = null) {
-  const rows = [['★', sit.must ? `Score it - ${sit.must.text}` : 'Score it'],['★★', sit.stars?.[0]?.text], ['★★★', sit.stars && `+ ${sit.stars[1].text}`]];
+  const rows = [['★', sit.keeper ? 'Keep it out' : sit.must ? `Score it - ${sit.must.text}` : 'Score it'],['★★', sit.stars?.[0]?.text], ['★★★', sit.stars && `+ ${sit.stars[1].text}`]];
   return rows.filter((r) => r[1]).map(([s, text], i) => {
     const k = i + 1, did = !!now && now.n >= k, had = best >= k;
     const cls = did ? 'ok' : had ? 'had' : 'no';
@@ -337,6 +338,11 @@ function levelStatsHtml(sit) {
   // (counts only kept per level since this was added - older goes show '–', not 0)
   const pc = (a, b) => (b && a != null ? ` <i>${Math.round((100 * a) / b)}%</i>` : '');
   const cell = (label, v, of) => `<span><b>${v ?? '–'}</b>${pc(v, of)}<small>${label}</small></span>`;
+  // in goal: kept out, away from danger, caught, and goals prevented (xGOT faced − let in)
+  if (sit.keeper) return `<div class="lstats">${[
+    cell('goes', d.played), cell('kept out', d.kept ?? 0, d.played), cell('away from danger', d.safe ?? 0, d.played), cell('caught', d.caught ?? 0, d.played),
+    cell('xGOT a shot', ((d.xgot ?? 0) / d.played).toFixed(2)), cell('goals prevented', fmtPlus((d.xgot ?? 0) - (d.conceded ?? 0))),
+  ].join('')}</div>`;
   return `<div class="lstats">${[
     cell('goes', d.played), cell('got a touch', d.touched, d.played), d.kicks ? cell('kicks connected', `${d.kicksHit ?? 0}/${d.kicks}`) : '',
     cell('shots', d.shots), cell('on target', d.onTarget, d.shots), cell('scored', d.goals, d.played),
@@ -345,22 +351,36 @@ function levelStatsHtml(sit) {
   ].join('')}</div>`;
 }
 // the next star to go for on a level ('' once it has all three)
-const nextStar = (sit, best) => (best >= 3 ? '' : best === 0 ? 'score it' : best === 1 ? sit.stars?.[0]?.text : `${sit.stars?.[0]?.text} + ${sit.stars?.[1]?.text}`);
+const nextStar = (sit, best) => (best >= 3 ? '' : best === 0 ? (sit.keeper ? 'keep it out' : 'score it') : best === 1 ? sit.stars?.[0]?.text : `${sit.stars?.[0]?.text} + ${sit.stars?.[1]?.text}`);
 const starReqs = (sit) =>(sit.stars ? `★★ ${sit.stars[0].text} · ★★★ + ${sit.stars[1].text}` : '');
 
 // put a level's ball in (levels and sudden death)
 function playLevel(n, toast = true) {
   deliveries.index = n - 1; deliveries.custom = null;
   levelResult = null; resultIn = -1; resultAfterInstant = false;
+  const sit = SITUATIONS[n - 1];
+  if (!sit.keeper && controller.keeperMode) stopKeeper();
   applyDifficulty(); ball.mesh.visible = true;   // (after the warm-up: no keeper / help there)
-  crossIn(LEVEL_READY);
-  const sit = deliveries.situation;
+  if (sit.keeper) {
+    // in goal: a new shot each go, about as hard as the level says (keepersandbox.js planShot)
+    goInGoal();
+    keeperBox.level = sit.keeper;
+    keeperBox.base = (Math.random() * 1e9) >>> 0;
+    keeperBox.setup(0);
+    keeperGo = { done: false, result: '' };
+    // (first time in goal: the warm-up's IN GOAL part teaches it)
+    if (!simulating && !keeperNudged && !localStorage.getItem(KEEPER_WARMUP_KEY)) { keeperNudged = true; setTimeout(() => showToast('You\'re in goal!', 'new in the WARM-UP: an IN GOAL part - Options → WARM-UP teaches the keeper moves', 4500), 2400); }
+  } else {
+    keeperGo = null;
+    crossIn(LEVEL_READY);
+  }
   if (!simulating && toast) showToast(`${gameMode === 'sudden' ? 'SUDDEN DEATH · ' : ''}Level ${n}: ${sit.name}`, `${sit.desc}${gameMode === 'levels' ? ` · ${starReqs(sit)}` : ''}`, 2200, true);
 }
 function startLevel(n) {
   gameMode = 'levels';
   firstTimeNudge();
   n = Math.max(1, Math.min(SITUATIONS.length, n));
+  if (keeperWarmupFirst(n)) return;
   progress.level = n; saveProgress();
   playLevel(n);
 }
@@ -415,23 +435,32 @@ function keeperToLine() {
   player.reset({ x: 0, z: GOAL_Z + KEEPER_SPOT, yaw: Math.PI }); controller.reset();
   controller.heading = Math.PI; movement.momentum = 0; movement.amp = 0;
 }
-function startKeeper() {
-  gameMode = 'keeper';
+// you in goal (the sandbox, keeper levels 21-25, the warm-up's IN GOAL part): no AI
+// keeper or defenders, the striker out front, the keeper's kit and gloves on
+function goInGoal() {
   if (instant?.rp) endInstant(); else instant = null;
   newSequence();
   deliveries.clear(); deliveries.custom = null; deliveries.attempt = null; launchIn = -1;
   keeper.setLevel(0);
   defender.setup(null); defender2.setup(null);
   wingers.show(true); wingers.men.forEach((w, i) => { if (i) for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = false; });
-  controller.keeperMode = true;
-  player.setOutfit(playerParts(MY_KEEPER_KIT)); player.setArmFrame(true); player.setGloves(true);
+  if (!controller.keeperMode) {
+    controller.keeperMode = true;
+    player.setOutfit(playerParts(MY_KEEPER_KIT)); player.setArmFrame(true); player.setGloves(true);
+  }
   keeperBox.difficulty = settings.difficulty;
-  keeperBox.setup(0);
+  ball.mesh.visible = true;
   camSnap = true;
+}
+function startKeeper() {
+  gameMode = 'keeper';
+  keeperBox.level = null;
+  goInGoal();
+  keeperBox.setup(0);
   if (!simulating) showToast('KEEPER SANDBOX', 'Left stick = shuffle across · X = jump · L1 + left stick = lean that way (down = low), + hold X, let go = dive (longer = further) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = grab in (press as the ball reaches your hands = catch, let go quick = punch) · on the grass L2 / R2 = leg blocks, both = starfish · D-pad ↓ = shots off', 5000);
 }
 function stopKeeper() {
-  keeperBox.release(); keeperBox.s = null;
+  keeperBox.release(); keeperBox.s = null; keeperBox.level = null; keeperBox.noShots = false; keeperGo = null;
   controller.keeperMode = false; controller.holding = false;
   player.setOutfit(playerParts(PLAYER_KIT)); player.setArmFrame(false); player.setGloves(false);
   wingers.show(false);
@@ -596,8 +625,36 @@ function endScramble() {
     title: sc.goals > was && sc.goals > 0 ? `NEW BEST! ${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}` : `${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}`,
     sub: `from ${sc.balls} ball${sc.balls === 1 ? '' : 's'} in ${SCRAMBLE_TIME} s · best ${Math.max(was, sc.goals)} (${DIFFICULTIES[d].name})` };
 }
+// a keeper level's go (null outfield): { done, result } - the shot is keeperBox.s
+let keeperGo = null, keeperNudged = false;
+function keeperLevelStep(dt) {
+  keeperBox.step(dt);
+  const s = keeperBox.s, k = keeperGo;
+  // over once there's a verdict - a save waits for where the parry goes (away from danger?)
+  if (!k.done && s?.result && !(s.result === 'SAVED!' && s.safe == null)) {
+    k.done = true; k.result = s.result; resultIn = RESULT_DELAY;
+    if (counting()) {
+      const a = keeperAt(), d = stats.delivery(deliveries.situation.name);
+      d.played++; d.kept = (d.kept ?? 0) + (a.scored ? 1 : 0); d.caught = (d.caught ?? 0) + (a.caught ? 1 : 0);
+      d.safe = (d.safe ?? 0) + (a.safe ? 1 : 0); d.xgot = (d.xgot ?? 0) + (s.xg ?? 0); d.conceded = (d.conceded ?? 0) + (a.scored ? 0 : 1);
+      stats.dirty = true;
+    }
+  }
+  if (k.done && !levelResult && resultIn > 0 && (resultIn -= dt) <= 0) showResult();
+}
+// how a keeper go went, shaped like an attempt (scored = kept out) for the level / sudden-death results
+function keeperAt() {
+  const r = keeperGo?.result ?? '', s = keeperBox.s ?? {};
+  const scored = r !== 'GOAL' && r !== '', caught = r === 'CAUGHT!';
+  const safe = caught || (r === 'SAVED!' && !!s.safe) || r === 'Wide' || r === 'Missed' || r === 'Stopped';
+  const n = scored ? 1 + (safe ? 1 : 0) + (safe && caught ? 1 : 0) : 0;
+  return { scored, caught, safe, xgot: s.xg, kmh: (s.speed ?? 0) * 3.6,
+    got: { n, kmh: (s.speed ?? 0) * 3.6, whyA: safe ? '' : 'parried back in front of goal', whyB: caught ? '' : s.spilled ? 'spilled it' : 'not held' },
+    keeperMiss: r === 'GOAL' ? (s.touched ? 'Beaten - you got a touch, not enough' : 'Beaten') : '' };
+}
 // Levels: decide when an attempt is over, and how it went
 function levelStep(dt) {
+  if (keeperGo) return keeperLevelStep(dt);
   if (launchIn > 0) { holdBall(); if ((launchIn -= dt) <= 0) launchNow(); }
   const at = deliveries.attempt;
   if (!at || levelResult || at.done) {
@@ -645,7 +702,8 @@ function levelScored(n, got) {
   return was;
 }
 function missWhy(at) {
-  return at?.disallowed ? `No goal - ${at.whyNot}`
+  return at?.keeperMiss ? at.keeperMiss
+    : at?.disallowed ? `No goal - ${at.whyNot}`
     : at?.late ? 'Too late - it has to go in first time'
     : at?.saved ? 'Saved by the keeper'
     : at?.defended === 'blocked' ? (at.touched ? 'Blocked by the defender' : 'The defender got there first')
@@ -656,19 +714,19 @@ function missWhy(at) {
     : at && !at.touched ? 'Missed it' : 'No goal';
 }
 function showResult() {
-  const at = deliveries.attempt, n = levelNo();
+  const at = keeperGo ? keeperAt() : deliveries.attempt, n = levelNo();
   const sit = SITUATIONS[n - 1];
   if (gameMode === 'sudden') return showSuddenResult(at, n);
   if (at?.scored) {
     const got = at.got ?? { n: 1 };
     const was = levelScored(n, got), best = Math.max(was, got.n);
     levelResult = { scored: true, stars: got.n,
-      title: got.n > was && was > 0 ? 'NEW BEST!' : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : 'GOAL!',
-      sub: `${got.kmh > 1 ? `${Math.round(got.kmh)} km/h · ` : ''}${at.xg != null ? `${xgText(at.xg)} · ` : ''}${best === 3 ? 'all three stars on this level ✓' : `next: ${'★'.repeat(best + 1)} ${nextStar(sit, best)}`}`,
+      title: got.n > was && was > 0 ? 'NEW BEST!' : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : keeperGo ? (at.caught ? 'CAUGHT!' : 'SAVED!') : 'GOAL!',
+      sub: `${got.kmh > 1 ? `${Math.round(got.kmh)} km/h · ` : ''}${at.xg != null ? `${xgText(at.xg)} · ` : ''}${at.xgot != null ? `xGOT ${at.xgot.toFixed(2)} · ` : ''}${best === 3 ? 'all three stars on this level ✓' : `next: ${'★'.repeat(best + 1)} ${nextStar(sit, best)}`}`,
       html: starRows(sit, best, got) };
   } else {
     const best = progress.stars[n - 1] || 0;
-    levelResult = { scored: false, title: `LEVEL ${n}`, sub: missWhy(at) + (at?.xg != null ? ` · ${xgText(at.xg)} chance` : ''), html: starRows(sit, best, { n: 0 }) };
+    levelResult = { scored: false, title: `LEVEL ${n}`, sub: missWhy(at) + (at?.xg != null ? ` · ${xgText(at.xg)} chance` : '') + (at?.xgot != null ? ` · ${Math.round(at.kmh)} km/h · xGOT ${at.xgot.toFixed(2)}` : ''), html: starRows(sit, best, { n: 0 }) };
   }
 }
 function showSuddenResult(at, n) {
@@ -683,7 +741,7 @@ function showSuddenResult(at, n) {
     if (n === SITUATIONS.length) { earn('perfectRun'); sudden.over = true; }
     levelResult = { scored: true, stars: 0,
       title: n === SITUATIONS.length ? `ALL ${SITUATIONS.length}! SUDDEN DEATH BEATEN` : `${n} IN A ROW`,
-      sub: n === SITUATIONS.length ? `you scored every level first time · ${DIFFICULTIES[d].name}` : `GOAL! next: level ${n + 1}, ${SITUATIONS[n].name} · best ${progress.sudden[d]}` };
+      sub: n === SITUATIONS.length ? `you scored every level first time · ${DIFFICULTIES[d].name}` : `${keeperGo ? 'KEPT OUT!' : 'GOAL!'} next: level ${n + 1}, ${SITUATIONS[n].name} · best ${progress.sudden[d]}` };
   } else {
     sudden.over = true;
     levelResult = { scored: false, stars: 0, title: 'OUT!',
@@ -895,8 +953,39 @@ const warm = new WarmUp({
   parkBall: () => { deliveries.clear(); deliveries.attempt = null; launchIn = -1; ball.place(-30, BALL_R, 12); ball.mesh.visible = false; },
   ballToFeet: () => { ball.mesh.visible = true; ballToFeet(); },
   playIn: (name, at) => { ball.mesh.visible = true; deliveries.custom = null; deliveries.index = Math.max(0, SITUATIONS.findIndex((x) => x.name === name)); crossIn(0.8, at); },
+  // IN GOAL (the keeper part, once the keeper levels are open)
+  keeperOpen: () => progress.unlocked >= KEEPER_FIRST,
+  inGoal: (on) => {
+    if (on && !controller.keeperMode) goInGoal();
+    else if (!on && controller.keeperMode) { stopKeeper(); keeper.setLevel(0); deliveries.easy = true; }   // (back to the training-ground warm-up: no keeper, all the help)
+  },
+  keeperSetup: (shot) => {
+    keeperBox.noShots = !shot;
+    keeperBox.level = shot ? { shot: { ...shot, T: Math.hypot(shot.target.x - shot.spot.x, shot.target.z - shot.spot.z) / shot.speed }, ready: 1.2, kind: 'shot' } : null;
+    keeperBox.setup(0);
+  },
+  keeperShot: () => keeperBox.s,
+  holding: () => keeperBox.holding,
+  hands: () => handPoints(player),
+  onFinish: (total) => { if (total === STEPS.length) localStorage.setItem(KEEPER_WARMUP_KEY, '1'); },
 });
-function startWarmup(i = 0) {
+// (user: "you don't really unlock the goalkeeper until level 20, so that part of the
+// warm-up isn't available until then, at which point it takes you back to it to do and
+// then you continue with the levels"): heading into a keeper level before the IN GOAL
+// warm-up is done takes you there first; when it's done, → carries on with that level
+function keeperWarmupFirst(n) {
+  if (n < KEEPER_FIRST || localStorage.getItem(KEEPER_WARMUP_KEY) || simulating) return false;
+  progress.level = n; saveProgress();
+  startWarmup(warm.keeperFrom);
+  showToast('You\'re going in goal!', `level ${KEEPER_FIRST - 1} done - the keeper levels are open. Warm up in goal first, then it's on to level ${n}`, 4500);
+  return true;
+}
+// the first keeper level (warm-up: the IN GOAL part shows from here on)
+const KEEPER_FIRST = SITUATIONS.findIndex((s) => s.keeper) + 1;
+const KEEPER_WARMUP_KEY = 'ragdollFootball.keeperWarmupDone';
+function startWarmup(i = null) {
+  // (done the warm-up, the keeper levels open and the IN GOAL part not done yet: start there)
+  i ??= warmDone && warm.ctx.keeperOpen() && !localStorage.getItem(KEEPER_WARMUP_KEY) ? warm.keeperFrom : 0;
   gameMode = 'warmup';
   levelResult = null; deliveries.custom = null;
   player.reset(); controller.reset(); keeper.reset();
@@ -916,15 +1005,17 @@ function drawWarmup() {
     if (!localStorage.getItem(WARMUP_KEY)) localStorage.setItem(WARMUP_KEY, '1');
     warmDone = true; newHereEl.classList.add('off');
     earn('warmup');
-    setText(warmPartEl, `WARM-UP · ${STEPS.length} / ${STEPS.length}`); setText(warmTitleEl, 'Warmed up!');
-    setText(warmCoachEl, "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
-    warmFillEl.style.width = '100%'; setText(warmKeysEl, '→ go to the LEVELS · ← warm up again · Options menu');
+    const inGoalToo = warm.total === STEPS.length;
+    if (inGoalToo && !localStorage.getItem(KEEPER_WARMUP_KEY)) localStorage.setItem(KEEPER_WARMUP_KEY, '1');
+    setText(warmPartEl, `WARM-UP · ${warm.total} / ${warm.total}`); setText(warmTitleEl, 'Warmed up!');
+    setText(warmCoachEl, inGoalToo ? `That's the lot - in goal too. The keeper levels (${KEEPER_FIRST}-${KEEPER_FIRST + 4}) are waiting.` : "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
+    warmFillEl.style.width = '100%'; setText(warmKeysEl, `→ ${inGoalToo && progress.level >= KEEPER_FIRST ? `on to level ${progress.level}` : 'go to the LEVELS'} · ← warm up again · Options menu`);
     warmEl.classList.add('done');
     return;
   }
   warmEl.classList.remove('done');
   const st = warm.step, v = warm.v, ok = warm.doneT >= 0;
-  setText(warmPartEl, `WARM-UP ${warm.i + 1} / ${STEPS.length} · ${st.part}`);
+  setText(warmPartEl, `WARM-UP ${warm.i + 1} / ${warm.total} · ${st.part}`);
   setText(warmTitleEl, ok ? `✓ ${st.title}` : st.title + (v.count ? `  ${v.count}` : ''));
   setText(warmCoachEl, ok ? ['Lovely.', 'Nice one.', 'Good.', 'Spot on.', 'Great stuff.'][warm.i % 5] : v.msg ?? st.coach);
   warmCoachEl.classList.toggle('note', !ok && !!v.msg);
@@ -1375,6 +1466,7 @@ function physicsStep(s) {
   else if (gameMode === 'keeper') keeperBox.step(STEP);
   else if (gameMode === 'warmup') {
     if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
+    if (controller.keeperMode) keeperBox.step(STEP);   // (IN GOAL)
     warm.ctx.raw = s; warm.update(STEP);
   }
 }
@@ -1517,7 +1609,7 @@ function drawRecords() {
     + row('Saved by the keeper', S.saved) + row('Best scoring streak', `${S.bestStreak} in a row`)
     + row('Time played', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`);
   const by = SITUATIONS.map((sit) => [sit.name, S.byDelivery[sit.name]]).filter(([, d]) => d?.played);
-  if (by.length) html += '<h3>BY LEVEL (touched · on target · goals / goes)</h3><div class="small" style="opacity:0.7;text-align:left">more on each level: LEVELS page</div>' + by.map(([n, d]) => row(SITUATIONS.some((s) => s.name === n) ? `${SITUATIONS.findIndex((s) => s.name === n) + 1}. ${esc(n)}` : esc(n), `${pct(d.touched ?? 0, d.played)} · ${d.shots ? pct(d.onTarget ?? 0, d.shots) : '-'} · ${d.goals} / ${d.played}`)).join('');
+  if (by.length) html += '<h3>BY LEVEL (touched · on target · goals / goes)</h3><div class="small" style="opacity:0.7;text-align:left">more on each level: LEVELS page</div>' + by.map(([n, d]) => row(SITUATIONS.some((s) => s.name === n) ? `${SITUATIONS.findIndex((s) => s.name === n) + 1}. ${esc(n)}` : esc(n), SITUATIONS.find((s) => s.name === n)?.keeper ? `in goal · kept out ${d.kept ?? 0} / ${d.played} · caught ${d.caught ?? 0}` : `${pct(d.touched ?? 0, d.played)} · ${d.shots ? pct(d.onTarget ?? 0, d.shots) : '-'} · ${d.goals} / ${d.played}`)).join('');
   statsBoxEl.innerHTML = html;
 }
 function drawHud(s, dt) {
@@ -1530,7 +1622,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
-    setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches} · xG faced ${(kt.xg ?? 0).toFixed(1)} · prevented ${keeperBox.prevented >= 0 ? '+' : ''}${keeperBox.prevented.toFixed(1)}`);
+    setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches} · xGOT faced ${(kt.xg ?? 0).toFixed(1)} · prevented ${keeperBox.prevented >= 0 ? '+' : ''}${keeperBox.prevented.toFixed(1)}`);
     setText(deliveryKeyEl, '□ again · ○ next · ↑ shots');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
@@ -1724,7 +1816,7 @@ function frame() {
   // (in goal, user: "slow down a bit more when you're mid dive so you have time to get
   // the hands right") once a drop / spring is under way the whole game eases down to
   // KEEPER_DIVE_SPEED - a press mid-dive (the gloves) doesn't lift it
-  const diving = gameMode === 'keeper' && controller.ks?.fly > 0 && !controller.ks.push
+  const diving = controller.keeperMode && controller.ks?.fly > 0 && !controller.ks.push
     && player.parts.pelvis.body.translation().y > 0.35;   // (not once he's lying on the grass)
   const base = speedNow * slow, diveTo = diving && base > KEEPER_DIVE_SPEED ? KEEPER_DIVE_SPEED / base : 1;
   keeperDiveK = diveTo < keeperDiveK ? Math.max(diveTo, keeperDiveK - dt * DIVE_SLOW_IN) : Math.min(diveTo, keeperDiveK + dt * DIVE_SLOW_OUT);
@@ -1841,7 +1933,7 @@ function frame() {
     // on; ←→ step through the levels; ↓ does nothing, so no accidental saves)
     const goNext = () => {
       if (canNext()) startLevel(progress.level + 1);
-      else if (progress.level < SITUATIONS.length) showToast(`Level ${progress.level + 1} locked`, `score level ${progress.level} to unlock it`);
+      else if (progress.level < SITUATIONS.length) showToast(`Level ${progress.level + 1} locked`, `${SITUATIONS[progress.level - 1].keeper ? 'keep out' : 'score'} level ${progress.level} to unlock it`);
     };
     if (s.pressed.dUp) saveLastReplay();                                          // ↑ save replay
     if (s.pressed.cross) startLevel(progress.level);                              // □ play this level again
@@ -1940,7 +2032,7 @@ function frame() {
   const want = fr
     ? { back: Math.min(CAM_BACK_MAX, 3.6 + 0.35 * fr.dist), up: Math.min(3.4, 1.9 + 0.1 * fr.dist), side: 1.2, look: 0.3, fov: 70 }
     // (placed below, KEEPER_CAM; a narrow window widens the view so both posts stay in it)
-    : gameMode === 'keeper' ? { back: 4, up: 3.5, side: 0, look: 0, fov: Math.min(85, Math.max(KEEPER_CAM.fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI)) }
+    : controller.keeperMode ? { back: 4, up: 3.5, side: 0, look: 0, fov: Math.min(85, Math.max(KEEPER_CAM.fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI)) }
     : { back: 3.6, up: 1.9, side: 1.2, look: 0, fov: 55 };
   const snap = camSnap; camSnap = false;
   for (const k of ['back', 'up', 'side', 'look', 'fov']) camFrame[k] += (want[k] - camFrame[k]) * (snap ? 1 : Math.min(1, dt * 2.5));
@@ -1960,7 +2052,7 @@ function frame() {
   if (!fr) camAutoSide = null;
   camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * (snap ? 1 : Math.min(1, dt * 2));
   // (in goal: the camera behind you, looking out - the sticks turn with it)
-  const inGoal = gameMode === 'keeper' || (MENU_PAGES.includes(gameMode) && lastMode === 'keeper');
+  const inGoal = controller.keeperMode && (!MENU_PAGES.includes(gameMode) || PLAY_MODES.includes(lastMode));
   camYawNow = camOrbit.yaw + camAuto + (inGoal ? Math.PI + keeperCamYaw : 0);
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);

@@ -140,7 +140,23 @@ export const SITUATIONS = [
     defender: { mode: 'press', at: { x: -0.5, z: -8.5 }, go: 0.8, gap: 1.5, speed: 3.6, react: 0.3, reach: 1.0 },
     stars: [{ part: 'foot', noBounce: true, text: 'a volley - before it bounces' }, { kmh: 60, text: '60 km/h or more' }],
   },
-  // ---- 21-25: the hard ones (user: "more difficult to even score, high crosses
+  // ---- 21-25: in goal (user: "5 extra goalkeeper levels"). keeper = you're the
+  // keeper, a striker shoots (keepersandbox.js planShot): each go the shot goes
+  // somewhere new, but always about as hard to save (its xGOT band). Stars (user):
+  // ★ keep it out, ★★ away from danger (not parried back in front of goal), ★★★ catch it ----
+  ...[
+    ['Long range', 'a shot from 20 m+ - get across and keep it out', { d: [20, 24], ang: [-0.35, 0.35], speed: [19, 24], xgot: [0.15, 0.3] }],
+    ['Low drive', 'driven low and hard from an angle - get down quickly', { d: [13, 16], ang: [0.15, 0.6], speed: [18, 23], y: [0.12, 0.45], xgot: [0.3, 0.45] }],
+    ['Curler', 'curled from the edge of the box - it bends late, watch it all the way', { d: [16, 19], ang: [0.35, 0.6], speed: [19, 23], curve: [2.5, 4], xgot: [0.4, 0.55] }],
+    ['Knuckleball', 'struck from 25 m with no spin - it wobbles in the air, stay with it', { d: [22, 27], ang: [-0.3, 0.3], speed: [24, 29], knuckle: 5, xgot: [0.4, 0.6] }],
+    ['Penalty save', 'a penalty - anywhere in the goal, pick your moment', { d: [11, 11], ang: [0, 0], speed: [20, 26], xgot: [0.55, 0.75] }],
+  ].map(([name, desc, keeper]) => ({
+    name, desc, keeper,
+    // (unused in goal - kept so code that reads a situation's spots still works)
+    player: { x: 0, z: -10.4, yaw: Math.PI }, start: { x: 0, y: 0.11, z: 9 }, target: { x: 0, y: 1, z: -11 }, T: 1,
+    stars: [{ safe: true, text: 'away from danger' }, { caught: true, text: 'catch it' }],
+  })),
+  // ---- 26-30: the hard ones (user: "more difficult to even score, high crosses
   // which you can't cheat, further from goal, defender closer to you"). must =
   // the goal only counts done this way (main.js: else "No goal" and why) ----
   {
