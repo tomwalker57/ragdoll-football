@@ -396,7 +396,10 @@ function practiceStep(dt) {
 // follows, where it looks (m out from the line, height), fov, the net's opacity
 // (user: "a bit lower would be easier to judge" - was 4 m up, looking down at 0.6 m;
 // now just over the bar, which fades while it's in the way: BAR_FADE)
-const KEEPER_CAM = { back: 3.4, up: 2.5, side: 0.45, lookOut: 8, lookY: 1.1, fov: 64, net: 0.18 };
+// (v3, user: "closer to what the keeper sees… angle slightly to match where the ball is
+// coming from": back 3.4 / up 2.5 / fov 64 before; turn = share of the ball's bearing)
+const KEEPER_CAM = { back: 2.6, up: 2.15, side: 0.45, lookOut: 8, lookY: 1.3, fov: 70, net: 0.18, turn: 0.55, turnMax: 0.6, turnRate: 3 };
+let keeperCamYaw = 0, keeperCamWant = 0;
 const BAR_FADE = 0.3, BAR_FADE_NEAR = 0.25;   // crossbar opacity while in the way; m around it that counts
 let netFaded = false;
 // KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
@@ -1911,7 +1914,7 @@ function frame() {
   camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * (snap ? 1 : Math.min(1, dt * 2));
   // (in goal: the camera behind you, looking out - the sticks turn with it)
   const inGoal = gameMode === 'keeper' || (MENU_PAGES.includes(gameMode) && lastMode === 'keeper');
-  camYawNow = camOrbit.yaw + camAuto + (inGoal ? Math.PI : 0);
+  camYawNow = camOrbit.yaw + camAuto + (inGoal ? Math.PI + keeperCamYaw : 0);
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
     const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;
@@ -1926,9 +1929,17 @@ function frame() {
   // In goal (user: "hard to get perspective of your goal and where the ball is… often
   // blocked by the keeper himself"): up behind the goal, above the bar, looking out
   // down the pitch - you, the posts and bar and the striker all in view, the net faded.
+  // (user, v3: "closer to what the keeper sees and maybe angle slightly to match where the
+  // ball is coming from to help judge the angle"): lower and nearer, just over his head, and
+  // swung round his spot KEEPER_CAM.turn of the way towards the ball's bearing (≤ turnMax),
+  // read only while the ball is out on the pitch, eased (turnRate / s) - the sticks turn with it
   if (inGoal) {
-    camera.position.lerp(new THREE.Vector3(KEEPER_CAM.side * pp.x, KEEPER_CAM.up, GOAL_Z - KEEPER_CAM.back), snap ? 1 : 0.08);
-    camera.lookAt(KEEPER_CAM.side * 1.3 * pp.x, KEEPER_CAM.lookY, GOAL_Z + KEEPER_CAM.lookOut);
+    const b = ball.pos, px = KEEPER_CAM.side * pp.x, pz = GOAL_Z + KEEPER_SPOT;
+    if (b.z > GOAL_Z + 4) keeperCamWant = Math.max(-KEEPER_CAM.turnMax, Math.min(KEEPER_CAM.turnMax, KEEPER_CAM.turn * Math.atan2(b.x - px, b.z - pz)));
+    keeperCamYaw = snap ? keeperCamWant : keeperCamYaw + (keeperCamWant - keeperCamYaw) * Math.min(1, KEEPER_CAM.turnRate * dt);
+    const sx = Math.sin(keeperCamYaw), cz = Math.cos(keeperCamYaw), r = KEEPER_CAM.back + KEEPER_SPOT;
+    camera.position.lerp(new THREE.Vector3(px - sx * r, KEEPER_CAM.up, pz - cz * r), snap ? 1 : 0.08);
+    camera.lookAt(px + sx * KEEPER_CAM.lookOut, KEEPER_CAM.lookY, pz + cz * KEEPER_CAM.lookOut);
   }
   if (netFaded !== inGoal) { netFaded = inGoal; venue.netSeeThrough?.(inGoal ? KEEPER_CAM.net : 1); }
   // the crossbar fades while it's between the camera and the ball, your head or gloves

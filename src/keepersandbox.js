@@ -7,7 +7,8 @@
 // or gathered at the chest) - within a window that shrinks with the shot's pace - or
 // one trigger with the ball right in that palm (half the window). A squeeze pulls the
 // arms in; letting go quickly throws them out (a punch: the ball comes off livelier).
-// Then it's held to your chest until you let go of both, and rolled out.
+// It's only CAUGHT once he's landed and settled with the trigger(s) still held (let go
+// mid-dive = spilled). Then it's held to your chest until you let go of both, and rolled out.
 import { launchVelocity } from './deliveries.js';
 import { handPoints } from './keeperplayer.js';
 import { BALL_R, BALL_DRAG } from './ball.js';
@@ -35,6 +36,14 @@ const PUNCH_E = 0.7;                // ...off a glove being thrown out (a punch:
 const DANGER_AT = 0.8;             // s after a parry it's judged (away from danger or not)...
 const DANGER_LOOK = 0.5;            // ...from where it'll be this much later
 const ROLL_OUT = 7;                // m/s a caught ball is rolled out at
+// (user: "to count as a catch you should also have to hold on to it all the way through
+// the dive as you hit the ground"): a grabbed ball only becomes CAUGHT! once he's down
+// and settled - not airborne, his centre of mass slower than SECURE_SPEED for
+// SECURE_STILL s (after at least SECURE_MIN held, at most SECURE_MAX) - with the
+// trigger(s) that caught it still squeezed past HOLD_AT; easing off before that spills it
+const SECURE_MIN = 0.25, SECURE_STILL = 0.2, SECURE_SPEED = 1.2, SECURE_MAX = 3, HOLD_AT = 0.35;
+const HOLD_FWD = 0.1;   // m the held ball sits in front of the gloves (palms out, the W)
+const SPILL_OUT = 2.2, SPILL_UP = 1.2;   // m/s a spilled ball comes out of his hands (forward, up) on top of his own speed
 export const KEEPER_SPOT = 0.6;     // m in front of the goal line he starts
 
 // (user: "a measure of how close to the top and bottom corners that shot is so we can
@@ -124,13 +133,18 @@ export class KeeperSandbox {
   }
 
   // a ball held to your chest goes back to being a ball
-  release(throwIt = false) {
+  release(throwIt = false, spill = false) {
     if (!this.holding) return;
     this.holding = false; this.controller.holding = false;
     this.ball.collider.setCollisionGroups(this.ballGroups);
-    if (throwIt) {
-      const h = this.controller.heading;
-      this.ball.body.setLinvel({ x: -Math.sin(h) * ROLL_OUT, y: 1.5, z: -Math.cos(h) * ROLL_OUT }, true);
+    const h = this.controller.heading;
+    if (throwIt) this.ball.body.setLinvel({ x: -Math.sin(h) * ROLL_OUT, y: 1.5, z: -Math.cos(h) * ROLL_OUT }, true);
+    else if (spill) {
+      // out of his hands, away from his chest (the chest faces up / along the grass in a dive)
+      const tq = this.player.parts.torso.body.rotation(), pv = this.player.parts.pelvis.body.linvel();
+      const x = tq.x, y = tq.y, z = tq.z, w = tq.w;   // chest forward = the torso's -Z
+      const fx = -(2 * (x * z + w * y)), fy = -(2 * (y * z - w * x)), fz = -(1 - 2 * (x * x + y * y));
+      this.ball.body.setLinvel({ x: pv.x + fx * SPILL_OUT, y: Math.max(0, pv.y) + fy * SPILL_OUT + SPILL_UP, z: pv.z + fz * SPILL_OUT }, true);
     }
   }
 
@@ -230,19 +244,21 @@ export class KeeperSandbox {
         const w = W(s.pace2);
         if (inTime(s.press.L, s.arrive2, w) && inTime(s.press.R, s.arrive2, w)) how = 'two hands';
       }
+      let hands = ['L', 'R'];
       for (const leg of ['L', 'R']) {
         const at = s.arrive1?.[leg];
-        if (!how && at != null && near && inTime(s.press[leg], at, W(s.pace1[leg]) * ONE_HAND_K)) how = 'one hand!';
+        if (!how && at != null && near && inTime(s.press[leg], at, W(s.pace1[leg]) * ONE_HAND_K)) { how = 'one hand!'; hands = [leg]; }
       }
-      if (how) {
-        this.holding = true; this.controller.holding = true; s.caught = true; s.touched = true;
+      if (how && !s.spilled) {
+        // in his hands - but not CAUGHT! until he's landed and settled still holding it (below)
+        this.holding = true; this.controller.holding = true; s.touched = true;
         this.ballGroups = this.ball.collider.collisionGroups();
         this.ball.collider.setCollisionGroups(0);
         const at = how === 'two hands' ? s.arrive2 : Math.min(...Object.values(s.arrive1).filter((v) => v != null));
         const off = Math.max(...['L', 'R'].map((l) => s.press[l] != null ? Math.abs(s.press[l] - at) : 0));
         if (s.result === 'SAVED!') { s.result = ''; this.tally.saves--; }
-        this.result('CAUGHT!', `${how} · timing ${off < 0.02 ? 'perfect' : off.toFixed(2) + ' s off'}`);
-      } else if (!s.missToast && (s.arrive2 != null || s.arrive1) && !near && s.t - (s.arrive2 ?? 0) > 0.05) {
+        s.grab = { how, hands, off, still: 0 };
+      } else if (!s.missToast && !s.spilled && (s.arrive2 != null || s.arrive1) && !near && s.t - (s.arrive2 ?? 0) > 0.05) {
         // it got to your hands and went: say how the timing was
         s.missToast = true;
         const at = s.arrive2 ?? Math.min(...Object.values(s.arrive1 ?? {}).filter((v) => v != null));
@@ -254,19 +270,37 @@ export class KeeperSandbox {
       }
     }
     if (this.holding) {
-      // into the chest, between the gloves
-      const hp = handPoints(this.player), h = this.controller.heading, pv = this.player.parts.pelvis.body.linvel();
-      this.ball.body.setTranslation({ x: (hp.L.x + hp.R.x) / 2 - Math.sin(h) * 0.06, y: (hp.L.y + hp.R.y) / 2, z: (hp.L.z + hp.R.z) / 2 - Math.cos(h) * 0.06 }, true);
+      // in the W: just in front of the palms (the chest's forward - on his side in a dive too)
+      const hp = handPoints(this.player), pv = this.player.parts.pelvis.body.linvel();
+      const tq = this.player.parts.torso.body.rotation(), qx = tq.x, qy = tq.y, qz = tq.z, qw = tq.w;
+      const fx = -(2 * (qx * qz + qw * qy)), fy = -(2 * (qy * qz - qw * qx)), fz = -(1 - 2 * (qx * qx + qy * qy));
+      this.ball.body.setTranslation({ x: (hp.L.x + hp.R.x) / 2 + fx * HOLD_FWD, y: (hp.L.y + hp.R.y) / 2 + fy * HOLD_FWD, z: (hp.L.z + hp.R.z) / 2 + fz * HOLD_FWD }, true);
       this.ball.body.setLinvel(pv, true);
+      this.ball.body.setAngvel({ x: 0, y: 0, z: 0 }, true);   // (user: it still spun in his hands)
       s.held += dt;
-      // let go of both gloves: roll it out
-      if (s.held > 0.4 && g && g.L < 0.15 && g.R < 0.15) this.release(true);
+      const gr = s.grab;
+      if (gr && !s.caught) {
+        // still to make sure of it: let go too soon = spilled; down and settled = CAUGHT!
+        const P = this.player, v = P.centreOfMass().vel;
+        if (gr.hands.some((l) => !g || g[l] < HOLD_AT)) {
+          this.release(false, true); s.spilled = true; s.grab = null;
+          this.toast?.('Spilled it!', 'keep L2 + R2 held until you\'ve landed and stopped');
+        } else {
+          gr.still = !P.airborne && Math.hypot(v.x, v.y, v.z) < SECURE_SPEED ? gr.still + dt : 0;
+          if ((s.held >= SECURE_MIN && gr.still >= SECURE_STILL) || s.held >= SECURE_MAX) {
+            s.caught = true;
+            this.result('CAUGHT!', `${gr.how} · timing ${gr.off < 0.02 ? 'perfect' : gr.off.toFixed(2) + ' s off'} · held on`);
+          }
+        }
+      }
+      // caught: let go of both gloves = roll it out
+      if (this.holding && s.caught && s.held > 0.4 && g && g.L < 0.15 && g.R < 0.15) this.release(true);
     }
 
     s.prevV = { x: bv.x, y: bv.y, z: bv.z };
 
     // how it ended (a goal is reported by main.js: conceded())
-    if (!s.result) {
+    if (!s.result && !this.holding) {   // (in his hands, still to be made sure of: decided above)
       const past = b.z < this.goal.z - BALL_R;
       const away = bv.z > 1 && s.touched;
       const slow = Math.hypot(bv.x, bv.z) < 1.5 && b.y < 0.3;

@@ -30,8 +30,9 @@ const M = new THREE.Matrix4(), Q = new THREE.Quaternion();
 // (an arm reaching across the body - `across` 0..1 - bends its elbow UP instead: bending
 // "forward, square to the arm" folded the forearm back to its own side, so squeezing
 // threw the glove from his left back to his right)
-function armQuat(d, across = 0) {
+function armQuat(d, across = 0, inX = 0) {
   const pref = FWD.clone().lerp(UP, across);
+  if (inX) pref.x += inX;   // (the catch's W: the forearms come in towards the middle, the gloves meet)
   const b = pref.clone().addScaledVector(d, -pref.dot(d));
   if (b.lengthSq() < 1e-4) b.set(0, 1, 0).addScaledVector(d, -d.y);   // (arm straight forward: elbow bends up)
   b.normalize();
@@ -79,7 +80,12 @@ const ELBOW_REST = 0.25;     // rad, the arm reached right out, trigger off
 const ELBOW_SPEED = 14;      // rad/s (real)
 // a squeezed trigger gathers that arm into the chest: upper arm direction (out, down,
 // forward parts, torso frame), elbow bend, how fast the arm turns there (rad/s real)
-const GATHER = { out: 0.25, down: 0.7, fwd: 0.65, elbow: 1.9, speed: 20 };
+// (user: "a diving goalkeeper grabs the ball and brings his elbow towards his chest with his
+// palms more facing out like the classic W"): elbows tucked in and down (out < 0 = towards
+// the middle), forearms up and in (`inward`: the elbow bends towards the middle as well as
+// forward), so the gloves meet in front of the chest ~0.18 m apart, palms out. Holding the
+// ball is the same shape, the ball in front of the palms (keepersandbox.js).
+const GATHER = { out: -0.15, down: 0.85, fwd: 0.5, elbow: 2.2, inward: 0.8, speed: 20 };
 export const PUNCH_TIME = 0.18;   // s (real) an arm punches for
 const PUNCH_FIRM = 0.5;      // a glove squeezed past this and let go quickly = a punch
 const PUNCH_RELEASE = 0.15;  // s (real): ...let go within this of being firm
@@ -188,7 +194,8 @@ export function keeperLimbs(c, p, t, dt, o) {
       if (a.punch > 0 && w < 0.3) want = want.clone().lerp(V.set(sx * PUNCH_DIR.out, PUNCH_DIR.up, -1).normalize(), 1 - w / 0.3).normalize();
       if (!c.holding && a.g > 0) want = want.clone().lerp(V.set(sx * GATHER.out, -GATHER.down, -GATHER.fwd).normalize(), a.g).normalize();
       let el = 0;   // (set below, once the arm has moved)
-      if (c.holding) { want = V.set(sx * 0.25, -0.7, -0.65).normalize().clone(); el = 1.9; }   // the ball gathered into the chest
+      if (c.holding) { want = V.set(sx * GATHER.out, -GATHER.down, -GATHER.fwd).normalize().clone(); el = GATHER.elbow; }   // the ball gathered in: the W
+      const gk = c.holding ? 1 : a.punch > 0 ? 0 : a.g;   // how far into the W
       if (!a.d) { a.d = upperArmDir(P, leg); a.el = p['elbow' + leg]; }
       // turn toward it at ARM_SPEED
       const d0 = a.d.clone(), el0 = a.el;
@@ -207,10 +214,10 @@ export function keeperLimbs(c, p, t, dt, o) {
         const ext = READY_ARM.elbow + (ELBOW_REST - READY_ARM.elbow) * prog * (a.fullW ?? 0);
         el = ext + (GATHER.elbow - ext) * a.g;
       }
-      const across = Math.min(1, Math.max(0, -sx * a.d.x) / 0.6);   // how far across the body it reaches
+      const across = Math.min(1, Math.max(0, -sx * a.d.x) / 0.6) * (1 - gk);   // how far across the body it reaches (not the W's tucked elbows)
       el *= 1 - ACROSS_ELBOW * across;
       a.el = a.punch > 0 ? 0 : toward(a.el, el, ELBOW_SPEED * real);
-      P.armQuat[leg] = armQuat(a.d, across);
+      P.armQuat[leg] = armQuat(a.d, across, -sx * GATHER.inward * gk);
       p['elbow' + leg] = a.el;
       // how fast the aim is moving (torso frame, rad/s of game time), for the motors to
       // follow: with a target velocity of zero their damping fought every move - the
