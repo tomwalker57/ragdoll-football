@@ -165,7 +165,11 @@ function checkGoal(dt) {
     if (gameMode === 'practice' && at) practice.scored++;   // (balls scored from; the ball at your feet doesn't count)
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
-    if (!simulating) { showToast('GOAL!', gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) :gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`); sound.cheer(); }
+    if (!simulating) {
+      const xg = curShot && sinceTouch < 3 ? ` · ${xgText(curShot.xg)}` : '';   // (how hard a chance it was)
+      showToast('GOAL!', (gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) : gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`) + xg);
+      sound.cheer();
+    }
     queueInstantReplay();
     goalForReplay();
     goalStats();
@@ -336,6 +340,7 @@ function levelStatsHtml(sit) {
   return `<div class="lstats">${[
     cell('goes', d.played), cell('got a touch', d.touched, d.played), d.kicks ? cell('kicks connected', `${d.kicksHit ?? 0}/${d.kicks}`) : '',
     cell('shots', d.shots), cell('on target', d.onTarget, d.shots), cell('scored', d.goals, d.played),
+    d.xgShots ? cell('xG a shot', (d.xg / d.xgShots).toFixed(2)) : '', d.xgShots ? cell('goals − xG', fmtPlus((d.xgGoals ?? 0) - d.xg)) : '',
     d.saved ? cell('saved', d.saved) : '', d.defended ? cell('defender won it', d.defended) : '', d.noGoal ? cell('no goal (rule)', d.noGoal) : '',
   ].join('')}</div>`;
 }
@@ -659,11 +664,11 @@ function showResult() {
     const was = levelScored(n, got), best = Math.max(was, got.n);
     levelResult = { scored: true, stars: got.n,
       title: got.n > was && was > 0 ? 'NEW BEST!' : n === SITUATIONS.length && was === 0 ? 'ALL LEVELS DONE!' : 'GOAL!',
-      sub: `${got.kmh > 1 ? `${Math.round(got.kmh)} km/h · ` : ''}${best === 3 ? 'all three stars on this level ✓' : `next: ${'★'.repeat(best + 1)} ${nextStar(sit, best)}`}`,
+      sub: `${got.kmh > 1 ? `${Math.round(got.kmh)} km/h · ` : ''}${at.xg != null ? `${xgText(at.xg)} · ` : ''}${best === 3 ? 'all three stars on this level ✓' : `next: ${'★'.repeat(best + 1)} ${nextStar(sit, best)}`}`,
       html: starRows(sit, best, got) };
   } else {
     const best = progress.stars[n - 1] || 0;
-    levelResult = { scored: false, title: `LEVEL ${n}`, sub: missWhy(at), html: starRows(sit, best, { n: 0 }) };
+    levelResult = { scored: false, title: `LEVEL ${n}`, sub: missWhy(at) + (at?.xg != null ? ` · ${xgText(at.xg)} chance` : ''), html: starRows(sit, best, { n: 0 }) };
   }
 }
 function showSuddenResult(at, n) {
@@ -748,7 +753,7 @@ function trackShot() {
         feetY: Math.min(player.parts.footL.body.translation().y, player.parts.footR.body.translation().y) - 0.05,
         slide: !!(controller.slide || controller.dive), upside: 1 - 2 * (q.x * q.x + q.z * q.z) < -0.2 };
       if (counting()) stats.bump('touches');
-      curShot = { t: 0, counted: false, onTarget: false };
+      curShot = { t: 0, counted: false, onTarget: false, xg: chanceXg(b, lastTouch) };
     }
     else if (lastTouch && TOUCH_RANK(part) > TOUCH_RANK(lastTouch.part)) lastTouch.part = part;   // (same touch: the foot came onto it after the knee)
     sinceTouch = 0; shotFrom = Math.hypot(b.x, b.z - GOAL_Z); grassSince = false;
@@ -769,7 +774,7 @@ function trackShot() {
   if (curShot && counting()) {
     const v = ball.body.linvel();
     curShot.t += STEP;
-    if (!curShot.counted && curShot.t < 0.6 && v.z < -3 && ball.speed > 5) { curShot.counted = true; stats.bump('shots'); }
+    if (!curShot.counted && curShot.t < 0.6 && v.z < -3 && ball.speed > 5) countShot();
     if (curShot.counted && !curShot.onTarget && b.z < GOAL_Z + 0.15 && b.z > GOAL_Z - 1 && Math.abs(b.x) < GOAL_HALF_W && b.y < GOAL_H) shotOnTarget();
   }
 }
@@ -784,9 +789,46 @@ const CROSSBAR_CHALLENGE = 16.5;   // m out (the edge of the box) for the crossb
 const counting = () => (!simulating || window.game?.statsInSim) && inPlay();
 function shotOnTarget() {
   if (!curShot || !counting()) return;
-  if (!curShot.counted) { curShot.counted = true; stats.bump('shots'); }
+  if (!curShot.counted) countShot();
   if (!curShot.onTarget) { curShot.onTarget = true; stats.bump('onTarget'); }
 }
+function countShot() {
+  curShot.counted = true; stats.bump('shots');
+  stats.bump('xg', curShot.xg); stats.bump('xgShots');
+  if (deliveries.attempt) deliveries.attempt.xg = curShot.xg;   // (shown on the result)
+}
+// ---------- outfield xG (user: "give every chance an xg based on the difficulty") ----------
+// A pre-shot chance value from where the ball was when you hit it: the angle the
+// goal mouth makes from there and the distance (the usual xG model shape), less
+// for a header / a volley / anything acrobatic / off your body, and less again
+// with a defender in the way or on top of you. Calibrated by hand: 2 m out
+// central ~0.9, six-yard line ~0.5, penalty spot ~0.16, edge of the box ~0.07.
+const XG = { base: -2.2, angle: 2.2, dist: 0.08, header: -0.8, volley: -0.3, acrobatic: -0.6, body: -0.6, slide: -0.3,
+  block: -0.8, blockNear: 0.4, blockFar: 1.3, press: -0.3, pressR: 1.5, min: 0.01, max: 0.95 };
+function chanceXg(b, t) {
+  const dz = b.z - GOAL_Z;
+  if (dz < 0.05) return XG.min;   // (on / behind the line)
+  const th = Math.atan2(GOAL_HALF_W - b.x, dz) - Math.atan2(-GOAL_HALF_W - b.x, dz), d = Math.hypot(b.x, dz);
+  let lg = XG.base + XG.angle * th - XG.dist * d;
+  const foot = /^(foot|shin)/.test(t.part);
+  if (t.part === 'head') lg += XG.header;
+  else if (!foot) lg += XG.body;
+  else if (t.air) lg += XG.volley;
+  if (t.upside || t.feetY >= 0.5) lg += XG.acrobatic;
+  if (t.slide) lg += XG.slide;
+  // defenders: between the ball and the goal (fading out XG.blockNear..blockFar off
+  // the line), or right on you
+  for (const df of [defender, defender2]) {
+    if (!df.on || df.s.slide?.knocked) continue;
+    const ux = -b.x / d, uz = -dz / d, rx = df.s.x - b.x, rz = df.s.z - b.z;
+    const along = rx * ux + rz * uz, lat = Math.abs(rx * uz - rz * ux);
+    if (along > 0.3 && along < d) lg += XG.block * Math.min(1, Math.max(0, (XG.blockFar - lat) / (XG.blockFar - XG.blockNear)));
+    if (Math.hypot(rx, rz) < XG.pressR) lg += XG.press;
+  }
+  return Math.min(XG.max, Math.max(XG.min, 1 / (1 + Math.exp(-lg))));
+}
+function xgText(x) { return `xG ${x.toFixed(2)}`; }
+function fmtPlus(x) { return `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`; }
 // ---------- stats + records (records.js) ----------
 const stats = new Stats();
 stats.curName = () => (deliveries.attempt ? deliveries.situation.name : null);   // (per-level stats: the delivery in play)
@@ -795,6 +837,7 @@ const REPLAY_AFTER = 1.5;   // s of game time kept after a record goal
 function goalStats() {
   if (!counting()) return;
   shotOnTarget();
+  if (curShot?.counted && sinceTouch < 3) stats.bump('xgGoals');
   const at = deliveries.attempt, name = at ? deliveries.situation.name : 'Ball at your feet';
   stats.goal(name, lastTouch, !!at);
   const g = { speed: shotMax, from: shotFrom, touch: sinceTouch < 3 ? lastTouch : null };
@@ -1466,6 +1509,8 @@ function drawRecords() {
   let html = '<h3>ALL TIME</h3>'
     + row('Shots', S.shots) + row('On target', `${S.onTarget} · ${pct(S.onTarget, S.shots)} accuracy`)
     + row('Goals', `${S.goals} · ${pct(S.goals, S.shots)} conversion`)
+    + (S.xgShots ? row('Expected goals (xG)', `${S.xg.toFixed(1)} from ${S.xgShots} shots · ${(S.xg / S.xgShots).toFixed(2)} a shot`)
+      + row('Finishing (goals − xG)', `${S.xgGoals} scored vs ${S.xg.toFixed(1)} expected · ${fmtPlus(S.xgGoals - S.xg)}`) : '')
     + row('Headers / volleys / other', `${S.headers} / ${S.volleys} / ${S.others}`)
     + row('Balls played in', S.played) + row('Got a touch', `${S.touched} · ${pct(S.touched, S.played)}`)
     + row('Kicks that connected', `${S.kicksHit ?? 0} / ${S.kicks ?? 0} · ${pct(S.kicksHit ?? 0, S.kicks ?? 0)}`)
@@ -2005,7 +2050,7 @@ function blankInput() {
 }
 window.game = {
   camera, scene, camView: null,
-  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS, defender, stats,
+  player, world, input, controller, movement, attributes: ATTRIBUTES, ball, ballToFeet, crossIn, deliveries, SITUATIONS, keeper, KEEPER_LEVELS, defender, stats, chanceXg,
   get goals() { return goals; },
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },

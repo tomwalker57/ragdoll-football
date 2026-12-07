@@ -22,7 +22,7 @@ export const RECORDS = [
   { key: 'leap', name: 'Highest leap', unit: 'm', fmt: (v) => `feet ${v.toFixed(2)} m up`, value: (g) => (g.touch.feetY > 0.15 ? g.touch.feetY : null) },
 ];
 
-const PER_LEVEL = ['kicks', 'kicksHit', 'shots', 'onTarget', 'saved', 'defended', 'noGoal'];
+const PER_LEVEL = ['kicks', 'kicksHit', 'shots', 'onTarget', 'saved', 'defended', 'noGoal', 'xg', 'xgShots', 'xgGoals'];
 const blank = () => ({
   since: new Date().toISOString(),
   played: 0,        // balls played in (deliveries)
@@ -33,6 +33,7 @@ const blank = () => ({
   shots: 0,         // touches sending the ball towards goal
   onTarget: 0,      // ...that would have gone in (goal or keeper save)
   goals: 0,
+  xg: 0, xgShots: 0, xgGoals: 0,       // expected goals of your shots (main.js chanceXg), how many shots that was, and the goals from them (finishing = xgGoals - xg)
   headers: 0, volleys: 0, others: 0,   // goals by how
   saved: 0,         // keeper saves against you
   streak: 0, bestStreak: 0,            // deliveries scored in a row
