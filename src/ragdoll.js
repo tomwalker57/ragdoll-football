@@ -172,6 +172,22 @@ export class Ragdoll {
       for (const c of [...grp.children]) p.mesh.add(c);
     }
   }
+  // see-through (in goal, while his own body hides the ball - main.js): 1 = solid
+  setFade(a) {
+    if (Math.abs((this.fade ?? 1) - a) < 1e-3) return;
+    this.fade = a;
+    for (const p of Object.values(this.parts)) p.mesh.traverse((o) => {
+      if (!o.material) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        const u = m.userData;
+        if (u.baseOpacity == null) { u.baseOpacity = m.opacity; u.baseTransparent = m.transparent; u.baseDepthWrite = m.depthWrite; }
+        m.opacity = u.baseOpacity * a;
+        const tr = a < 0.999 || u.baseTransparent;
+        if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true; }
+        m.depthWrite = a > 0.95 ? u.baseDepthWrite : false;
+      }
+    });
+  }
   dress(groups) {
     for (const [name, grp] of Object.entries(groups)) {
       const p = this.parts[name];

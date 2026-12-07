@@ -70,11 +70,28 @@ export function goalCrossing(p, v, G, step = 1 / 120) {
   for (let i = 0; i < 1200 && z > G.z; i++) {
     vy -= 9.81 * step; const k = 1 / (1 + step * BALL_DRAG); vx *= k; vy *= k; vz *= k;
     const nz = z + vz * step;
-    if (nz <= G.z) { const f = (z - G.z) / (z - nz || 1); return { x: x + vx * step * f, y: y + vy * step * f }; }
+    if (nz <= G.z) { const f = (z - G.z) / (z - nz || 1); return { x: x + vx * step * f, y: y + vy * step * f, t: (i + f) * step }; }
     x += vx * step; y += vy * step; z = nz;
     if (y < BALL_R) { y = BALL_R; vy = Math.abs(vy) * 0.65; }   // (a bounce on the way)
   }
   return null;
+}
+
+// (user: "a difficulty rating for all shots based on the speed, closeness and top
+// cornerness… frame this around xG… whatever the keeper measure for xG is"): post-shot
+// xG (PSxG), the chance a shot ON TARGET goes in, from where it crosses the line (`cr`,
+// goalCrossing: x, y, t = seconds to get there). How far a keeper standing in the middle
+// (XG_FROM) has to get beyond his own reach (XG_REACH; going up counts XG_UP ×: a top
+// corner is the hardest place to get to), over the time he has after reacting
+// (XG_REACT): the speed he'd need. ~XG_MID m/s = a coin flip; XG_MIN..XG_MAX.
+// Straight at him ~0.05, a 72 km/h shot from 16 m into the bottom corner ~0.5, top corner ~0.85.
+// The keeper's measure is goals prevented = PSxG faced − goals let in.
+const XG_FROM = { x: 0, y: 1.0 }, XG_REACH = 0.7, XG_UP = 1.3, XG_REACT = 0.25, XG_MID = 3.4, XG_SPREAD = 0.8, XG_MIN = 0.03, XG_MAX = 0.97;
+export function shotXg(cr, G) {
+  if (!cr || Math.abs(cr.x) > G.halfW || cr.y > G.h || cr.y < 0) return 0;
+  const dy = cr.y - XG_FROM.y, reach = Math.max(0, Math.hypot(cr.x - XG_FROM.x, dy > 0 ? dy * XG_UP : dy) - XG_REACH);
+  const need = reach / Math.max(0.05, cr.t - XG_REACT);
+  return XG_MIN + (XG_MAX - XG_MIN) / (1 + Math.exp(-(need - XG_MID) / XG_SPREAD));
 }
 
 const rnd = (r, a, b) => a + (b - a) * r();
@@ -166,6 +183,8 @@ export class KeeperSandbox {
       // how near the corner it's going (for grading shots later)
       const cr = goalCrossing(p0, v0, this.goal);
       s.place = cr ? shotPlacement(cr.x, cr.y, this.goal) : null;
+      s.xg = shotXg(cr, this.goal);   // post-shot xG (0 off target)
+      if (s.xg > 0) { this.tally.onTarget = (this.tally.onTarget ?? 0) + 1; this.tally.xg = (this.tally.xg ?? 0) + s.xg; }
       (this.tally.places ??= []).push(s.place ? +s.place.score.toFixed(2) : null);
     }
     if (!s.launched) return;
@@ -332,8 +351,10 @@ export class KeeperSandbox {
   placeText() {
     const p = this.s?.place;
     if (!this.s?.launched) return '';
-    return p ? ` · ${p.corner.toFixed(1)} m from the ${p.which} (corner ${Math.round(p.score * 100)}%)` : ' · off target';
+    return p ? ` · ${p.which}, ${p.corner.toFixed(1)} m from the corner · xG ${this.s.xg.toFixed(2)}` : ' · off target';
   }
+  // the keeper's measure: post-shot xG faced − goals let in (+ = better than an average keeper)
+  get prevented() { return (this.tally.xg ?? 0) - this.tally.goals; }
   // main.js: the ball went in
   conceded() {
     const s = this.s;

@@ -95,8 +95,8 @@ const KEEPER_UPRIGHT_HEAD = 1.3;   // m: in goal, saves only start with the head
 // KEEPER_LEAN_RATE × the usual pace, × KEEPER_LEAN as far; down on the stick bends the
 // knees - KL_LOW of a full crouch - so he gets low quickly). X pressed while leaning =
 // the SPRING on letting go: power KC_MIN (a tap) .. 1 (held KC_FULL real s); KC_H
-// horizontal × the sideways share (× 1 + KC_LOW_H low), KC_UP lift (+ × the "up" share:
-// a higher dive), KC_SPIN tip. A lean held past KL_FULL stick for KL_TIP_AFTER with no X
+// along the ground, KC_LIFT lift, KC_SPIN tip - each a smooth curve of the stick's angle
+// (see spring() in keeperSaveStep: one dive, low to high). A lean held past KL_FULL stick for KL_TIP_AFTER with no X
 // = a little dive (KL_TIP_POWER). Applied over KS_TIME, then KS_FLY s of flight (no
 // balance help, no air steering, the sticks are the arms, spin off his forward axis
 // eased at KS_STEADY; flattens out past KS_FLAT rad of tilt).
@@ -108,14 +108,18 @@ const KEEPER_READY = 0.3, KEEPER_WIDE = 0.12;
 // the dive keeps the speed he already has along it, up to KC_KEEP_MAX m/s; a dive with no
 // sideways push (straight up) keeps KC_KEEP_UP of his ground speed
 const KC_KEEP_MAX = 1.2, KC_KEEP_UP = 0.5;
-const COIL_BRAKE = 8, COIL_ROLL_BRAKE = 10;   // /s: leaning in goal stops drift against / across the lean, and toppling away from it
+const COIL_BRAKE = 8, COIL_ROLL_BRAKE = 10;
+const COIL_TILT = 0.35, COIL_DRIFT = 0.5;   // rad the hips may tip towards the lean while coiled; m/s along it beyond that
+const KL_SHIFT = 0.1, KL_SHIFT_RATE = 6, KL_SHIFT_MAX = 0.8;   // m the hips sit towards the lean of the feet's middle; 1/s; m/s   // /s: leaning in goal stops drift against / across the lean, and toppling away from it
 const KEEPER_COIL_DOWN = 0.4;   // m: a keeper leaning (L1) only counts as fallen with the head below this
 const STAR_CROUCH = 0.8;   // the starfish's crouch (as X's): low, legs spread   // the keeper's ready stance: crouch (0..1, as X's) and extra hip width (rad)
 const KEEPER_LEAN = 1.4;      // × the whole-body lean in goal (no chest bend there)
 const KEEPER_LEAN_RATE = 3;    // × how fast it gets there (5 was too sudden to aim, 1 too slow - user)
 const KL_STICK = 0.25, KL_LOW = 1, KL_LOW_RATE = 3, KL_FULL = 0.9, KL_TIP_AFTER = 0.6;
-const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 3.0], KC_UP = [1.2, 5.5], KC_UP_MAX = 3.8, KC_SPIN = [4.5, 0];
-const KC_LOW_H = 0.5, KC_LOW_SPIN = 1.0, KC_LOW_FLAT = 0.6, KC_LOW_SIDE = 0.8;   // straight-down share: × further, × tip, - this share of the lift
+const KC_MIN = 0.15, KC_FULL = 0.5, KC_H = [0.3, 2.4], KC_UP_MAX = 3.8, KC_SPIN = [4.5, 0];
+// the one dive (spring in keeperSaveStep): lift a + b·s − c·s² (m/s, full power), × (tap share + the rest by power);
+// along the ground down: this much straight down, rising to 1 flat; tip × (1 + down·|s|) / (1 − up·s); sideways share over which it all fades in
+const KC_LIFT = [2.6, 1.75, 0.55], KC_LIFT_TAP = 0.2, KC_ALONG_DOWN = 0.4, KC_TIP_DOWN = 0.8, KC_TIP_UP = 0.35, KC_SIDE_FADE = 0.25;
 const KD_LEGS = { hip: 0.35, knee: 1.3, together: 0.7 };
 // low sideways lean in goal: the chest bends down that side, gloves down there
 // (rad; × min(1, KL_BEND_LOW × down share) × min(1, KL_BEND_SIDE × sideways share))
@@ -2882,20 +2886,28 @@ export class BodyController {
     const right = { x: ch, z: -sh };   // his right (world)
     // the stick in his chest plane: bx = his right, v = up the screen (= up)
     const chest = (x, y) => { const d = Math.hypot(x, y) || 1; return { bx: (ch * x - sh * y) / d, v: -(sh * x + ch * y) / d }; };
+    // (user, 2026-12-07: "low dives and high dives all integrated nicely so it felt like
+    // there was no clear distinction"): ONE dive, every part a smooth curve of the stick's
+    // angle in his chest plane (s = sin of it: -1 straight down .. 0 flat .. 1 straight up)
+    // and the power. Mapped before: lift jumped 1.2 -> 3.1 m/s between flat and 10° up
+    // (an ^0.6 on the up share: full dives 3.8 m flat, 5.1 m at 10°), and a steep-down
+    // stick went further than a down-diagonal one (a minimum sideways share for low dives).
+    //   lift  = KC_LIFT (a + b·s − c·s²: ~0.3 straight down, 2.6 flat, 3.8 straight up) × power share
+    //   along = KC_H by power × (down: KC_ALONG_DOWN + (1 − it)·cos; up: cos) - a low dive
+    //           still goes out, less far; straight up none
+    //   tip   = KC_SPIN × (down: 1 + KC_TIP_DOWN·|s|, up: 1 − KC_TIP_UP·s) - low = over quicker
+    //   all three fade in with the sideways share (KC_SIDE_FADE) so straight up / down has no seam
     const spring = (c, pw) => {
       const { bx, v } = chest(c.x, c.y);
-      const upK = Math.max(0, v), lowK = Math.max(0, -v), sg = Math.sign(bx) || 1;
-      // (a steep-down stick is still a low dive OUT to that side: it was slow to get down - gloves on the grass 0.6-0.8 s)
-      const side = Math.abs(bx) > 0.1 ? Math.max(Math.abs(bx), KC_LOW_SIDE * lowK) : Math.abs(bx);
-      // (user: "it should be all the same mechanism" - everything here changes smoothly
-      // with the stick's angle, no separate low dive: down on the stick = flatter (less
-      // lift), a bit further along, tipping a bit quicker, the knees staying folded)
-      const hs = (KC_H[0] + KC_H[1] * pw) * side * (1 - 0.35 * upK) * (1 + KC_LOW_H * lowK);
-      const up = Math.min(KC_UP_MAX, KC_UP[0] * (0.3 + 0.7 * pw) * (1 - KC_LOW_FLAT * lowK) + KC_UP[1] * pw * upK ** 0.6);   // (^0.6: 1-2 o'clock dives get most of their lift - user: they came out low)
-      // (tip: a little more for a steep stick, so a tap up or down a steep line still goes over)
-      const sp = (KC_SPIN[0] + KC_SPIN[1] * pw) * Math.max(side, 0.6) * (1 - 0.2 * upK) * (1 + KC_LOW_SPIN * lowK);
-      go(right.x * sg, right.z * sg, side > 0.15 ? hs : 0, up, side > 0.15 ? sp : 0, true, lowK);
-      ks.tilt = KS_TILT - KS_TILT_UP * upK;   // how far over the spring tips him - then the roll stops (no side flips)
+      const s = Math.max(-1, Math.min(1, v)), co = Math.sqrt(Math.max(0, 1 - s * s)), sg = Math.sign(bx) || 1;
+      const sideK = Math.min(1, Math.abs(bx) / KC_SIDE_FADE);
+      const ease = sideK * sideK * (3 - 2 * sideK);
+      const along = s < 0 ? KC_ALONG_DOWN + (1 - KC_ALONG_DOWN) * co : co;
+      const hs = (KC_H[0] + KC_H[1] * pw) * along * ease;
+      const up = Math.min(KC_UP_MAX, (KC_LIFT[0] + KC_LIFT[1] * s - KC_LIFT[2] * s * s) * (KC_LIFT_TAP + (1 - KC_LIFT_TAP) * pw));
+      const sp = KC_SPIN[0] * (s < 0 ? 1 - KC_TIP_DOWN * s : 1 - KC_TIP_UP * s) * ease;
+      go(right.x * sg, right.z * sg, hs, up, sp, true, Math.max(0, -s));
+      ks.tilt = KS_TILT - KS_TILT_UP * Math.max(0, s);   // how far over the spring tips him - then the roll stops (no side flips)
     };
     // ---- X (knees bend) + left stick = coiled that way (L1 + stick leans the same) ----
     // (user: "holding X should bend his knees and then moving the left stick round
@@ -2916,11 +2928,35 @@ export class BodyController {
       if (Math.abs(cv.bx) > 0.3) { const sg = Math.sign(cv.bx); dx = right.x * sg; dz = right.z * sg; }
       const along = cm.x * dx + cm.z * dz, keep = Math.max(0, Math.min(KC_KEEP_MAX, along));
       P.addVelocity({ x: ((keep - along) * dx - (cm.x - along * dx)) * k, y: 0, z: ((keep - along) * dz - (cm.z - along * dz)) * k });
+      // (weight onto the near foot, user: low and high dives one mechanism): the chest
+      // bending down that side shoved the hips ~0.12-0.18 m the other way, so low taps
+      // sprang from behind and went short (1.3 m vs 2.2 either side of 50° down). The
+      // hips are eased to KL_SHIFT that side of the feet's middle (× the sideways share)
+      if (dx || dz) {
+        const fl = P.parts.footL.body.translation(), fr = P.parts.footR.body.translation(), pv = P.parts.pelvis.body.translation();
+        const off = (pv.x - (fl.x + fr.x) / 2) * dx + (pv.z - (fl.z + fr.z) / 2) * dz;
+        const want = KL_SHIFT * Math.min(1, Math.abs(cv.bx) / KC_SIDE_FADE);
+        if (off < want) { const v = Math.min(KL_SHIFT_MAX, (want - off) * KL_SHIFT_RATE) * k; P.addVelocity({ x: dx * v, y: 0, z: dz * v }); }
+      }
       if (dx || dz) {
         let wx = 0, wz = 0, ms = 0;
         for (const part of Object.values(P.parts)) { const w = part.body.angvel(), pm = part.body.mass(); wx += w.x * pm; wz += w.z * pm; ms += pm; }
         const tip = (wx * dz - wz * dx) / ms;   // spin tipping him towards the lean (+) or away (-)
         if (tip < 0) P.addSpin(new THREE.Vector3(dz, 0, -dx).multiplyScalar(-tip * Math.min(1, COIL_ROLL_BRAKE * dt)));
+        // (and no further over than COIL_TILT while coiled: a long X hold toppled him
+        // while it charged - head 0.6 m by the release 10° down vs 0.9 at 5°, so full
+        // low dives went 3.2 m vs 4.2 - a cliff, not a slope. Past it the tip towards
+        // the lean and the drift along it (over COIL_DRIFT) are braked: he stays
+        // coiled on his feet until X is let go.) Not before the lean has had time to go.
+        const pq = P.parts.pelvis.body.rotation();
+        const toward = 2 * (pq.x * pq.y - pq.w * pq.z) * dx + 2 * (pq.y * pq.z + pq.w * pq.x) * dz;
+        const over = (toward - Math.sin(COIL_TILT)) / 0.1;
+        if (over > 0) {
+          const kk = Math.min(1, over) * Math.min(1, COIL_ROLL_BRAKE * dt);
+          if (tip > 0) P.addSpin(new THREE.Vector3(dz, 0, -dx).multiplyScalar(-tip * kk));
+          const al = P.centreOfMass().vel; const a2 = al.x * dx + al.z * dz;
+          if (a2 > COIL_DRIFT) P.addVelocity({ x: -dx * (a2 - COIL_DRIFT) * kk, y: 0, z: -dz * (a2 - COIL_DRIFT) * kk });
+        }
       }
     }
     if (c) {

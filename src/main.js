@@ -400,6 +400,8 @@ function practiceStep(dt) {
 // coming from": back 3.4 / up 2.5 / fov 64 before; turn = share of the ball's bearing)
 const KEEPER_CAM = { back: 2.6, up: 2.15, side: 0.45, lookOut: 8, lookY: 1.3, fov: 70, net: 0.18, turn: 0.55, turnMax: 0.6, turnRate: 3 };
 let keeperCamYaw = 0, keeperCamWant = 0;
+const BODY_FADE = 0.35, BODY_FADE_NEAR = 0.1;   // the keeper's opacity while his body hides the ball; m of margin round each part
+let bodyFade = 1;
 const BAR_FADE = 0.3, BAR_FADE_NEAR = 0.25;   // crossbar opacity while in the way; m around it that counts
 let netFaded = false;
 // KEEPER SANDBOX: you in goal, a striker shoots (keepersandbox.js); the hands,
@@ -1483,7 +1485,7 @@ function drawHud(s, dt) {
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
-    setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches}`);
+    setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches} · xG faced ${(kt.xg ?? 0).toFixed(1)} · prevented ${keeperBox.prevented >= 0 ? '+' : ''}${keeperBox.prevented.toFixed(1)}`);
     setText(deliveryKeyEl, '□ again · ○ next · ↑ shots');
   } else if (gameMode === 'practice') {
     setText(deliveryEl, `Practice ${practice.n + 1} · ${practice.scored}/${practice.played}`);
@@ -1963,6 +1965,26 @@ function frame() {
       barM.opacity += Math.sign(to - barM.opacity) * Math.min(Math.abs(to - barM.opacity), dt * 6);
       barM.depthWrite = barM.opacity > 0.95;
     }
+  }
+  // (user: "sometimes the ball gets obscured by the keeper's own body"): in goal, while the
+  // line from the camera to the ball passes through him (any part within its own size +
+  // BODY_FADE_NEAR of the line, between the camera and the ball), he goes see-through
+  {
+    let hide = false;
+    if (inGoal && !keeperBox.holding) {
+      const c = camera.position, b = ball.body.translation();
+      const lx = b.x - c.x, ly = b.y - c.y, lz = b.z - c.z, l2 = lx * lx + ly * ly + lz * lz;
+      for (const [name, part] of Object.entries(player.parts)) {
+        const p = part.body.translation();
+        const t = ((p.x - c.x) * lx + (p.y - c.y) * ly + (p.z - c.z) * lz) / (l2 || 1);
+        if (t <= 0 || t >= 1) continue;
+        const dx = c.x + lx * t - p.x, dy = c.y + ly * t - p.y, dz = c.z + lz * t - p.z;
+        const r = (name === 'torso' ? 0.22 : name === 'pelvis' || name === 'head' ? 0.16 : 0.1) + BODY_FADE_NEAR;
+        if (dx * dx + dy * dy + dz * dz < r * r) { hide = true; break; }
+      }
+    }
+    bodyFade += Math.sign((hide ? BODY_FADE : 1) - bodyFade) * Math.min(Math.abs((hide ? BODY_FADE : 1) - bodyFade), dt * 8);
+    player.setFade(bodyFade);
   }
   if (window.game.camView) { const v = window.game.camView; camera.position.set(...v.pos); camera.lookAt(...v.look); }
   sun.target.position.copy(camTarget);
