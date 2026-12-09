@@ -458,7 +458,7 @@ function startKeeper() {
   keeperBox.level = null;
   goInGoal();
   keeperBox.setup(0);
-  if (!simulating) showToast('KEEPER SANDBOX', 'Left stick = shuffle across · X = jump · L1 + left stick = lean that way (down = low), + hold X, let go = dive (longer = further) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = grab in (press as the ball reaches your hands = catch, let go quick = punch) · on the grass L2 / R2 = leg blocks, both = starfish · D-pad ↓ = shots off', 5000);
+  if (!simulating) showToast('PRACTICE · IN GOAL', '□ same shot · ○ / → next · ↑ kind of shot · ↓ shots off · Left stick = shuffle across · X = jump · L1 + left stick = lean that way (down = low), + hold X, let go = dive (longer = further) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = grab in (press as the ball reaches your hands = catch, let go quick = punch) · on the grass L2 / R2 = leg blocks, both = starfish · D-pad ↓ = shots off', 5000);
 }
 function stopKeeper() {
   keeperBox.release(); keeperBox.s = null; keeperBox.level = null; keeperBox.noShots = false; keeperGo = null;
@@ -1561,14 +1561,11 @@ function drawAchievements() {
 const menuSettingsEl = document.getElementById('menuSettings');
 const deliveryKeyEl = document.getElementById('deliveryKey');
 const menuEl = document.getElementById('menu'), menuLevelEl = document.getElementById('menuLevel');
-// (the keeper sandbox: only on the dev server - the published game doesn't have it yet, user)
-if (import.meta.env.DEV) {
-  const rows = menuEl.querySelectorAll('.opt'), row = document.createElement('div');
-  row.className = 'opt'; row.dataset.opt = String(MENU.length);
-  row.innerHTML = 'KEEPER SANDBOX<small>in goal - hands, gloves, dives, blocks · only on your computer</small>';
-  rows[rows.length - 1].after(row);
-  MENU.push('keeper');
-}
+// PRACTICE in goal (user: "remove keeper sandbox and just add keeper mode to practice"):
+// ← → on the PRACTICE row picks OUTFIELD / IN GOAL (in goal once the keeper levels are open)
+let practiceInGoal = false;
+const practiceOpen = () => import.meta.env.DEV || progress.unlocked >= KEEPER_FIRST;
+const menuPracticeEl = document.getElementById('menuPractice');
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
 const [levelStar, levelT, levelS, levelRows, levelK] = levelEl.children;
@@ -1745,6 +1742,8 @@ function drawHud(s, dt) {
   menuEl.classList.toggle('off', gameMode !== 'menu');
   document.body.classList.toggle('inmenu', gameMode === 'menu' || gameMode === 'settings'); // (no hint / layer badge over the menu)
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
+  setText(menuPracticeEl, !practiceOpen() ? `endless random balls · ↓ ball at your feet · in goal from level ${KEEPER_FIRST}`
+    : practiceInGoal ? '◂ IN GOAL ▸ shots at you · ↑ kind of shot · ↓ shots off' : '◂ OUTFIELD ▸ endless random balls · ↓ ball at your feet · ← → in goal');
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
   const lr = inLevels() || gameMode === 'scramble' ? levelResult : null;
@@ -1890,15 +1889,20 @@ function frame() {
   const inReplays = gameMode === 'replays' || gameMode === 'replay';
   stats.tick(dt, inPlay());
   if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto' && gameMode !== 'achievements' && gameMode !== 'levelsel') {
-    if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = Math.max(0, MENU.indexOf(lastMode)); }
+    if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = Math.max(0, MENU.indexOf(lastMode === 'keeper' ? 'practice' : lastMode)); }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
   if (gameMode === 'menu') {
     // (the menu has the controls: the player just stands)
     if (s.pressed.dUp || s.pressed.dDown) { menuSel = (menuSel + (s.pressed.dDown ? 1 : -1) + MENU.length) % MENU.length; sound.blip(s.pressed.dUp); }
+    if ((s.pressed.dLeft || s.pressed.dRight) && MENU[menuSel] === 'practice') {
+      if (practiceOpen()) { practiceInGoal = !practiceInGoal; sound.blip(s.pressed.dLeft); }
+      else showToast('In goal is locked', `pass level ${KEEPER_FIRST - 1} to open the keeper levels and practice in goal`);
+    }
     if (s.pressed.confirm || s.pressed.cross) {
       sound.select();
-      const opt = MENU[menuSel];
+      let opt = MENU[menuSel];
+      if (opt === 'practice' && practiceInGoal && practiceOpen()) opt = 'keeper';
       if (controller.keeperMode && opt !== 'keeper' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
       if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
