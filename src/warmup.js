@@ -161,11 +161,11 @@ export const STEPS = [
       return dx > 0.9 && Math.min(h.L.y, h.R.y) < 0.25;
     } },
   { part: 'IN GOAL', layer: 'legs', keeper: true, title: 'Catch', coach: 'I\'ll knock one at you, nice and slow. Catch it - and hold on to it.',
-    how: 'Squeeze L2 + R2 as it reaches your gloves, and keep holding until you\'re settled.',
+    how: 'Hold R1 for your hands (gloves up with the sticks), then squeeze L2 + R2 as it reaches your gloves - and keep holding until you\'re settled.',
     speed: 0.4, shot: { spot: { x: 0.4, z: 2 }, target: { x: 0, y: 1.0, z: -11 }, speed: 13 },
     check(v, c) { return !!c.keeperShot()?.caught; } },
   { part: 'IN GOAL', layer: 'body', keeper: true, title: 'Save', coach: 'Last one - this one\'s going in the corner. Get across and keep it out.',
-    how: 'Dive at it (L1 + stick + X). Gloves out: tip it round the post, push it wide, or catch it.',
+    how: 'Dive at it (L1 + stick + X). In the air your sticks are your arms: tip it round the post, push it wide, or catch it (L2 + R2).',
     speed: 0.4, shot: { spot: { x: -3, z: 6 }, target: { x: 2.0, y: 0.75, z: -11 }, speed: 16 },
     check(v, c) { const s = c.keeperShot(); return s?.result === 'SAVED!' || !!s?.caught; } },
 ];

@@ -449,6 +449,7 @@ function goInGoal() {
     player.setOutfit(playerParts(MY_KEEPER_KIT)); player.setArmFrame(true); player.setGloves(true);
   }
   keeperBox.difficulty = settings.difficulty;
+  keeperBox.noShots = false;   // (the warm-up's no-shot steps left it on: level 21 straight after had no shot)
   ball.mesh.visible = true;
   camSnap = true;
 }
@@ -631,8 +632,12 @@ function keeperLevelStep(dt) {
   keeperBox.step(dt);
   const s = keeperBox.s, k = keeperGo;
   // over once there's a verdict - a save waits for where the parry goes (away from danger?)
-  if (!k.done && s?.result && !(s.result === 'SAVED!' && s.safe == null)) {
-    k.done = true; k.result = s.result; resultIn = RESULT_DELAY;
+  // and until the ball is dead (SAVE_SURE / out / well away), as it can still creep in:
+  // the goal overturns it (keeperBox.conceded)
+  if (!k.done && s?.result && keeperSettled(s)) { k.done = true; resultIn = RESULT_DELAY; }
+  if (k.done && !levelResult) k.result = s?.result ?? k.result;
+  if (k.done && !levelResult && resultIn > 0 && resultIn - dt <= 0 && !k.counted) {
+    k.counted = true;
     if (counting()) {
       const a = keeperAt(), d = stats.delivery(deliveries.situation.name);
       d.played++; d.kept = (d.kept ?? 0) + (a.scored ? 1 : 0); d.caught = (d.caught ?? 0) + (a.caught ? 1 : 0);
@@ -641,6 +646,16 @@ function keeperLevelStep(dt) {
     }
   }
   if (k.done && !levelResult && resultIn > 0 && (resultIn -= dt) <= 0) showResult();
+}
+// a keeper go's result is final: a goal / catch at once; a save or stop once the ball is
+// dead - out of play, well away from goal, or SAVE_SURE s after the call
+const SAVE_SURE = 2.2;
+function keeperSettled(s) {
+  if (s.result === 'GOAL' || s.result === 'CAUGHT!') return true;
+  if (s.result === 'SAVED!' && s.safe == null) return false;
+  const b = ball.pos, G = keeperBox.goal;
+  const out = b.z < G.z - BALL_R || Math.abs(b.x) > 20 || b.z > G.z + 14;
+  return out || s.resultT > SAVE_SURE;
 }
 // how a keeper go went, shaped like an attempt (scored = kept out) for the level / sudden-death results
 function keeperAt() {
@@ -777,7 +792,7 @@ controller.ball = ball; // easy-mode kicks aim at it
 const hints = new Hints(player, controller);
 // KEEPER SANDBOX (keepersandbox.js, keeperplayer.js): you in goal - only on the dev server for now
 const keeperBox = new KeeperSandbox({ world, ball, player, controller, wingers, goal: { z: GOAL_Z, halfW: GOAL_HALF_W, h: GOAL_H },
-  toast: (a, b) => { if (!simulating) showToast(a, b, 2200); }, onShot: () => keeperToLine() });
+  toast: (a, b) => { if (!simulating) showToast(a, b, 2200); }, onShot: () => { keeperToLine(); goalCooldown = 0; } });
 const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
 controller.isEasy = () => deliveries.easy; // (easy mode: R1 / L1 kick timing help)
 hints.deliveries = deliveries;
@@ -1828,7 +1843,12 @@ function frame() {
   // Camera orbit: hold R3 and move the right stick to swing the camera round
   // (the stick doesn't steer the player meanwhile); a plain click of R3 puts it
   // back to the default view.
-  if (s.cam) {
+  // (in goal there's no orbit: the keeper camera is fixed, and an orbit left over from
+  // outfield play turned the sticks up to 2.6 rad while the view stayed put - user: "if you
+  // ever move the default camera then his movement gets really weird", and dives going
+  // the opposite way to the stick on level 23)
+  if (controller.keeperMode) { if (s.cam) { s.rx = 0; s.ry = 0; } }
+  else if (s.cam) {
     const m = Math.hypot(s.rx, s.ry);
     if (m > 0.2) {
       camOrbit.moved = true; camOrbit.manual = true;
@@ -2053,7 +2073,7 @@ function frame() {
   camAuto += ((camOrbit.manual ? 0 : CAM_AUTO_YAW * (camAutoSide ?? 0)) - camAuto) * (snap ? 1 : Math.min(1, dt * 2));
   // (in goal: the camera behind you, looking out - the sticks turn with it)
   const inGoal = controller.keeperMode && (!MENU_PAGES.includes(gameMode) || PLAY_MODES.includes(lastMode));
-  camYawNow = camOrbit.yaw + camAuto + (inGoal ? Math.PI + keeperCamYaw : 0);
+  camYawNow = inGoal ? Math.PI + keeperCamYaw : camOrbit.yaw + camAuto;
   {
     const c = Math.cos(camYawNow), sn = Math.sin(camYawNow);
     const ox = camFrame.side * c + camFrame.back * sn, oz = -camFrame.side * sn + camFrame.back * c;

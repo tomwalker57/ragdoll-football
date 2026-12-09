@@ -158,6 +158,13 @@ export function planShot(cfg, r, G, diff = 1) {
   return best;
 }
 
+// the same shot from the other side, to the other side (left <-> right)
+function mirrorShot(p) {
+  const fx = (o) => o && { ...o, x: -o.x };
+  return { ...p, spot: fx(p.spot), target: fx(p.target), v0: fx(p.v0), cr: fx(p.cr), curve: -(p.curve ?? 0),
+    knuckle: p.knuckle?.map((k) => ({ ...k, ax: -k.ax })) ?? null };
+}
+
 const rnd = (r, a, b) => a + (b - a) * r();
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -188,7 +195,15 @@ export class KeeperSandbox {
     const r = rng(this.base * 7919 + n * 104729 + this.kind * 31), G = this.goal;
     // a keeper level / the warm-up: a planned shot (planShot), shot = a fixed one
     if (this.level) {
-      const p = this.level.shot ?? planShot(this.level, r, G, this.difficulty ?? 1);
+      let p = this.level.shot ?? planShot(this.level, r, G, this.difficulty ?? 1);
+      // (user: "which side … doesn't seem to be random, almost always one side"): the planner
+      // is 50/50, but never the same side of the goal three times running - mirrored, the
+      // shot is just as hard (xGOT is symmetric)
+      if (!this.level.shot && p.cr) {
+        const side = Math.sign(p.cr.x) || 1, h = (this.sides ??= []);
+        if (h.length >= 2 && h.at(-1) === side && h.at(-2) === side) p = mirrorShot(p);
+        h.push(Math.sign(p.cr.x) || 1); if (h.length > 4) h.shift();
+      }
       this.s = { kind: this.level.kind ?? 'shot', spot: p.spot, target: p.target, T: p.T, speed: p.speed, v0: p.v0, curve: p.curve ?? 0, knuckle: p.knuckle ?? null,
         fx: shotForce(p.curve, p.knuckle), t: -(this.level.ready ?? READY_TIME), launched: false, result: '', resultT: 0, touched: false, caught: false, held: 0 };
       this.ball.place(p.spot.x, BALL_R, p.spot.z);
@@ -455,7 +470,14 @@ export class KeeperSandbox {
   // main.js: the ball went in
   conceded() {
     const s = this.s;
-    if (!s || s.result) return;
+    if (!s || s.result === 'GOAL' || s.result === 'CAUGHT!') return;
+    // a save / stop called before the ball crept in after all is overturned (user: "it says
+    // saved even though the ball has gone in just because it took a second to go in")
+    if (s.result) {
+      if (s.result === 'SAVED!') this.tally.saves--;
+      if (s.safe) this.tally.safe--;
+      s.safe = null; s.result = '';
+    }
     this.release();
     s.result = 'GOAL'; this.tally.goals++;
     this.toast?.('GOAL', `${s.touched ? 'got a touch, not enough' : 'beaten'} · ${Math.round(s.speed * 3.6)} km/h ${s.kind.toLowerCase()}${this.placeText()} · ${this.tally.saves} / ${this.tally.shots} kept out`);
