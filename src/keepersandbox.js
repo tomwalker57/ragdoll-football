@@ -458,7 +458,8 @@ export class KeeperSandbox {
         const pp = s.pressPos?.[leg] && s.t - s.press[leg] < CATCH_W_MAX ? s.pressPos[leg] : null;
         if ((palm(hp[leg]) || palm(pp)) && (s.arrive1 ??= {})[leg] == null) { s.arrive1[leg] = s.t; (s.pace1 ??= {})[leg] = pace(); }
       }
-      const W = (p) => Math.min(CATCH_W_MAX, CATCH_W_K / p) * CATCH_DIFF[this.difficulty ?? 0];
+      // (catchK: career handling upgrades)
+      const W = (p) => Math.min(CATCH_W_MAX, CATCH_W_K / p) * CATCH_DIFF[this.difficulty ?? 0] * (this.catchK ?? 1);
       const near = Math.min(dL, dR) < KEEP_NEAR;   // (a late grab still needs it at your hands)
       const inTime = (pt, at, w) => pt != null && at != null && Math.abs(pt - at) <= w && s.t - at <= w;
       let how = null;

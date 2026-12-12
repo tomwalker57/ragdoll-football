@@ -2905,8 +2905,9 @@ export class BodyController {
       const sideK = Math.min(1, Math.abs(bx) / KC_SIDE_FADE);
       const ease = sideK * sideK * (3 - 2 * sideK);
       const along = s < 0 ? KC_ALONG_DOWN + (1 - KC_ALONG_DOWN) * co : co;
-      const hs = (KC_H[0] + KC_H[1] * pw) * along * ease;
-      const up = Math.min(KC_UP_MAX, (KC_LIFT[0] + KC_LIFT[1] * s - KC_LIFT[2] * s * s) * (KC_LIFT_TAP + (1 - KC_LIFT_TAP) * pw));
+      // (career keeper upgrades: A.keeperDive further, A.jumpPower higher)
+      const hs = (KC_H[0] + KC_H[1] * pw) * along * ease * (A.keeperDive ?? 1);
+      const up = Math.min(KC_UP_MAX * A.jumpPower, (KC_LIFT[0] + KC_LIFT[1] * s - KC_LIFT[2] * s * s) * (KC_LIFT_TAP + (1 - KC_LIFT_TAP) * pw) * A.jumpPower);
       const sp = KC_SPIN[0] * (s < 0 ? 1 - KC_TIP_DOWN * s : 1 - KC_TIP_UP * s) * ease;
       go(right.x * sg, right.z * sg, hs, up, sp, true, Math.max(0, -s));
       ks.tilt = KS_TILT - KS_TILT_UP * Math.max(0, s);   // how far over the spring tips him - then the roll stops (no side flips)

@@ -24,42 +24,41 @@ export const KITS = [
   { name: 'Navy', shirt: 0x1d2f6b, shorts: 0xffffff, socks: 0x1d2f6b, trim: 0xffffff },
   { name: 'Claret and blue', shirt: 0x7a1f3d, shorts: 0xffffff, socks: 0x6fb8ff, trim: 0x6fb8ff },
 ];
-export const LEAGUE_SIZE = 8;   // you + 7, home and away = 14 matchdays
+// (user: "bump up to a league of 20 now with all the premier league teams"): you + 19 of the 20
+// below (the lowest-rated misses out - you've taken his place), home and away = 38 matchdays
+export const LEAGUE_SIZE = 20;
 
 // the opposition (user: "fake names of the real English teams... London Red for Arsenal... make
 // their kits colours that and their ability match"): place-style nicknames and kit colours only
 // - no crests, sponsors or real players. str 0..1 = how good; away = their change kit (a clash)
 const K = (shirt, shorts, socks, trim) => ({ shirt, shorts, socks, trim });
+// (the 2025-26 top flight; str = how good they really are - user: "an inbuilt quality so you know
+// certain teams will be a harder game... more likely to challenge you for the league title")
 export const CLUBS = [
-  { name: 'Manchester Blue', str: 0.93, kit: K(0x6cabdd, 0xffffff, 0x6cabdd, 0x1c2c5b), away: K(0x1c2c5b, 0x1c2c5b, 0x1c2c5b, 0x6cabdd) },
-  { name: 'Merseyside Red', str: 0.91, kit: K(0xc8102e, 0xc8102e, 0xc8102e, 0xf6eb61), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xc8102e) },
-  { name: 'London Red', str: 0.89, kit: K(0xdb0007, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
-  { name: 'London Blue', str: 0.8, kit: K(0x034694, 0x034694, 0xffffff, 0xffffff), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x034694) },
-  { name: 'Manchester Red', str: 0.78, kit: K(0xda291c, 0xffffff, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xda291c) },
-  { name: 'Tyneside Stripes', str: 0.77, kit: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x6fb8ff, 0xffffff, 0x6fb8ff, 0x1d1d1d) },
-  { name: 'North London Whites', str: 0.76, kit: K(0xf2f2f2, 0x132257, 0xf2f2f2, 0x132257), away: K(0x132257, 0x132257, 0x132257, 0xf2f2f2) },
-  { name: 'Birmingham Claret and Blue', str: 0.72, kit: K(0x670e36, 0xffffff, 0x95bfe5, 0x95bfe5), away: K(0xf2f2f2, 0x670e36, 0xf2f2f2, 0x670e36) },
-  { name: 'South Coast Seagulls', str: 0.63, kit: K(0x0057b8, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
-  { name: 'Nottingham Red', str: 0.61, kit: K(0xdd0000, 0xffffff, 0xdd0000, 0xffffff), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xdd0000) },
-  { name: 'East London Claret', str: 0.58, kit: K(0x7a263a, 0xffffff, 0xffffff, 0x1bb1e7), away: K(0xf2f2f2, 0x1bb1e7, 0xf2f2f2, 0x7a263a) },
-  { name: 'South London Eagles', str: 0.55, kit: K(0x1b458f, 0x1b458f, 0x1b458f, 0xc4122e), away: K(0xf2f2f2, 0xc4122e, 0xf2f2f2, 0x1b458f) },
-  { name: 'West London Bees', str: 0.54, kit: K(0xe30613, 0x1d1d1d, 0x1d1d1d, 0xffffff), away: K(0x1d2f6b, 0x1d2f6b, 0x1d2f6b, 0xffffff) },
-  { name: 'Wolverhampton Gold', str: 0.52, kit: K(0xfdb913, 0x231f20, 0xfdb913, 0x231f20), away: K(0x231f20, 0x231f20, 0x231f20, 0xfdb913) },
-  { name: 'South Coast Cherries', str: 0.5, kit: K(0xda291c, 0x1d1d1d, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xda291c) },
-  { name: 'West London Whites', str: 0.48, kit: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xcc0000), away: K(0xcc0000, 0x1d1d1d, 0xcc0000, 0xf2f2f2) },
-  { name: 'Merseyside Blue', str: 0.47, kit: K(0x003399, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x003399, 0xf5d21f, 0x003399) },
-  { name: 'Yorkshire Whites', str: 0.45, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x1d428a), away: K(0x1d428a, 0x1d428a, 0x1d428a, 0xffcd00) },
-  { name: 'East Midlands Foxes', str: 0.43, kit: K(0x003090, 0xffffff, 0x003090, 0xfdbe11), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x003090) },
-  { name: 'Wearside Stripes', str: 0.36, kit: K(0xeb172b, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xeb172b) },
-  { name: 'Lancashire Claret', str: 0.33, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
-  { name: 'Suffolk Blue', str: 0.3, kit: K(0x0044a9, 0xffffff, 0x0044a9, 0xffffff), away: K(0xdd0000, 0xdd0000, 0xdd0000, 0xffffff) },
-  { name: 'South Coast Saints', str: 0.27, kit: K(0xd71920, 0x1d1d1d, 0xf2f2f2, 0xf2f2f2), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'Merseyside Red', str: 0.93, kit: K(0xc8102e, 0xc8102e, 0xc8102e, 0xf6eb61), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xc8102e) },
+  { name: 'London Red', str: 0.93, kit: K(0xdb0007, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'Manchester Blue', str: 0.91, kit: K(0x6cabdd, 0xffffff, 0x6cabdd, 0x1c2c5b), away: K(0x1c2c5b, 0x1c2c5b, 0x1c2c5b, 0x6cabdd) },
+  { name: 'London Blue', str: 0.86, kit: K(0x034694, 0x034694, 0xffffff, 0xffffff), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x034694) },
+  { name: 'Tyneside Stripes', str: 0.8, kit: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x6fb8ff, 0xffffff, 0x6fb8ff, 0x1d1d1d) },
+  { name: 'Birmingham Claret and Blue', str: 0.78, kit: K(0x670e36, 0xffffff, 0x95bfe5, 0x95bfe5), away: K(0xf2f2f2, 0x670e36, 0xf2f2f2, 0x670e36) },
+  { name: 'Manchester Red', str: 0.74, kit: K(0xda291c, 0xffffff, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xda291c) },
+  { name: 'North London Whites', str: 0.73, kit: K(0xf2f2f2, 0x132257, 0xf2f2f2, 0x132257), away: K(0x132257, 0x132257, 0x132257, 0xf2f2f2) },
+  { name: 'South Coast Seagulls', str: 0.7, kit: K(0x0057b8, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'Nottingham Red', str: 0.68, kit: K(0xdd0000, 0xffffff, 0xdd0000, 0xffffff), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xdd0000) },
+  { name: 'South Coast Cherries', str: 0.66, kit: K(0xda291c, 0x1d1d1d, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xda291c) },
+  { name: 'South London Eagles', str: 0.66, kit: K(0x1b458f, 0x1b458f, 0x1b458f, 0xc4122e), away: K(0xf2f2f2, 0xc4122e, 0xf2f2f2, 0x1b458f) },
+  { name: 'West London Bees', str: 0.62, kit: K(0xe30613, 0x1d1d1d, 0x1d1d1d, 0xffffff), away: K(0x1d2f6b, 0x1d2f6b, 0x1d2f6b, 0xffffff) },
+  { name: 'West London Whites', str: 0.6, kit: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xcc0000), away: K(0xcc0000, 0x1d1d1d, 0xcc0000, 0xf2f2f2) },
+  { name: 'Merseyside Blue', str: 0.57, kit: K(0x003399, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x003399, 0xf5d21f, 0x003399) },
+  { name: 'East London Claret', str: 0.56, kit: K(0x7a263a, 0xffffff, 0xffffff, 0x1bb1e7), away: K(0xf2f2f2, 0x1bb1e7, 0xf2f2f2, 0x7a263a) },
+  { name: 'Wolverhampton Gold', str: 0.5, kit: K(0xfdb913, 0x231f20, 0xfdb913, 0x231f20), away: K(0x231f20, 0x231f20, 0x231f20, 0xfdb913) },
+  { name: 'Yorkshire Whites', str: 0.48, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x1d428a), away: K(0x1d428a, 0x1d428a, 0x1d428a, 0xffcd00) },
+  { name: 'Wearside Stripes', str: 0.45, kit: K(0xeb172b, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xeb172b) },
+  { name: 'Lancashire Claret', str: 0.4, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
 ];
-// 7 opponents spread over the league: a couple of the giants, the middle, a couple at the bottom
+// everyone but the lowest-rated (you're in his place), strongest first
 function pickClubs(r, avoid = '') {
-  const pool = CLUBS.filter((c) => c.name !== avoid), tiers = [pool.slice(0, 7), pool.slice(7, 15), pool.slice(15)];
-  const take = (list, n) => list.slice().sort(() => r() - 0.5).slice(0, n);
-  return [...take(tiers[0], 2), ...take(tiers[1], 3), ...take(tiers[2], 2)].sort((a, b) => b.str - a.str);
+  return CLUBS.filter((c) => c.name !== avoid).slice(0, LEAGUE_SIZE - 1);
 }
 const clubTeam = (c) => ({ name: c.name, colours: c.kit, away: c.away, str: c.str, base: c.str });
 // two colours look alike (your kit vs theirs: then they wear their change kit)
@@ -72,14 +71,16 @@ export function kitClash(a, b) {
 export function loadCareer() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
-  // (v1: made-up clubs - they become the nickname clubs, the same strength order, mid-season too)
+  // (older saves: an 8-club league of made-up / picked clubs - the season you're in is finished as
+  // it is (renamed to nickname clubs), the full 20-club league comes in with the next one)
   if (c && c.v === 1) {
     const order = c.teams.map((t, i) => [t, i]).filter(([t]) => !t.you).sort((a, b) => b[0].str - a[0].str);
-    const clubs = pickClubs(rng(c.seed + 99));
-    order.forEach(([, i], k) => { c.teams[i] = clubTeam(clubs[k]); });
+    const clubs = CLUBS.slice(0, 2).concat(CLUBS.slice(8, 11), CLUBS.slice(16, 18));
+    order.forEach(([, i], k) => { c.teams[i] = clubTeam(clubs[k] ?? CLUBS[k]); });
     c.v = 2;
-    saveCareer(c);
   }
+  if (c && c.v === 2) { c.v = 3; c.money ??= START_MONEY; c.up ??= newUpgrades(); }
+  if (c) { c.money ??= START_MONEY; c.up ??= newUpgrades(); }
   return c;
 }
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
@@ -91,12 +92,19 @@ export function rng(seed) {
 }
 export function newCareer(name, kit, seed = (Math.random() * 1e9) >>> 0) {
   const r = rng(seed);
-  const teams = [{ name, kit, str: 0.5, you: true }, ...pickClubs(r, name).map(clubTeam)];
-  const c = { v: 2, seed, season: 1, teams, history: [] };
+  const teams = [{ name, kit, str: YOU_STR, you: true }, ...pickClubs(r, name).map(clubTeam)];
+  const c = { v: 3, seed, season: 1, teams, history: [], money: START_MONEY, up: newUpgrades() };
   newSeason(c, r);
   return c;
 }
 export function newSeason(c, r = rng(c.seed + c.season * 7919)) {
+  // (an old 8-club league grows to the full 20 at the start of a season)
+  if (c.teams.length < LEAGUE_SIZE) {
+    const you = c.teams.find((t) => t.you);
+    c.teams = [you, ...pickClubs(r, you.name).map(clubTeam)];
+  }
+  const me = c.teams.find((t) => t.you);
+  me.str = teamStr(c);
   // (each season the others move about a little)
   // (a little form either side of how good they really are - the giants stay giants)
   for (const t of c.teams) if (!t.you) t.str = +Math.max(0.05, Math.min(0.97, (t.base ?? t.str) + (r() - 0.5) * 0.1)).toFixed(2);
@@ -154,7 +162,8 @@ export function finishRound(c, yourGoals, theirGoals) {
 }
 // (a Poisson draw round 1.35 goals, more for the stronger side, a bit more at home)
 function goalsFor(str, vs, home, r) {
-  const mean = Math.max(0.25, 1.35 + (str - vs) * 1.6 + (home ? 0.2 : 0));
+  // (×2.2, was 1.6: the big clubs win more of their games and fight it out at the top)
+  const mean = Math.max(0.25, 1.35 + (str - vs) * 2.2 + (home ? 0.2 : 0));
   let k = 0, p = Math.exp(-mean), s = p; const u = r();
   while (u > s && k < 8) { k++; p *= mean / k; s += p; }
   return k;
@@ -169,7 +178,7 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // cycle... flatten it a little": was decay 0.85, goal / conceded 0.28, slope 0.3, and a side
 // that's ahead now eases off - `chase`)
 export const M = {
-  start: 0.6,         // × (0.5 − their strength): a weak side = you start on top
+  start: 0.9,         // × (your rating − theirs): a weak side = you start on top (was 0.6 × (0.5 − theirs))
   home: 0.08,
   decay: 0.72,        // each chance, the push left over
   goal: 0.2, conceded: 0.18, miss: 0.05,
@@ -177,11 +186,51 @@ export const M = {
   slope: 0.24,        // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
   chase: 0.05,        // per goal behind: the side that's losing pushes on (more of the chances)
 };
+// ---- money and upgrades (user: "depending on score you could earn money to spend on upgrades...
+// slowly over many games you'll feel your player and team get better") ----
+export const START_MONEY = 5;    // £m
+export const YOU_STR = 0.45;     // your club's rating before any upgrades (lower half of the table)
+export const UP_MAX = 5;         // levels per upgrade
+// key: where it lives in c.up; area: the group shown; what it does (main.js applies the player ones)
+export const UPGRADES = [
+  { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+4% a level)' },
+  { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+5% a level)' },
+  { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+4% a level)' },
+  { key: 'mid', area: 'MIDFIELD', name: 'Midfield', desc: 'more of the chances are yours, and easier ones' },
+  { key: 'def', area: 'DEFENCE', name: 'Defence', desc: 'they get fewer chances, and worse ones' },
+  { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+4% a level)' },
+  { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+5% a level)' },
+  { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+12% a level)' },
+];
+export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0 } });
+export function upLevel(c, key) { const [a, b] = key.split('.'); return (b ? c.up?.[a]?.[b] : c.up?.[a]) ?? 0; }
+export const upgradeCost = (lvl) => 2 + 2 * lvl;   // £m for the next level: 2, 4, 6, 8, 10
+export function buyUpgrade(c, key) {
+  const lvl = upLevel(c, key), cost = upgradeCost(lvl);
+  if (lvl >= UP_MAX || c.money < cost) return false;
+  c.money -= cost;
+  const [a, b] = key.split('.');
+  if (b) c.up[a][b]++; else c.up[a]++;
+  const me = c.teams.find((t) => t.you); me.str = teamStr(c);
+  return true;
+}
+// your club's rating: every level counts, midfield and defence most
+export function teamStr(c) {
+  const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch;
+  return +Math.min(0.95, YOU_STR + 0.008 * player + 0.025 * (u.mid + u.def)).toFixed(3);
+}
+// a match's earnings: win 5 / draw 2 / loss 1, + 1 a goal, + 1 a clean sheet, + 2 a wonder goal
+export function matchMoney(us, them, wonders = 0) {
+  return (us > them ? 5 : us === them ? 2 : 1) + us + (them === 0 ? 1 : 0) + 2 * wonders;
+}
+// the end of the season: prize money by where you finished (top £20m .. bottom £1m)
+export const seasonPrize = (pos, n = LEAGUE_SIZE) => Math.max(1, Math.round(20 * (n - pos) / (n - 1)));
+
 // ---- the bookies (user: "frame the initial momentum... what the bookies' odds are of your team
 // winning"): a quick Poisson model of the match from the strengths + home, a 6% margin
 export function matchOdds(c, f = yourFixture(c)) {
-  const opp = c.teams[f.opp], gap = 0.5 - opp.str, h = f.home ? 0.18 : -0.18;
-  const mu = Math.max(0.3, 1.35 + 1.5 * gap + h), mt = Math.max(0.3, 1.35 - 1.5 * gap - h);
+  const opp = c.teams[f.opp], gap = (c.teams[0].str ?? 0.5) - opp.str, h = f.home ? 0.18 : -0.18;
+  const mu = Math.max(0.3, 1.35 + 2.2 * gap + h), mt = Math.max(0.3, 1.35 - 2.2 * gap - h);
   const pois = (m, k) => { let p = Math.exp(-m); for (let i = 1; i <= k; i++) p *= m / i; return p; };
   let win = 0, draw = 0, lose = 0;
   for (let a = 0; a <= 9; a++) for (let b = 0; b <= 9; b++) {
@@ -216,24 +265,27 @@ export function goalStyle(q) {
   return Math.min(STYLE.max, s);
 }
 export function newMatch(c) {
-  const f = yourFixture(c), opp = c.teams[f.opp];
-  const base = Math.max(-0.7, Math.min(0.7, M.start * (0.5 - opp.str) + (f.home ? M.home : -M.home)));
+  const f = yourFixture(c), opp = c.teams[f.opp], you = c.teams[0].str ?? YOU_STR;
+  const base = Math.max(-0.7, Math.min(0.7, M.start * (you - opp.str) + (f.home ? M.home : -M.home)));
   const r = rng(c.seed + c.season * 7 + c.round * 1009);
   const tempo = TEMPO[0] + (TEMPO[1] - TEMPO[0]) * r();
   const open = OPEN[0] + (OPEN[1] - OPEN[0]) * (tempo - TEMPO[0]) / (TEMPO[1] - TEMPO[0]);
-  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, tempo, open, log: [], next: null, over: false, ht: false, ft: false };
+  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, tempo, open, you, upMid: c.up?.mid ?? 0, upDef: c.up?.def ?? 0,   /* (not .def: main.js keeps the in-goal state in cm.def) */
+    log: [], next: null, over: false, ht: false, ft: false };
   m.next = planChance(m, c, 2 + Math.floor(r() * 5));
   return m;
 }
 // how hard YOUR chances are, 0 easy .. 2 hard (the opposition keeper and defenders)
 export function attackDiff(m, opp, k = 0) {
-  const x = opp.str - m.mom * 0.35 - k;
+  // (midfield upgrades: easier chances)
+  const x = opp.str - m.mom * 0.35 - k - 0.05 * (m.upMid ?? 0);
   return x < 0.3 ? 0 : x < 0.65 ? 1 : 2;
 }
-// THEIR chance: the xGOT band of the shot at you
+// THEIR chance: the xGOT band of the shot at you (user: "still finding it very hard to save shots...
+// you might be underestimating the difficulty": was 0.15 + 0.3 str, up to 0.72; defence upgrades lower it)
 export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.08, Math.min(0.72, 0.15 + 0.3 * opp.str - 0.15 * m.mom + (m.open ?? 0) + k));
-  return [Math.max(0.03, mid - 0.08), Math.min(0.9, mid + 0.08)];
+  const mid = Math.max(0.06, Math.min(0.55, 0.08 + 0.25 * opp.str - 0.12 * m.mom + (m.open ?? 0) + k - 0.02 * (m.upDef ?? 0)));
+  return [Math.max(0.03, mid - 0.07), Math.min(0.8, mid + 0.07)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
 // - yours: 'ball' (one ball, played out till it's dead), 'scramble' (they keep coming back in
@@ -250,7 +302,8 @@ export function planChance(m, c, minute = null, forced = null) {
     minute = end; late = true; (m.lateDone ??= {})[m.half] = true;
   }
   // (never all one way: even on top they get some, and you always get a few)
-  const pUs = Math.max(0.3, Math.min(0.7, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us)));
+  // (+ midfield and defence upgrades: more of the chances yours)
+  const pUs = Math.max(0.3, Math.min(0.75, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us) + 0.02 * (m.upMid ?? 0) + 0.015 * (m.upDef ?? 0)));
   const side = forced?.side ?? (r() < pUs ? 'us' : 'them');
   if (side === 'us') {
     // (user: "my striker's chances are all goalmouth scramble type... would be nice to have

@@ -24,6 +24,9 @@ export const DEFAULT_ATTRIBUTES = {
   jumpPower: 1.0,       // standing jump
   runningJumpPower: 1.0,// jump from a run (gets bigger the faster you go)
 
+  // In goal
+  keeperDive: 1.0,      // how far the keeper's spring carries him (career upgrades)
+
   // In the air
   airControl: 1.0,      // how fast you can build flips / rolls
 
