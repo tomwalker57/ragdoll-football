@@ -169,6 +169,38 @@ export function planShot(cfg, r, G, diff = 1) {
   return best;
 }
 
+// a cross + finish (CROSS-shaped cfg: x, d, y, T1, speed, ty; optional from { x, d } and,
+// for a level, xgot band and side ±1 = the cross only from that wing): tries until the finish's
+// xGOT is in the band (difficulty: speed × CROSS_DIFF, band + LEVEL_BAND), else the nearest
+export function planCross(c, r, G, diff = 1, banded = false) {
+  const band = c.xgot ? c.xgot.map((v) => Math.max(0.03, Math.min(0.95, v + (banded ? LEVEL_BAND[diff] : 0)))) : null;
+  const fromR = c.from ?? CROSS_FROM;
+  let best = null;
+  for (let tries = 0; tries < (band ? 150 : 1); tries++) {
+    const side = c.side ?? (r() < 0.5 ? -1 : 1);
+    const at = { x: rnd(r, ...c.x), y: rnd(r, ...c.y), z: G.z + rnd(r, ...c.d) };
+    const from = { x: side * rnd(r, ...fromR.x), z: G.z + rnd(r, ...fromR.d) };
+    const T1 = rnd(r, ...c.T1);
+    const target = { x: rnd(r, -1, 1) * (G.halfW - 0.3), y: rnd(r, ...c.ty), z: G.z };
+    const speed = rnd(r, ...c.speed) * CROSS_DIFF[diff];
+    const T2 = Math.hypot(target.x - at.x, target.y - at.y, target.z - at.z) / speed;
+    const v1 = launchVelocity({ x: at.x - from.x, y: at.y - BALL_R, z: at.z - from.z }, T1);
+    const v2 = launchVelocity({ x: target.x - at.x, y: target.y - at.y, z: target.z - at.z }, T2);
+    const cr = goalCrossing(at, v2, G), xg = shotXg(cr, G);
+    const p = { from, at, T1, target, speed, T2, v1, v2, cr, xg };
+    if (!band) return p;
+    if (xg > 0 && xg >= band[0] && xg <= band[1]) return p;
+    const mid = (band[0] + band[1]) / 2;
+    if (xg > 0 && (!best || Math.abs(xg - mid) < Math.abs(best.xg - mid))) best = p;
+  }
+  return best;
+}
+// a planned cross from the other wing to the other side (xGOT the same)
+function mirrorCross(p) {
+  const fx = (o) => o && { ...o, x: -o.x };
+  return { ...p, from: fx(p.from), at: fx(p.at), target: fx(p.target), v1: fx(p.v1), v2: fx(p.v2), cr: fx(p.cr) };
+}
+
 // the same shot from the other side, to the other side (left <-> right)
 function mirrorShot(p) {
   const fx = (o) => o && { ...o, x: -o.x };
@@ -216,6 +248,7 @@ export class KeeperSandbox {
     }
     const r = rng(this.base * 7919 + n * 104729 + this.kind * 31), G = this.goal;
     // a keeper level / the warm-up: a planned shot (planShot), shot = a fixed one
+    if (this.level?.cross) { this.setupCross(this.level.cross, r, this.level); return; }
     if (this.level) {
       let p = this.level.shot ?? planShot(this.level, r, G, this.difficulty ?? 1);
       // (user: "which side … doesn't seem to be random, almost always one side"): the planner
@@ -279,20 +312,18 @@ export class KeeperSandbox {
     w.act = act;
     for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = !!act && this.wingers.on;
   }
-  // a cross, headed / volleyed at goal (CROSS)
-  setupCross(kind, r) {
-    const G = this.goal, c = CROSS[kind], diff = this.difficulty ?? 0;
-    const side = r() < 0.5 ? -1 : 1;
-    const at = { x: rnd(r, ...c.x), y: rnd(r, ...c.y), z: G.z + rnd(r, ...c.d) };
-    const from = { x: side * rnd(r, ...CROSS_FROM.x), z: G.z + rnd(r, ...CROSS_FROM.d) };
-    const T1 = rnd(r, ...c.T1);
-    const target = { x: rnd(r, -1, 1) * (G.halfW - 0.3), y: rnd(r, ...c.ty), z: G.z };
-    const speed = rnd(r, ...c.speed) * CROSS_DIFF[diff];
-    const T2 = Math.hypot(target.x - at.x, target.y - at.y, target.z - at.z) / speed;
-    const v1 = launchVelocity({ x: at.x - from.x, y: at.y - BALL_R, z: at.z - from.z }, T1);
-    const v2 = launchVelocity({ x: target.x - at.x, y: target.y - at.y, z: target.z - at.z }, T2);
-    this.s = { kind, spot: from, target, T: T1 + T2, speed, v0: v1, cross: { at, T1, v2, met: false },
-      t: -READY_TIME, launched: false, result: '', resultT: 0, touched: false, caught: false, held: 0 };
+  // a cross, headed / volleyed at goal (CROSS; a level: its cfg, planned into its xGOT band)
+  setupCross(kind, r, level = null) {
+    let p = planCross(level ?? CROSS[kind], r, this.goal, this.difficulty ?? 1, !!level);
+    // (levels: never the same side of the goal three times running - as the shots)
+    if (level && level.side == null) {
+      const side = Math.sign(p.cr?.x ?? p.target.x) || 1, h = (this.sides ??= []);
+      if (h.length >= 2 && h.at(-1) === side && h.at(-2) === side) p = mirrorCross(p);
+      h.push(Math.sign(p.cr?.x ?? p.target.x) || 1); if (h.length > 4) h.shift();
+    }
+    const { from, at, T1, target, speed, v1, v2 } = p;
+    this.s = { kind, spot: from, target, T: T1 + p.T2, speed, v0: v1, cross: { at, T1, v2, met: false },
+      t: -(level?.ready ?? READY_TIME), launched: false, result: '', resultT: 0, touched: false, caught: false, held: 0 };
     this.ball.place(from.x, BALL_R, from.z);
     // the crosser stands back from the ball along his cross; the attacker waits for it
     const w = this.wingers.men[0], dl = Math.hypot(at.x - from.x, at.z - from.z) || 1;

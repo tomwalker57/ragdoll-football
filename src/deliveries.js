@@ -193,6 +193,27 @@ export const SITUATIONS = [
     must: { part: 'foot', noBounce: true, air: true, text: 'an overhead kick in the air, before it bounces' },
     stars: [{ kmh: 50, text: '50 km/h or more' }, { noDefender: true, text: 'the defender never touches it' }],
   },
+  // ---- 31-35: in goal again, crosses (user: "crosses and headers… read volleys and headers";
+  // "extra levels after 30, keep what we have"). keeper.cross = a winger crosses it in and an
+  // attacker heads / volleys it at you (keepersandbox.js planCross: x across, d m out, y up where
+  // he meets it, T1 s in the air, speed of the finish, ty where in the goal, from = the crosser
+  // (x out wide, d m out), xgot band). Claim the cross yourself and there's no finish ----
+  ...[
+    ['Headed at goal', 'a cross from the wing, an attacker heads it at you - read the header, or come and claim the cross',
+      { cross: 'Header', x: [-2.5, 2.5], d: [7, 11], y: [1.75, 2.3], T1: [1.3, 1.7], speed: [9, 13], ty: [0.15, 1.7], xgot: [0.15, 0.3] }],
+    ['Cross and volley', 'crossed to the penalty spot and volleyed first time - set yourself as it\'s struck',
+      { cross: 'Volley', x: [-3, 3], d: [10, 14], y: [0.45, 1.0], T1: [1.2, 1.6], speed: [18, 23], ty: [0.15, 2.2], xgot: [0.25, 0.4] }],
+    ['Near-post flick', 'pulled back from the byline and flicked on at the near post - quick feet, quick hands',
+      { cross: 'Header', x: [-2, 2], d: [4.5, 6.5], y: [1.7, 2.1], T1: [1.0, 1.3], speed: [9, 12], ty: [0.2, 1.8], from: { x: [12, 16], d: [0.5, 4] }, xgot: [0.35, 0.5] }],
+    ['Volley from the edge', 'a deep cross knocked down to the edge of the box and hit on the volley - it\'s coming hard',
+      { cross: 'Volley', x: [-2.5, 2.5], d: [15, 18], y: [0.5, 1.0], T1: [1.4, 1.8], speed: [23, 28], ty: [0.15, 2.2], from: { x: [10, 15], d: [14, 22] }, xgot: [0.35, 0.55] }],
+    ['Point-blank header', 'a cross met in the six-yard box - a header from close range, react',
+      { cross: 'Header', x: [-1.8, 1.8], d: [3.5, 5.5], y: [1.75, 2.25], T1: [1.0, 1.3], speed: [11, 15], ty: [0.15, 2.0], from: { x: [12, 16], d: [0.5, 5] }, xgot: [0.55, 0.75] }],
+  ].map(([name, desc, keeper]) => ({
+    name, desc, keeper,
+    player: { x: 0, z: -10.4, yaw: Math.PI }, start: { x: 0, y: 0.11, z: 9 }, target: { x: 0, y: 1, z: -11 }, T: 1,
+    stars: [{ safe: true, text: 'away from danger' }, { caught: true, text: 'catch it' }],
+  })),
 ];
 // the order levels used to be in (main.js moves saved stars across by name)
 export const OLD_LEVEL_ORDER = ['Low cross', 'Header', 'Side volley', 'Overhead kick', 'Diving header', 'Knock-down', 'Edge of the box', 'Jumping header', 'Scissor kick', 'Flying volley'];

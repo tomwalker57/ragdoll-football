@@ -1019,6 +1019,7 @@ function keeperWarmupFirst(n) {
 }
 // the first keeper level (warm-up: the IN GOAL part shows from here on)
 const KEEPER_FIRST = SITUATIONS.findIndex((s) => s.keeper) + 1;
+const CROSS_KEEPER_FIRST = SITUATIONS.findIndex((s) => s.keeper?.cross) + 1;   // (31-35: crosses, headed / volleyed at you)
 const KEEPER_WARMUP_KEY = 'ragdollFootball.keeperWarmupDone';
 function startWarmup(i = null) {
   // (done the warm-up, the keeper levels open and the IN GOAL part not done yet: start there)
@@ -1045,7 +1046,7 @@ function drawWarmup() {
     const inGoalToo = warm.total === STEPS.length;
     if (inGoalToo && !localStorage.getItem(KEEPER_WARMUP_KEY)) localStorage.setItem(KEEPER_WARMUP_KEY, '1');
     setText(warmPartEl, `WARM-UP · ${warm.total} / ${warm.total}`); setText(warmTitleEl, 'Warmed up!');
-    setText(warmCoachEl, inGoalToo ? `That's the lot - in goal too. The keeper levels (${KEEPER_FIRST}-${KEEPER_FIRST + 4}) are waiting.` : "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
+    setText(warmCoachEl, inGoalToo ? `That's the lot - in goal too. The keeper levels (${KEEPER_FIRST}-${KEEPER_FIRST + 4}, then crosses at ${CROSS_KEEPER_FIRST}-${CROSS_KEEPER_FIRST + 4}) are waiting.` : "That's the lot. You're ready for the real thing - the LEVELS."); setText(warmHowEl, 'Share shows the controls any time · Options → Settings → How to play has everything');
     warmFillEl.style.width = '100%'; setText(warmKeysEl, `→ ${inGoalToo && progress.level >= KEEPER_FIRST ? `on to level ${progress.level}` : 'go to the LEVELS'} · ← warm up again · Options menu`);
     warmEl.classList.add('done');
     return;
