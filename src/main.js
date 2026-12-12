@@ -461,7 +461,7 @@ function startKeeper() {
   if (!simulating) showToast('PRACTICE · IN GOAL', '□ same shot · ○ / → next · ↑ kind of shot · ↓ shots off · Left stick = shuffle across · X = jump · L1 + left stick = lean that way (down = low), + hold X, let go = dive (longer = further) · △ = cancel · R1 + sticks = arms (in the air: always) · L2 / R2 = grab in (press as the ball reaches your hands = catch, let go quick = punch) · on the grass L2 / R2 = leg blocks, both = starfish · D-pad ↓ = shots off', 5000);
 }
 function stopKeeper() {
-  keeperBox.release(); keeperBox.s = null; keeperBox.level = null; keeperBox.noShots = false; keeperGo = null;
+  keeperBox.release(); keeperBox.attacker(null); keeperBox.s = null; keeperBox.level = null; keeperBox.noShots = false; keeperGo = null;
   controller.keeperMode = false; controller.holding = false;
   player.setOutfit(playerParts(PLAYER_KIT)); player.setArmFrame(false); player.setGloves(false);
   wingers.show(false);
@@ -638,6 +638,7 @@ function keeperLevelStep(dt) {
   if (k.done && !levelResult) k.result = s?.result ?? k.result;
   if (k.done && !levelResult && resultIn > 0 && resultIn - dt <= 0 && !k.counted) {
     k.counted = true;
+    keeperRecords(s);
     if (counting()) {
       const a = keeperAt(), d = stats.delivery(deliveries.situation.name);
       d.played++; d.kept = (d.kept ?? 0) + (a.scored ? 1 : 0); d.caught = (d.caught ?? 0) + (a.caught ? 1 : 0);
@@ -666,6 +667,26 @@ function keeperAt() {
   return { scored, caught, safe, xgot: s.xg, kmh: (s.speed ?? 0) * 3.6,
     got: { n, kmh: (s.speed ?? 0) * 3.6, whyA: safe ? '' : 'parried back in front of goal', whyB: caught ? '' : s.spilled ? 'spilled it' : 'not held' },
     keeperMiss: r === 'GOAL' ? (s.touched ? 'Beaten - you got a touch, not enough' : 'Beaten') : '' };
+}
+// keeper records (records.js kSave / kCatch / kFast), once a go's result is final - keeper
+// levels and PRACTICE · IN GOAL only, and not a shot you've had before (□ same shot / ←:
+// you know where it's going, user). now = cut the replay at once (the next shot is being set up)
+let keeperClipStart = 0;
+function keeperRecords(s, now = false) {
+  if (!s || s.recDone || !s.launched || !s.result) return;
+  s.recDone = true;
+  if (s.repeat || keeperBox.level?.shot || (simulating && !window.game?.statsInSim)) return;
+  if (!(inLevels() || gameMode === 'keeper')) return;
+  const k = { result: s.result, xg: s.xg ?? 0, speed: s.speed ?? 0 };
+  const where = inLevels() ? `${levelNo()}. ${deliveries.situation.name}` : 'Practice · in goal';
+  const sub = `${s.result} · ${Math.round(k.speed * 3.6)} km/h ${s.kind.toLowerCase()} · xGOT ${k.xg.toFixed(2)}`;
+  const broken = stats.checkRecords(k, where, sub, true);
+  if (!broken.length) return;
+  earn('record');
+  recordSave = { broken, start: keeperClipStart, floor: keeperClipStart, t: now ? 0 : 0.5, title: where, sub };
+  if (now) saveRecordReplays();
+  const b0 = broken[0];
+  if (!simulating) setTimeout(() => showToast(`NEW RECORD! ${b0.rec.name}`, b0.rec.fmt(b0.value) + (broken.length > 1 ? ` + ${broken.length - 1} more` : '') + ' · Options → RECORDS'), 900);
 }
 // Levels: decide when an attempt is over, and how it went
 function levelStep(dt) {
@@ -792,7 +813,8 @@ controller.ball = ball; // easy-mode kicks aim at it
 const hints = new Hints(player, controller);
 // KEEPER SANDBOX (keepersandbox.js, keeperplayer.js): you in goal - only on the dev server for now
 const keeperBox = new KeeperSandbox({ world, ball, player, controller, wingers, goal: { z: GOAL_Z, halfW: GOAL_HALF_W, h: GOAL_H },
-  toast: (a, b) => { if (!simulating) showToast(a, b, 2200); }, onShot: () => { keeperToLine(); goalCooldown = 0; } });
+  toast: (a, b) => { if (!simulating) showToast(a, b, 2200); }, onShot: () => { keeperToLine(); goalCooldown = 0; keeperClipStart = recorder.count; },
+  onFinal: (s) => keeperRecords(s, true) });
 const deliveries = new Deliveries(scene, ball, player, { z: GOAL_Z, halfWidth: GOAL_HALF_W, height: GOAL_H });
 controller.isEasy = () => deliveries.easy; // (easy mode: R1 / L1 kick timing help)
 hints.deliveries = deliveries;
@@ -913,7 +935,7 @@ function goalStats() {
   if (curShot?.counted && sinceTouch < 3) stats.bump('xgGoals');
   const at = deliveries.attempt, name = at ? deliveries.situation.name : 'Ball at your feet';
   stats.goal(name, lastTouch, !!at);
-  const g = { speed: shotMax, from: shotFrom, touch: sinceTouch < 3 ? lastTouch : null };
+  const g = { speed: shotMax, from: shotFrom, touch: sinceTouch < 3 ? lastTouch : null, xg: curShot && sinceTouch < 3 ? curShot.xg : null };
   const sub = [g.touch && `${Math.round(g.speed * 3.6)} km/h · ${g.from.toFixed(1)} m out`].filter(Boolean).join('');
   const broken = stats.checkRecords(g, seqTitle(), sub);
   // achievements for how it went in
@@ -1268,7 +1290,7 @@ async function recordsInput(P) {
   }
   const rec = RECORDS[recordSel];
   if (!(P.confirm || P.cross || P.getUp)) return;
-  if (!recordMetas[rec.key]) { showToast('No replay yet', `score a goal to set the ${rec.name.toLowerCase()} record`); return; }
+  if (!recordMetas[rec.key]) { showToast('No replay yet', `${rec.how ?? 'score a goal'} to set the ${rec.name.toLowerCase()} record`); return; }
   const r = await loadRecordReplay(rec.key);
   if (!r) return;
   if (P.getUp) {
@@ -1478,8 +1500,11 @@ function physicsStep(s) {
   if (inLevels()) levelStep(STEP);
   else if (gameMode === 'practice') practiceStep(STEP);
   else if (gameMode === 'scramble') scrambleStep(STEP);
-  else if (gameMode === 'keeper') keeperBox.step(STEP);
-  else if (gameMode === 'warmup') {
+  else if (gameMode === 'keeper') {
+    keeperBox.step(STEP);
+    const ks = keeperBox.s;   // (a result that can't change now: records - else at the next shot, onFinal)
+    if (ks?.result && !ks.recDone && keeperSettled(ks)) keeperRecords(ks);
+  } else if (gameMode === 'warmup') {
     if (launchIn > 0) { holdBall(); if ((launchIn -= STEP) <= 0) launchNow(); }
     if (controller.keeperMode) keeperBox.step(STEP);   // (IN GOAL)
     warm.ctx.raw = s; warm.update(STEP);
@@ -1602,7 +1627,7 @@ function drawRecords() {
   const S = stats.s, day = (iso) => new Date(iso).toLocaleDateString();
   recordsListEl.innerHTML = RECORDS.map((r, i) => {
     const v = S.records[r.key];
-    const small = v ? `${esc(v.title)} · ${day(v.date)}${recordMetas[r.key] ? ' · ▶ replay' : ''}` : 'not set yet - score one';
+    const small = v ? `${esc(v.title)} · ${day(v.date)}${recordMetas[r.key] ? ' · ▶ replay' : ''}` : `not set yet - ${r.how ?? 'score one'}`;
     return `<div class="opt${i === recordSel ? ' sel' : ''}${v ? '' : ' none'}">${esc(r.name)} <b>${v ? esc(r.fmt(v.value)) : '-'}</b><small>${small}</small></div>`;
   }).join('') + `<div class="opt${recordSel === RECORDS.length ? ' sel' : ''}">🏆 Achievements <b>${ach.count} / ${ACHIEVEMENTS.length}</b><small>X to see them all</small></div>`
     + `<div class="opt none" style="opacity:0.8">Level stars <b style="color:#ffd23a">★ ${totalStars()} / ${SITUATIONS.length * 3}</b><small>up to ★★★ on each level</small></div>`

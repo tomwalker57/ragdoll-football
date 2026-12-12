@@ -20,6 +20,16 @@ export const RECORDS = [
     value: (g) => (/^(foot|shin)/.test(g.touch.part) && g.touch.air ? g.speed * 3.6 : null) },
   { key: 'highest', name: 'Highest strike', unit: 'm', fmt: (v) => `${v.toFixed(2)} m up`, value: (g) => (g.touch.ballY > 0.5 ? g.touch.ballY : null) },
   { key: 'leap', name: 'Highest leap', unit: 'm', fmt: (v) => `feet ${v.toFixed(2)} m up`, value: (g) => (g.touch.feetY > 0.15 ? g.touch.feetY : null) },
+  // (user: "a record for lowest xG goal") - low: smaller beats it
+  { key: 'lowXg', name: 'Lowest-xG goal', low: true, fmt: (v) => `xG ${v.toFixed(2)}`, value: (g) => (g.xg > 0 ? g.xg : null) },
+  // in goal (user: "goalkeeper records too including highest xGOT saved"): k = { result, xg (xGOT), speed m/s }
+  // from keeper levels / PRACTICE · IN GOAL (a shot you've had before - □ same shot - doesn't count)
+  { key: 'kSave', keeper: true, name: 'Best save (xGOT)', how: 'make a save in goal', fmt: (v) => `xGOT ${v.toFixed(2)}`,
+    value: (k) => (/SAVED|CAUGHT/.test(k.result) && k.xg > 0 ? k.xg : null) },
+  { key: 'kCatch', keeper: true, name: 'Best catch (xGOT)', how: 'catch a shot in goal', fmt: (v) => `xGOT ${v.toFixed(2)}`,
+    value: (k) => (k.result === 'CAUGHT!' && k.xg > 0 ? k.xg : null) },
+  { key: 'kFast', keeper: true, name: 'Fastest shot saved', how: 'make a save in goal', fmt: (v) => `${Math.round(v)} km/h`,
+    value: (k) => (/SAVED|CAUGHT/.test(k.result) && k.xg > 0 ? k.speed * 3.6 : null) },
 ];
 
 const PER_LEVEL = ['kicks', 'kicksHit', 'shots', 'onTarget', 'saved', 'defended', 'noGoal', 'xg', 'xgShots', 'xgGoals'];
@@ -77,13 +87,15 @@ export class Stats {
     this.dirty = true;
   }
   // which records this goal beats (and sets them)
-  checkRecords(g, title, sub) {
+  // (keeper: a keeper result { result, xg, speed } - only the in-goal records)
+  checkRecords(g, title, sub, keeper = false) {
     const broken = [];
     for (const r of RECORDS) {
-      const v = g.touch ? r.value(g) : null;
+      if (!!r.keeper !== keeper) continue;
+      const v = keeper || g.touch ? r.value(g) : null;
       if (v == null || !(v > 0)) continue;
       const old = this.s.records[r.key];
-      if (old && old.value >= v) continue;
+      if (old && (r.low ? old.value <= v : old.value >= v)) continue;
       this.s.records[r.key] = { value: v, date: new Date().toISOString(), title, sub };
       broken.push({ rec: r, value: v, old: old?.value ?? null });
     }

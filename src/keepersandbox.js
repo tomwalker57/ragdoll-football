@@ -14,7 +14,18 @@ import { handPoints } from './keeperplayer.js';
 import { BALL_R, BALL_DRAG } from './ball.js';
 import { WINGER_WINDUP } from './scramble.js';
 
-export const KINDS = ['Mixed', 'Low', 'Mid height', 'High', 'At you', 'Penalty', 'Close range', 'Swerve'];
+export const KINDS = ['Mixed', 'Low', 'Mid height', 'High', 'At you', 'Penalty', 'Close range', 'Swerve', 'Header', 'Volley'];
+// crosses (user: "more interesting shots like crosses and headers… read volleys and headers"): a
+// winger crosses it in, an attacker meets it - head (HEADER) or volley (VOLLEY) - and it's a shot
+// from there. at: where he meets it (x across, d m out from the goal line, y up), T1 s in the air,
+// speed of the finish (× difficulty CROSS_DIFF), where in the goal (y). Crossed from `from`
+// (x out wide, m out). Come for it yourself: touch the cross first and there's no finish.
+const CROSS = {
+  Header: { x: [-2.6, 2.6], d: [5, 11], y: [1.75, 2.35], T1: [1.1, 1.6], speed: [10, 15], ty: [0.15, 1.7] },
+  Volley: { x: [-3.2, 3.2], d: [7, 14], y: [0.45, 1.0], T1: [1.0, 1.5], speed: [17, 24], ty: [0.15, 2.2] },
+};
+const CROSS_FROM = { x: [13, 19], d: [1, 15] }, CROSS_DIFF = [0.85, 1, 1.12];
+const CROSS_MEET = 0.9;   // m: the attacker only gets it if it's still this near where he meets it
 // shot speeds (m/s) by difficulty: easy / medium / hard
 const SPEEDS = [[12, 16], [16, 21], [20, 26]];
 // a catch = pressing the trigger(s) as the ball reaches your hands: the window (± s of
@@ -179,7 +190,18 @@ export class KeeperSandbox {
 
   // a new shot (n = which one: the same n is the same shot)
   setup(n = this.n) {
+    // (the last one's result is final now: main.js keeper records)
+    if (this.s?.launched && !this.s.recDone) this.onFinal?.(this.s);
+    // a shot you've had before (□ same shot / ← back): you know where it's going - no records
+    const key = `${this.base}:${n}:${this.kind}:${this.level ? 'L' : 'P'}`;
+    const repeat = (this.seen ??= new Set()).has(key);
+    this.seen.add(key);
+    this.setupShot(n);
+    if (this.s) this.s.repeat = repeat;
+  }
+  setupShot(n) {
     this.n = n;
+    this.attacker(null);
     this.release();
     this.onShot?.();   // (main.js: back on your line, facing out)
     // shots off (D-pad ↓, user: "literally just practice diving and movement"): no
@@ -214,6 +236,7 @@ export class KeeperSandbox {
     }
     let kind = KINDS[this.kind];
     if (kind === 'Mixed') kind = KINDS[1 + Math.floor(r() * (KINDS.length - 1))];
+    if (CROSS[kind]) { this.setupCross(kind, r); return; }
     if (kind === 'Swerve') {   // a curler or a knuckleball, anywhere
       const knuckle = r() < 0.4, [lo, hi] = SPEEDS[this.difficulty ?? 0];
       const p = planShot({ d: [15, 24], ang: [-0.5, 0.5], speed: [lo + 2, hi + 3], xgot: [0.05, 0.95], curve: knuckle ? null : [2.5, 5], knuckle: knuckle ? 7 : null }, r, G, 1);
@@ -249,6 +272,35 @@ export class KeeperSandbox {
     w.x = w.home.x; w.z = w.home.z; w.kick = -1;
   }
 
+  // the attacker who meets crosses (Wingers man 1): act = his move, null = hidden
+  attacker(act) {
+    const w = this.wingers.men[1];
+    if (!w) return;
+    w.act = act;
+    for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = !!act && this.wingers.on;
+  }
+  // a cross, headed / volleyed at goal (CROSS)
+  setupCross(kind, r) {
+    const G = this.goal, c = CROSS[kind], diff = this.difficulty ?? 0;
+    const side = r() < 0.5 ? -1 : 1;
+    const at = { x: rnd(r, ...c.x), y: rnd(r, ...c.y), z: G.z + rnd(r, ...c.d) };
+    const from = { x: side * rnd(r, ...CROSS_FROM.x), z: G.z + rnd(r, ...CROSS_FROM.d) };
+    const T1 = rnd(r, ...c.T1);
+    const target = { x: rnd(r, -1, 1) * (G.halfW - 0.3), y: rnd(r, ...c.ty), z: G.z };
+    const speed = rnd(r, ...c.speed) * CROSS_DIFF[diff];
+    const T2 = Math.hypot(target.x - at.x, target.y - at.y, target.z - at.z) / speed;
+    const v1 = launchVelocity({ x: at.x - from.x, y: at.y - BALL_R, z: at.z - from.z }, T1);
+    const v2 = launchVelocity({ x: target.x - at.x, y: target.y - at.y, z: target.z - at.z }, T2);
+    this.s = { kind, spot: from, target, T: T1 + T2, speed, v0: v1, cross: { at, T1, v2, met: false },
+      t: -READY_TIME, launched: false, result: '', resultT: 0, touched: false, caught: false, held: 0 };
+    this.ball.place(from.x, BALL_R, from.z);
+    // the crosser stands back from the ball along his cross; the attacker waits for it
+    const w = this.wingers.men[0], dl = Math.hypot(at.x - from.x, at.z - from.z) || 1;
+    w.home = { x: from.x - (at.x - from.x) / dl * 1.8, z: from.z - (at.z - from.z) / dl * 1.8, number: 7 };
+    w.x = w.home.x; w.z = w.home.z; w.kick = -1;
+    this.attacker({ kind: kind === 'Header' ? 'header' : 'volley', at, aim: target, T: T1, t: this.s.t });
+  }
+
   // a ball held to your chest goes back to being a ball
   release(throwIt = false, spill = false) {
     if (!this.holding) return;
@@ -272,7 +324,9 @@ export class KeeperSandbox {
     s.t += dt;
     const w = this.wingers.men[0];
     // run-up, then the shot
-    if (!s.launched && s.t >= -WINGER_WINDUP && w.kick < 0 && !s.ranUp) { this.wingers.runUp(0, s.spot, s.target); s.ranUp = true; }
+    if (!s.launched && s.t >= -WINGER_WINDUP && w.kick < 0 && !s.ranUp) { this.wingers.runUp(0, s.spot, s.cross ? s.cross.at : s.target); s.ranUp = true; }
+    const att = this.wingers.men[1];
+    if (s.cross && att?.act) att.act.t = s.t;
     if (!s.launched && s.t < 0) this.ball.place(s.spot.x, BALL_R, s.spot.z);
     if (!s.launched && s.t >= 0) {
       s.launched = true; this.tally.shots++;
@@ -282,15 +336,21 @@ export class KeeperSandbox {
       // (looks: a curler spins about the upright, a knuckleball barely turns)
       if (s.fx) this.ball.body.setAngvel({ x: 0, y: s.knuckle ? 0.6 : Math.sign(s.curve || 1) * 25, z: 0 }, true);
       this.sound?.kick?.(s.speed);
-      // how near the corner it's going (for grading shots later)
-      const cr = goalCrossing(p0, v0, this.goal, 1 / 120, s.fx);
-      s.place = cr ? shotPlacement(cr.x, cr.y, this.goal) : null;
-      s.xg = shotXg(cr, this.goal);   // xGOT (0 off target)
-      if (s.xg > 0) { this.tally.onTarget = (this.tally.onTarget ?? 0) + 1; this.tally.xg = (this.tally.xg ?? 0) + s.xg; }
-      (this.tally.places ??= []).push(s.place ? +s.place.score.toFixed(2) : null);
+      if (!s.cross) this.rateShot(p0, v0);   // (a cross: once it's been met)
     }
     if (!s.launched) return;
     let b = this.ball.pos, bv = this.ball.vel;
+    // a cross reaching the attacker: headed / volleyed at goal - unless you got there first
+    const cx = s.cross;
+    if (cx && !cx.met && s.t >= cx.T1) {
+      cx.met = true;
+      if (!s.touched && !this.holding && Math.hypot(b.x - cx.at.x, b.y - cx.at.y, b.z - cx.at.z) < CROSS_MEET) {
+        this.ball.place(b.x, b.y, b.z, cx.v2);
+        this.rateShot({ x: b.x, y: b.y, z: b.z }, cx.v2);
+        s.prevV = { ...cx.v2 };
+        b = this.ball.pos; bv = this.ball.vel;
+      } else cx.claimed = true;
+    }
     // the swerve, until anything touches it (a sudden change of velocity = it hit something)
     if (s.fx && !s.swerveOff) {
       const pv = s.prevV;
@@ -451,6 +511,17 @@ export class KeeperSandbox {
     else if (this.holding) s.resultT = 0;
   }
 
+  // where a shot from p0 at v0 is going: placement, xGOT, the tally
+  rateShot(p0, v0) {
+    const s = this.s;
+    // how near the corner it's going (for grading shots later)
+    const cr = goalCrossing(p0, v0, this.goal, 1 / 120, s.fx);
+    s.place = cr ? shotPlacement(cr.x, cr.y, this.goal) : null;
+    s.xg = shotXg(cr, this.goal);   // xGOT (0 off target)
+    if (s.xg > 0) { this.tally.onTarget = (this.tally.onTarget ?? 0) + 1; this.tally.xg = (this.tally.xg ?? 0) + s.xg; }
+    (this.tally.places ??= []).push(s.place ? +s.place.score.toFixed(2) : null);
+  }
+
   result(what, sub) {
     const s = this.s;
     if (s.result) return;
@@ -463,6 +534,7 @@ export class KeeperSandbox {
   placeText() {
     const p = this.s?.place;
     if (!this.s?.launched) return '';
+    if (this.s.cross?.claimed) return ' · you got to the cross first';
     return p ? ` · ${p.which}, ${p.corner.toFixed(1)} m from the corner · xGOT ${this.s.xg.toFixed(2)}` : ' · off target';
   }
   // the keeper's measure: xGOT faced − goals let in (+ = better than an average keeper)

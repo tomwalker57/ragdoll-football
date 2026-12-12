@@ -514,10 +514,12 @@ export class BodyController {
         // it's been back to the middle; with L1 the stick is the lean, not walking
         // (and nothing leans forward / back in goal - user: "focus on coverage of the goal")
         if (this.keeperArmStick && Math.hypot(s.lx, s.ly) < 0.2) this.keeperArmStick = false;
-        const still = this.keeperArmStick || s.body ? { lx: 0, ly: 0 } : {};
         // (not with a leg block out - but the starfish stays crouched, deeper: standing up
         // out of the crouch as the legs spread lifted him off the grass)
         const starOn = s.l2 > 0.2 && s.r2 > 0.2;
+        // (the starfish goes down where it is: still walking him with the legs spread and
+        // the hips dropping toppled him, keeperplayer.js STAR_HIPS)
+        const still = this.keeperArmStick || s.body || starOn ? { lx: 0, ly: 0 } : {};
         const ready = stanceOn && !realRelease && (starOn || !(s.l2 > 0.2 || s.r2 > 0.2));
         if (ready) { readyCrouch(starOn ? STAR_CROUCH : KEEPER_READY); if (!realX && !starOn) this.shimmy = true; }   // (moving = the squat shuffle, never a run-up)
         s = { ...s, ...still, legs: false, body: false, rx: 0, ry: 0, l2: 0, r2: 0, jump: realX || ready };

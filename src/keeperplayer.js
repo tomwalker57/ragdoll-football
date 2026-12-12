@@ -96,9 +96,16 @@ const PUNCH_BOOST = 2.5;     // × on top of the stiffness while punching
 const BLOCK_OUT = 0.85, BLOCK_HIP = 0.15, BLOCK_KNEE = -1.05, BLOCK_STAND_KNEE = -0.45;
 const STAR_ARMS = 1.5;
 // the starfish split (rad): lead leg forward + out, trailing leg back + out, hips turned
-export const STAR_GRIP = null;   // the feet's friction in the starfish (0.2: he slid 1.6 m sideways; null = normal)
+// the feet's friction in the starfish: they slide apart into the splits as the hips drop (with the old
+// hop, 0.2 slid him 1.6 m sideways; now the trunk's speed is braked, STAR_STOP). null = normal
+export const STAR_GRIP = 0.15;
 export const STAR_SPLIT = { fwd: 0.65, back: 0.85, outLead: 0.45, outTrail: 0.55, kneeLead: -0.2, kneeTrail: -0.35, turn: 0.3 };
 const BLOCK_QUICK = 4, BLOCK_BOOST = 2.5;   // leg blocks: × the pose's follow rate (capped at straight there), × hip / knee strength
+// (user: "he shouldn't pop up the way he does… straight down to the ground since his legs
+// are out, it's not a jump"): the legs swinging apart threw the hips up ~0.25 m and the feet
+// ~0.7 m off the grass - in the star the trunk can't rise, and drops to STAR_HIPS
+const STAR_HIPS = 0.5, STAR_DROP_RATE = 3, STAR_DROP_MAX = 1, STAR_FOOT_Y = 0.06;   // m pelvis height; 1/s; m/s; m foot height
+const STAR_STOP = 4;   // 1/s: the trunk's speed along the grass braked in the star
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
@@ -284,6 +291,28 @@ export function keeperLimbs(c, p, t, dt, o) {
       const knee = S.knee * (1 - star) + star * (ld ? STAR_SPLIT.kneeLead : STAR_SPLIT.kneeTrail) + (BLOCK_KNEE - S.knee) * a + (BLOCK_STAND_KNEE) * own[other];
       p['knee' + leg] = lerp(p['knee' + leg], knee, k);
       if (a + star > 0.05) { P.jointBoost['hip' + leg] = BLOCK_BOOST; P.jointBoost['knee' + leg] = BLOCK_BOOST; }
+    }
+    // (a single leg block doesn't lift him either: it hopped him ~0.15 m)
+    {
+      const py = P.parts.pelvis.body.translation().y;
+      // (below STAR_HIPS he may come back up to it - held under, he sank on and toppled)
+      const want = star > 0.3 ? Math.max(-STAR_DROP_MAX, Math.min(STAR_DROP_MAX, (STAR_HIPS - py) * STAR_DROP_RATE)) : 0;
+      // (and goes down where he is: a shuffle's speed is braked, STAR_STOP - sliding on into
+      // the splits toppled him)
+      const keep = star > 0.3 ? Math.max(0, 1 - STAR_STOP * dt) : 1;
+      for (const part of ['pelvis', 'torso', 'head']) {
+        const b = P.parts[part].body, v = b.linvel();
+        if (v.y > want || keep < 1) b.setLinvel({ x: v.x * keep, y: Math.min(v.y, want), z: v.z * keep }, true);
+      }
+    }
+    if (star > 0.3) {
+      // ...and the feet stay on the grass: the legs slide apart along it (swung up in the
+      // air, they tipped him over)
+      for (const part of ['footL', 'footR', 'shinL', 'shinR']) {
+        const b = P.parts[part].body, v = b.linvel(), y = b.translation().y;
+        const cap = part.startsWith('foot') ? -Math.max(0, y - STAR_FOOT_Y) * STAR_DROP_RATE : 0;
+        if (v.y > cap) b.setLinvel({ x: v.x, y: cap, z: v.z }, true);
+      }
     }
     st.blocked = true;
   } else if (st.blocked) {

@@ -124,6 +124,8 @@ const STAND_Y = 0.97, HIP_X = 0.11, HIP_Y = -0.05, SHOULDER_UP = 0.5, SHOULDER_O
 const HAIR = [0x3a2618, 0x111111, 0xc89b55, 0x6b3a1e, 0x1a1a1a];
 const SKIN = [0xe0ac69, 0x8d5524, 0xf1c27d, 0xc68642, 0x5c3a21];
 const BACK_SPEED = 3;   // m/s jogging back to his spot after putting one in
+const HEAD_Y = 1.82;    // m: his head's centre standing (keeperBody head 0.85 above STAND_Y)
+const ACT_BACK = 2.2, ACT_RUN = 0.7;   // an attacker meeting a cross: m back from it, s run onto it
 export class Wingers {
   constructor(scene) {
     this.men = CROSSERS.map((c, i) => {
@@ -143,7 +145,7 @@ export class Wingers {
   get meshes() { return this.men.flatMap((w) => [w.body, ...w.legs, ...w.arms]); }
   show(on) { for (const m of this.meshes) m.visible = on; this.on = on; }
   // everyone back on his spot (a new scramble)
-  reset() { for (const w of this.men) { w.x = w.home.x; w.z = w.home.z; w.kick = -1; w.yaw = this.lookIn(w); this.pose(w, 0, 0); } }
+  reset() { for (const w of this.men) { w.act = null; w.x = w.home.x; w.z = w.home.z; w.kick = -1; w.yaw = this.lookIn(w); this.pose(w, 0, 0); } }
   // crosser `i` runs up to a ball at `ball` (kicks it towards `aim`) over WINGER_WINDUP
   runUp(i, ball, aim) {
     const w = this.men[i];
@@ -160,6 +162,7 @@ export class Wingers {
     if (!this.on) return;
     for (const w of this.men) {
       let run = 0, swing = 0;
+      if (w.act) { this.actStep(w, dt); continue; }
       if (w.kick < 0) {
         // back to his spot, facing the box
         const hx = w.home.x - w.x, hz = w.home.z - w.z, hl = Math.hypot(hx, hz);
@@ -185,10 +188,42 @@ export class Wingers {
       this.pose(w, run, swing);
     }
   }
-  pose(w, run, swing) {
+  // an attacker meeting a cross (keepersandbox.js, user: "crosses and headers… volleys"):
+  // w.act = { kind 'header' | 'volley', at (where he meets it), aim (where it's going), T (s
+  // from the cross going in to the contact), t (now, same clock - set by the caller) }.
+  // He waits ACT_BACK m back, runs onto it over the last ACT_RUN s, and jumps / swings so
+  // his head / right foot is at `at` at T. (looks only, like the crosser)
+  strikeSpot(w) {
+    const a = w.act, dir = norm(a.aim.x - a.at.x, a.aim.z - a.at.z), right = { x: -dir.z, z: dir.x };
+    return a.kind === 'header' ? { x: a.at.x - dir.x * 0.1, z: a.at.z - dir.z * 0.1, dir }
+      : { x: a.at.x - dir.x * 0.5 - right.x * 0.12, z: a.at.z - dir.z * 0.5 - right.z * 0.12, dir };
+  }
+  actStep(w, dt) {
+    const a = w.act, sp = this.strikeSpot(w), c = (a.t ?? -9) - a.T;
+    const k = clamp((c + ACT_RUN) / (ACT_RUN - 0.05), 0, 1), e = k * k * (3 - 2 * k);
+    w.x = sp.x - sp.dir.x * ACT_BACK * (1 - e); w.z = sp.z - sp.dir.z * ACT_BACK * (1 - e);
+    w.yaw = Math.atan2(sp.dir.x, sp.dir.z);
+    const run = k > 0 && k < 1 ? 1 : 0;
+    w.phase += dt * 9 * run;
+    let swing = 0, lift = 0, pitch = 0;
+    if (a.kind === 'header') {
+      // a jump peaking at the contact, head back then nodding through
+      const jh = Math.max(0, a.at.y - HEAD_Y), u = c / 0.32;
+      lift = Math.abs(u) < 1 ? jh * (1 - u * u) : 0;
+      pitch = c < -0.35 ? 0 : c < 0 ? -0.35 * (c + 0.35) / 0.35 : c < 0.15 ? -0.35 + 0.85 * c / 0.15 : Math.max(0, 0.5 * (1 - (c - 0.15) / 0.4));
+    } else {
+      // the crosser's swing, timed so the foot comes through the ball at the contact
+      const t = c + 0.04;
+      swing = t < -0.15 ? 0 : t < 0 ? (t + 0.15) / 0.15 * 0.6 : t < 0.12 ? 0.6 - (t / 0.12) * 1.8 : t < 0.5 ? -1.2 * (1 - (t - 0.12) / 0.38) : 0;
+      pitch = swing < 0 ? 0.25 * swing : 0;   // (leaning back into it)
+      lift = Math.max(0, a.at.y - 0.75) * 0.6 * Math.max(0, 1 - Math.abs(c) / 0.25);   // (a little hop for a high one)
+    }
+    this.pose(w, run, swing, lift, pitch);
+  }
+  pose(w, run, swing, lift = 0, pitch = 0) {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw);
-    const c = new THREE.Vector3(w.x, STAND_Y + 0.03 * run * Math.abs(Math.sin(w.phase)), w.z);
-    const qb = q.clone().multiply(qx(0.12 * run));
+    const c = new THREE.Vector3(w.x, STAND_Y + lift + 0.03 * run * Math.abs(Math.sin(w.phase)), w.z);
+    const qb = q.clone().multiply(qx(0.12 * run + pitch));
     w.body.position.copy(c); w.body.quaternion.copy(qb);
     w.legs.forEach((leg, i) => {
       const sd = i === 0 ? -1 : 1;
