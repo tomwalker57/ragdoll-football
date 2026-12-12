@@ -13,7 +13,8 @@ import { scrambleBall, scrambleDefenders, pickCrosser, ballOut, rng, Wingers, SC
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
-import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT } from './keepersandbox.js';
+import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, CLUB_NAMES, KITS, M as MOMENTUM } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -152,23 +153,23 @@ function checkGoal(dt) {
     // (a delivery that drifts in without touching you doesn't count)
     // (not in the scramble - user: 'any goal should be a goal there'; its balls are
     // picked so they don't go in on their own, see prepareScrambleBall)
-    if (at && !at.touched && gameMode !== 'scramble') { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
+    if (at && !at.touched && !scrambling()) { if (!simulating) showToast('No touch', "it went in without coming off you - ← to try again"); return; }
     if (at?.expired) { at.late = true; if (!simulating) showToast('Too late', 'it has to go in first time - ← to try again'); return; }
     // (levels 18+: it only counts done the level's way - no letting it bounce and walking it in)
     const must = at && deliveries.situation.must, mustWhy = must ? starMiss(must, starGoal(at)) : '';
     if (mustWhy) { at.disallowed = true; at.whyNot = `${must.text} - ${mustWhy}`; if (counting()) { stats.bump('noGoal'); shotOnTarget(); } if (!simulating) showToast('No goal', at.whyNot); return; }
     goals++;
-    if (gameMode === 'scramble' && !scramble.over) {
+    if (scrambling() && !scramble.over) {
       scramble.goals++;
-      if (scramble.goals >= 5) earn('scramble5');
-      if (scramble.goals >= 10) earn('scramble10');
+      if (gameMode === 'scramble' && scramble.goals >= 5) earn('scramble5');
+      if (gameMode === 'scramble' && scramble.goals >= 10) earn('scramble10');
     }
     if (gameMode === 'practice' && at) practice.scored++;   // (balls scored from; the ball at your feet doesn't count)
     if (at) { at.scored = true; at.got = starsFor(at); }
     if (!at) freeGoalAt = 0;
     if (!simulating) {
       const xg = curShot && sinceTouch < 3 ? ` · ${xgText(curShot.xg)}` : '';   // (how hard a chance it was)
-      showToast('GOAL!', (gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) : gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`) + xg);
+      showToast('GOAL!', (gameMode === 'career' && cm ? `${career.teams[0].name} ${cm.us + scramble.goals} - ${cm.them} ${career.teams[cm.opp].name}` : gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) : gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`) + xg);
       sound.cheer();
     }
     queueInstantReplay();
@@ -256,11 +257,15 @@ delete progress.run; delete progress.bestRun;   // (the old first-time star runs
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
 let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'practice' | 'scramble' | ...
-const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'career', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
 const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
-const PLAY_MODES = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'keeper'];
-const MENU_PAGES = ['menu', 'levelsel', 'settings', 'howto', 'records', 'achievements', 'replays'];   // (over a game: it's paused)
-const inPlay = () =>inLevels() || gameMode === 'practice' || gameMode === 'scramble';
+const PLAY_MODES = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'keeper', 'career'];
+const MENU_PAGES = ['menu', 'levelsel', 'settings', 'howto', 'records', 'achievements', 'replays', 'careerhub'];   // (over a game: it's paused)
+const inPlay = () =>inLevels() || gameMode === 'practice' || gameMode === 'scramble' || gameMode === 'career';
+// CAREER (career.js): the match being played (null = none) - its phase: 'card' (between
+// chances), 'attack' (your chance: the scramble machinery) or 'defend' (theirs: you in goal)
+let career = loadCareer(), cm = null;
+const scrambling = () => gameMode === 'scramble' || (gameMode === 'career' && cm?.phase === 'attack');
 // PRACTICE (user: "endless deliveries one after another"): seeded random balls
 // (practice.js), you move on with ○. seed = base + n, so □ replays one. It's free
 // play too: ↓ puts the ball at your feet (FREE PLAY's menu entry was dropped).
@@ -470,26 +475,32 @@ function stopKeeper() {
 // SCRAMBLE (scramble.js): a minute in the box, keeper + two defenders, and a new
 // ball from a winger whenever the last one's dead - score as many as you can
 let scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: -1, over: false };
-function startScramble() {
-  gameMode = 'scramble';
-  firstTimeNudge();
+// opts (career chances): { career: true, time (s; 0 = one ball, played out till it's dead),
+// diff 0-2 (their keeper and defenders), oneDef (only the one defender) }
+function startScramble(opts = {}) {
+  gameMode = opts.career ? 'career' : 'scramble';
+  if (!opts.career) firstTimeNudge();
+  if (controller.keeperMode) stopKeeper();
   levelResult = null; deliveries.custom = null;
   applyDifficulty(); ball.mesh.visible = true;
+  const diff = opts.diff ?? settings.difficulty;
+  if (opts.career) { keeper.setLevel(1 + diff); player.setOutfit(playerParts(teamKit())); }
   if (instant?.rp) endInstant(); else instant = null;
   const at = { x: 0, z: -4 };
   player.reset(at); controller.reset(); keeper.reset();
   controller.heading = 0; movement.momentum = 0; movement.amp = 0;
   deliveries.clear(); deliveries.attempt = null;
   const seed = (Math.random() * 1e9) >>> 0, r = rng(seed);
-  scramble = { time: SCRAMBLE_TIME, goals: 0, balls: 0, next: 1.2, prepared: false, over: false, endIn: -1, started: false,
-    crosser: r() < 0.5 ? 0 : 1, r, seed, dead: 0, still: 0, age: 0, inside: false, vel: { x: 0, z: 0 } };
+  scramble = { time: opts.time ?? SCRAMBLE_TIME, goals: 0, balls: 0, next: 1.2, prepared: false, over: false, endIn: -1, started: false,
+    crosser: r() < 0.5 ? 0 : 1, r, seed, dead: 0, still: 0, age: 0, inside: false, vel: { x: 0, z: 0 },
+    career: !!opts.career, diff, oneDef: !!opts.oneDef, single: opts.career && !opts.time };
   const [d1, d2] = scrambleDefenders(at, { target: { x: 0.5 } });
-  defender.setup({ ...d1, at: { x: 0.8, z: -6.3 } }, settings.difficulty);
-  defender2.setup(d2, settings.difficulty);
+  defender.setup({ ...d1, at: { x: 0.8, z: -6.3 } }, diff);
+  defender2.setup(scramble.oneDef ? null : d2, diff);
   wingers.show(true); wingers.reset();
   { const c = wingers.men[scramble.crosser].home; ball.place(c.x * 0.97, BALL_R, c.z); sv.skip = 2; }
   newSequence(); seqWaiting = true;
-  if (!simulating) showToast('GOALMOUTH SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
+  if (!simulating && !opts.career) showToast('GOALMOUTH SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
 }
 // the next ball: aimed near where you are now, its flight line shown straight
 // away (user: 'the line appear earlier... more time to react') - the crosser's
@@ -538,7 +549,8 @@ const SCRAMBLE_LINE = 1.15;   // s before the ball goes in that its flight line 
 function launchScramble() {
   const sc = scramble;
   const pp = player.pelvisPos, [d1, d2] = scrambleDefenders({ x: pp.x, z: pp.z }, deliveries.situation);
-  defender.retarget(d1, settings.difficulty); defender2.retarget(d2, settings.difficulty);
+  defender.retarget(d1, sc.diff ?? settings.difficulty);
+  if (!sc.oneDef) defender2.retarget(d2, sc.diff ?? settings.difficulty);
   goalCooldown = 0;
   launchNow();
   sc.balls++; sc.started = true; sc.dead = 0; sc.still = 0; sc.age = 0; sc.inside = false;
@@ -557,7 +569,7 @@ function scrambleStep(dt) {
   // away) or after FINAL_MAX
   if (sc.time <= 0 && !sc.final) {
     sc.final = true; sc.finalT = 0;
-    if (!simulating) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
+    if (!simulating && !sc.single) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
   }
   if (sc.final && (sc.finalT += dt) > FINAL_MAX && sc.endIn < 0) sc.endIn = 0.01;
   if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0) endScramble(); return; }
@@ -594,8 +606,25 @@ const FINAL_DEAD_WAIT = 0.5;   // s after the last ball's dead
 // to score the winner, it should feel dramatic')
 const sclockEl = document.getElementById('sclock'), sclockTimeEl = document.getElementById('sclockTime');
 const sclockGoalsEl = document.getElementById('sclockGoals'), sclockBestEl = document.getElementById('sclockBest'), sclockStateEl = document.getElementById('sclockState');
+const sclockGoalsLblEl = document.getElementById('sclockGoalsLbl'), sclockBestLblEl = document.getElementById('sclockBestLbl');
 let sclockTick = -1;
 function drawScrambleClock() {
+  // (career: the match scoreboard while a chance is on - minute, score, momentum)
+  const inCareer = (gameMode === 'career' || (MENU_PAGES.includes(gameMode) && lastMode === 'career')) && cm && cm.phase !== 'card';
+  if (inCareer) {
+    sclockEl.classList.remove('off');
+    const sc = scramble, att = cm.phase === 'attack', n = cm.next;
+    setText(sclockGoalsLblEl, career.teams[0].name.split(' ')[0].toUpperCase());
+    setText(sclockTimeEl, `${n.minute}'`);
+    setText(sclockGoalsEl, `${cm.us + (att ? sc.goals : 0)}-${cm.them}`);
+    setText(sclockBestLblEl, 'MOMENTUM');
+    setText(sclockBestEl, `${Math.round((cm.mom + 1) * 50)}%`);
+    const late = att && !sc.single && sc.started && sc.time <= 5 && !sc.over;
+    setText(sclockStateEl, att ? (sc.single ? 'YOUR CHANCE' : sc.final ? 'LAST BALL' : `${Math.ceil(sc.time)} S LEFT`) : 'IN GOAL');
+    sclockEl.classList.toggle('late', late); sclockEl.classList.remove('ft');
+    return;
+  }
+  setText(sclockGoalsLblEl, 'GOALS'); setText(sclockBestLblEl, 'BEST');
   const on = gameMode === 'scramble' || (MENU_PAGES.includes(gameMode) && lastMode === 'scramble');
   sclockEl.classList.toggle('off', !on);
   if (!on) return;
@@ -618,6 +647,7 @@ function endScramble() {
   const sc = scramble, d = settings.difficulty;
   sc.over = true; sc.endIn = -1;
   deliveries.clear();
+  if (sc.career) { careerChanceOver({ side: 'us', goals: sc.goals }); return; }   // (a career chance: the match goes on)
   if (!simulating) sound.whistle(true);   // (full time)
   progress.scramble ??= [0, 0, 0];
   const was = progress.scramble[d] || 0;
@@ -626,6 +656,165 @@ function endScramble() {
     title: sc.goals > was && sc.goals > 0 ? `NEW BEST! ${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}` : `${sc.goals} GOAL${sc.goals === 1 ? '' : 'S'}`,
     sub: `from ${sc.balls} ball${sc.balls === 1 ? '' : 's'} in ${SCRAMBLE_TIME} s · best ${Math.max(was, sc.goals)} (${DIFFICULTIES[d].name})` };
 }
+// ---------- CAREER (career.js): your club through a league season ----------
+// A match is a run of chances (cm.next): yours are the scramble machinery (one ball played
+// out till it's dead, or crosses coming back in until the time's up), theirs put you in goal
+// (keeper-level shots / crosses, keepersandbox.js). Between them a card (the level panel):
+// the minute, the score, the momentum, what's next - X plays it.
+const teamKit = () => ({ ...PLAYER_KIT, ...KITS[career?.teams[0].kit ?? 0] });
+let careerNew = { name: 0, kit: 0, row: 0 }, careerResetArm = false, careerShown = '';
+function startCareerMatch() {
+  if (!career || seasonOver(career)) return;
+  cm = newMatch(career); cm.phase = 'card';
+  gameMode = 'career';
+  careerPark();
+  const opp = career.teams[cm.opp];
+  if (!simulating) showToast(`${cm.home ? 'HOME' : 'AWAY'} vs ${opp.name}`, `matchday ${career.round + 1} · ${oppLevel(opp)} · X kick off`, 2200);
+}
+// between chances: everyone off, you in your kit
+function careerPark() {
+  if (controller.keeperMode) stopKeeper();
+  player.setOutfit(playerParts(teamKit()));
+  defender.setup(null); defender2.setup(null); wingers.show(false);
+  deliveries.clear(); deliveries.attempt = null; launchIn = -1;
+  levelResult = null;
+}
+const oppLevel = (t) => (t.str < 0.3 ? 'an easy side' : t.str < 0.55 ? 'a decent side' : t.str < 0.75 ? 'a strong side' : 'one of the best');
+// X on the card: the next chance (or the second half / full time)
+function careerContinue() {
+  const n = cm.next;
+  if (n.event === 'half') { secondHalf(cm, career); if (!simulating) showToast('SECOND HALF', `${cm.us}-${cm.them} · X when you're ready`, 1600); return; }
+  if (n.event === 'full') {
+    finishRound(career, cm.us, cm.them); saveCareer(career);
+    const res = cm.us > cm.them ? 'WON' : cm.us < cm.them ? 'LOST' : 'DREW';
+    if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name}`, 2600); if (cm.us > cm.them) sound.cheer(); }
+    cm = null; gameMode = 'careerhub'; careerShown = '';
+    return;
+  }
+  playCareerChance();
+}
+function playCareerChance() {
+  const ch = cm.next;
+  if (ch.side === 'us') {
+    cm.phase = 'attack';
+    startScramble({ career: true, time: ch.time, diff: ch.diff, oneDef: ch.diff === 0 || ch.kind === 'counter' });
+  } else {
+    cm.phase = 'defend';
+    goInGoal();
+    gameMode = 'career';
+    const rr = Math.random();
+    keeperBox.level = ch.kind === 'cross' ? { cross: ch.cross, ...KEEPER_CROSS[ch.cross], xgot: ch.band, ready: 0.8 }
+      : ch.kind === 'rebound' ? { d: [6, 9.5], ang: [-0.6, 0.6], speed: [14, 20], xgot: ch.band, ready: 0.6, kind: 'rebound' }
+      : { d: [12, 24], ang: [-0.55, 0.55], speed: [17, 25], xgot: ch.band, curve: rr < 0.25 ? [2, 4] : null, kind: 'shot' };
+    keeperBox.base = (Math.random() * 1e9) >>> 0;
+    keeperBox.setup(0);
+    cm.def = { done: false, wait: 0 };
+  }
+}
+function careerStep(dt) {
+  if (!cm) return;
+  if (cm.phase === 'attack') scrambleStep(dt);
+  else if (cm.phase === 'defend') {
+    keeperBox.step(dt);
+    const s = keeperBox.s, d = cm.def;
+    if (!s) return;
+    if (s.result && !s.recDone && keeperSettled(s)) keeperRecords(s);
+    if (!d.done && s.result && keeperSettled(s)) { d.done = true; d.wait = RESULT_DELAY; }
+    if (d.done && (d.wait -= dt) <= 0) careerChanceOver({ side: 'them', result: s.result, xg: s.xg ?? 0, safe: s.safe });
+  }
+}
+// a chance is over: the score and momentum move on; a follow-up (a counter after a catch, a
+// rebound off a parry into danger, the second late shot) is played straight away
+function careerChanceOver(o) {
+  if (!cm) return;
+  const n = applyOutcome(cm, career, o);
+  if (n.follow && !n.event) {
+    if (!simulating) showToast(n.kind === 'counter' ? 'COUNTER-ATTACK!' : n.kind === 'rebound' ? 'REBOUND!' : 'THEY GO AGAIN', n.kind === 'counter' ? 'you caught it - quick, up the other end' : n.kind === 'rebound' ? 'still in front of goal - get up!' : 'another one before the whistle', 1400);
+    playCareerChance();
+    return;
+  }
+  cm.phase = 'card';
+  careerPark();
+}
+// the card between chances (shown on the level panel)
+function careerCard() {
+  if (!cm || cm.phase !== 'card') return null;
+  const me = career.teams[0], opp = career.teams[cm.opp], n = cm.next;
+  const [H, A, hs, as] = cm.home ? [me, opp, cm.us, cm.them] : [opp, me, cm.them, cm.us];
+  const score = `${H.name} ${hs} - ${as} ${A.name}`;
+  let title, sub;
+  if (n.event === 'half') { title = 'HALF TIME'; sub = score; }
+  else if (n.event === 'full') { title = `FULL TIME - ${cm.us > cm.them ? 'YOU WON' : cm.us < cm.them ? 'YOU LOST' : 'A DRAW'}`; sub = score; }
+  else {
+    title = `${n.minute}' · ${n.side === 'us' ? 'YOUR CHANCE' : 'THEIR CHANCE'}`;
+    const DIFF = ['easy', 'tricky', 'hard'];
+    const what = n.side === 'us'
+      ? (n.kind === 'scramble' ? `the ball keeps coming back in - ${n.time} s to score${n.late ? ' before the whistle' : ''}` : 'a ball into the box - one go, play it out') + ` · ${DIFF[n.diff]}`
+      : (n.kind === 'cross' ? `a cross, ${n.cross === 'Header' ? 'headed' : 'volleyed'} at goal - claim it or save it` : 'a shot at you - you\'re in goal') + ` · xGOT about ${((n.band[0] + n.band[1]) / 2).toFixed(2)}${n.shots > 1 ? ' · two shots before the whistle' : ''}`;
+    sub = `${score} · ${what}`;
+  }
+  const pct = Math.round((cm.mom + 1) * 50);
+  const log = cm.log.slice(-4).reverse().map((l) => `<div class="req ${l.good ? 'ok' : l.bad ? 'no' : 'had'}"><span class="rs">${l.minute}'</span><span>${esc(l.text)}</span></div>`).join('');
+  const html = `<div class="mom"><span>${esc(me.name)}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${esc(opp.name)}</span></div>` + log;
+  return { scored: n.event === 'full' ? cm.us > cm.them : cm.mom > 0, stars: 0, title, sub, html, keys: n.event === 'full' ? 'X to the table' : n.event === 'half' ? 'X second half' : `X ${n.side === 'us' ? 'play your chance' : 'get in goal'} · Options menu` };
+}
+// the CAREER page: make your club, then the season - table, next match
+const careerEl = document.getElementById('career');
+function careerHubInput(P) {
+  if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('career'); return; }
+  if (!career) {
+    const c = careerNew;
+    if (P.dUp || P.dDown) c.row = (c.row + (P.dDown ? 1 : 2)) % 3;
+    if (P.dLeft || P.dRight) {
+      const k = P.dRight ? 1 : -1;
+      if (c.row === 0) c.name = (c.name + k + CLUB_NAMES.length) % CLUB_NAMES.length;
+      if (c.row === 1) c.kit = (c.kit + k + KITS.length) % KITS.length;
+    }
+    if (P.confirm || P.cross) {
+      career = newCareer(CLUB_NAMES[c.name], c.kit); saveCareer(career); careerShown = '';
+      player.setOutfit(playerParts(teamKit()));
+      sound.select();
+    }
+    return;
+  }
+  if (P.getUp) {
+    if (careerResetArm) { career = null; saveCareer(null); careerResetArm = false; careerShown = ''; showToast('Career deleted', 'make a new club'); }
+    else { careerResetArm = true; showToast('Start a new career?', '△ again deletes this one'); }
+    return;
+  }
+  if (P.confirm || P.cross) {
+    careerResetArm = false;
+    if (seasonOver(career)) { career.season++; newSeason(career); saveCareer(career); careerShown = ''; sound.select(); }
+    else { sound.select(); startCareerMatch(); }
+  }
+}
+function drawCareerHub() {
+  const on = gameMode === 'careerhub';
+  careerEl.classList.toggle('off', !on);
+  document.body.classList.toggle('careerhub', on);
+  if (!on) return;
+  const key = JSON.stringify([careerNew, career?.round, career?.season, !!career]);
+  if (key === careerShown) return;
+  careerShown = key;
+  if (!career) {
+    const c = careerNew, row = (i, label, val) => `<div class="opt${c.row === i ? ' sel' : ''}">${label} <b>${i < 2 ? '◂ ' : ''}${val}${i < 2 ? ' ▸' : ''}</b></div>`;
+    careerEl.innerHTML = `<h1>CAREER <small>make your club</small></h1>${row(0, 'Club name', esc(CLUB_NAMES[c.name]))}${row(1, 'Kit', esc(KITS[c.kit].name))}${row(2, 'Start the season', '')}`
+      + `<div class="k">↑↓ pick · ←→ change · X start · ○ back</div><div class="small">a league of ${8} clubs, home and away. Each match is a run of chances - yours up front, theirs with you in goal. Take them and the momentum swings your way.</div>`;
+    return;
+  }
+  const st = standings(career), f = yourFixture(career), over = seasonOver(career);
+  const rows = st.map((t, i) => `<tr class="${t.team.you ? 'you' : ''}"><td>${i + 1}</td><td class="n">${esc(t.team.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}-${t.ga}</td><td><b>${t.pts}</b></td></tr>`).join('');
+  const last = career.results.at(-1);
+  const lastHtml = last ? `<h3>MATCHDAY ${career.results.length} RESULTS</h3>` + last.map((r) => `<div class="res${r.h === 0 || r.a === 0 ? ' you' : ''}">${esc(career.teams[r.h].name)} <b>${r.hg} - ${r.ag}</b> ${esc(career.teams[r.a].name)}</div>`).join('') : '';
+  const next = over ? `<div class="next">SEASON ${career.season} OVER - you finished <b>${ordinal(st.findIndex((t) => t.team.you) + 1)}</b> · X start season ${career.season + 1}</div>`
+    : `<div class="next">MATCHDAY ${career.round + 1} of ${career.fixtures.length}: ${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> (${oppLevel(career.teams[f.opp])}) · X play</div>`;
+  const hist = career.history.length ? `<div class="small">past seasons: ${career.history.map((h) => `${h.season}: ${ordinal(h.pos)}`).join(' · ')}</div>` : '';
+  careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${KITS[career.teams[0].kit].name}</small></h1>${next}`
+    + `<table><tr><th>#</th><th class="n">club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th></tr>${rows}</table>${lastHtml}${hist}`
+    + '<div class="k">X play · △ new career (twice) · ○ back</div>';
+}
+const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+
 // a keeper level's go (null outfield): { done, result } - the shot is keeperBox.s
 let keeperGo = null, keeperNudged = false;
 function keeperLevelStep(dt) {
@@ -676,9 +865,9 @@ function keeperRecords(s, now = false) {
   if (!s || s.recDone || !s.launched || !s.result) return;
   s.recDone = true;
   if (s.repeat || keeperBox.level?.shot || (simulating && !window.game?.statsInSim)) return;
-  if (!(inLevels() || gameMode === 'keeper')) return;
+  if (!(inLevels() || gameMode === 'keeper' || gameMode === 'career')) return;
   const k = { result: s.result, xg: s.xg ?? 0, speed: s.speed ?? 0 };
-  const where = inLevels() ? `${levelNo()}. ${deliveries.situation.name}` : 'Practice · in goal';
+  const where = gameMode === 'career' && cm ? `Career · vs ${career.teams[cm.opp].name}` : inLevels() ? `${levelNo()}. ${deliveries.situation.name}` : 'Practice · in goal';
   const sub = `${s.result} · ${Math.round(k.speed * 3.6)} km/h ${s.kind.toLowerCase()} · xGOT ${k.xg.toFixed(2)}`;
   const broken = stats.checkRecords(k, where, sub, true);
   if (!broken.length) return;
@@ -1074,7 +1263,7 @@ const INSTANT_AFTER = 1.2;   // s of game time after the goal it goes on for
 // to just after it goes in - at 100% the shot is over in a blink)
 const INSTANT_SLOW = 0.45, INSTANT_SLOW_FROM = 1.1, INSTANT_SLOW_TO = 0.5;   // speed, s before / after the goal
 function queueInstantReplay() {
-  if (simulating || settings.instant === false || !inPlay() || gameMode === 'scramble') return;   // (the scramble doesn't stop for replays)
+  if (simulating || settings.instant === false || !inPlay() || gameMode === 'scramble' || gameMode === 'career') return;   // (the scramble doesn't stop for replays)
   instant = { start: Math.max(clipStart, recorder.count - INSTANT_BEFORE * REPLAY_FPS), goalAt: recorder.count, t: 0, quiet: 0 };
 }
 function instantWait(s, dt) {
@@ -1159,6 +1348,7 @@ function saveLastReplay() {
 }
 const seqTitle = () => inLevels() ? `Level ${levelNo()}: ${deliveries.situation.name}${gameMode === 'sudden' ? ' (sudden death)' : ''}`
   : gameMode === 'scramble' ? 'Goalmouth scramble'
+  : gameMode === 'career' && cm ? `Career: ${career.teams[0].name} v ${career.teams[cm.opp].name}, ${cm.next?.minute ?? cm.minute}'`
   : gameMode === 'practice' ? `Practice ${practice.n + 1}: ${deliveries.situation.desc}`
   : deliveries.attempt ? `Free play: ${deliveries.situation.name}` : 'Free play';
 function seqResult() {
@@ -1456,7 +1646,7 @@ function trackKicks() {
 function physicsStep(s) {
   controller.step(s, STEP, assistLevel); // pose targets + balance assist
   player.applyPose();
-  keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched) && gameMode !== 'scramble';   // (scramble: he deals with anything)
+  keeper.ignoreBall = !!(deliveries.live && !deliveries.live.touched) && !scrambling();   // (scramble: he deals with anything)
   keeper.step(STEP);
   const dat = deliveries.attempt;
   const dl = deliveries.live;   // (he reads the pass until it arrives, then goes for the ball itself)
@@ -1501,6 +1691,7 @@ function physicsStep(s) {
   if (inLevels()) levelStep(STEP);
   else if (gameMode === 'practice') practiceStep(STEP);
   else if (gameMode === 'scramble') scrambleStep(STEP);
+  else if (gameMode === 'career') careerStep(STEP);
   else if (gameMode === 'keeper') {
     keeperBox.step(STEP);
     const ks = keeperBox.s;   // (a result that can't change now: records - else at the next shot, onFinal)
@@ -1658,6 +1849,9 @@ function drawHud(s, dt) {
   if (gameMode === 'scramble') {
     setText(deliveryEl, `Goalmouth scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
     setText(deliveryKeyEl, '□ restart');
+  } else if (gameMode === 'career' && cm) {
+    setText(deliveryEl, `Career · ${career.teams[0].name} ${cm.us}-${cm.them} ${career.teams[cm.opp].name} · ${cm.next?.minute ?? cm.minute}'`);
+    setText(deliveryKeyEl, cm.phase === 'card' ? 'X play on' : '↑ save replay');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
     setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches} · xGOT faced ${(kt.xg ?? 0).toFixed(1)} · prevented ${keeperBox.prevented >= 0 ? '+' : ''}${keeperBox.prevented.toFixed(1)}`);
@@ -1772,15 +1966,16 @@ function drawHud(s, dt) {
     : practiceInGoal ? '◂ IN GOAL ▸ shots at you · ↑ kind of shot · ↓ shots off' : '◂ OUTFIELD ▸ endless random balls · ↓ ball at your feet · ← → in goal');
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
-  const lr = inLevels() || gameMode === 'scramble' ? levelResult : null;
+  const lr = gameMode === 'career' ? careerCard() : inLevels() || gameMode === 'scramble' ? levelResult : null;
   levelEl.classList.toggle('off', !lr);
+  drawCareerHub();
   if (lr) {
     levelEl.classList.toggle('win', lr.scored);
     const sh = lr.stars ? starHtml(lr.stars) : '';
     if (levelStar.innerHTML !== sh) levelStar.innerHTML = sh;
     setText(levelT, lr.title); setText(levelS, lr.sub);
     if (levelRowsShown !== (lr.html ?? '')) { levelRowsShown = lr.html ?? ''; levelRows.innerHTML = levelRowsShown; }
-    setText(levelK, gameMode === 'scramble' ? 'X / □ play again · ↑ save replay · Options menu' : gameMode === 'sudden'
+    setText(levelK, lr.keys ? lr.keys : gameMode === 'scramble' ? 'X / □ play again · ↑ save replay · Options menu' : gameMode === 'sudden'
       ? (sudden.over ? 'X / □ start again from level 1' : '○ next level') + ' · ↑ save replay · Options menu'
       : (canNext() ? '□ play again · ○ next level' : '□ try again') + ' · ↑ save replay · Options → LEVELS for the list');
   }
@@ -1914,7 +2109,7 @@ function frame() {
   // Options: the menu (levels / free play / replays)
   const inReplays = gameMode === 'replays' || gameMode === 'replay';
   stats.tick(dt, inPlay());
-  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto' && gameMode !== 'achievements' && gameMode !== 'levelsel') {
+  if (s.pressed.reset && !inReplays && gameMode !== 'settings' && gameMode !== 'records' && gameMode !== 'howto' && gameMode !== 'achievements' && gameMode !== 'levelsel' && gameMode !== 'careerhub') {
     if (gameMode !== 'menu') { lastMode = gameMode; gameMode = 'menu'; menuSel = Math.max(0, MENU.indexOf(lastMode === 'keeper' ? 'practice' : lastMode)); }
     else if (lastMode) gameMode = lastMode; // (Options again = back to where you were)
   }
@@ -1929,8 +2124,11 @@ function frame() {
       sound.select();
       let opt = MENU[menuSel];
       if (opt === 'practice' && practiceInGoal && practiceOpen()) opt = 'keeper';
-      if (controller.keeperMode && opt !== 'keeper' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
-      if (opt === 'warmup') startWarmup();
+      if (controller.keeperMode && opt !== 'keeper' && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
+      // (career: back into the match you left, else the club page; any other mode abandons the match)
+      if (cm && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) { cm = null; if (controller.keeperMode) stopKeeper(); player.setOutfit(playerParts(PLAYER_KIT)); }
+      if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerResetArm = false; } }
+      else if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
       else if (opt === 'sudden') startSudden();
       else if (opt === 'practice') startPractice();
@@ -1947,6 +2145,9 @@ function frame() {
       if (levelSel < progress.unlocked) { sound.select(); startLevel(levelSel + 1); }
       else showToast(`Level ${levelSel + 1} locked`, `score level ${levelSel} to unlock it`);
     }
+    Object.assign(s, blankInput());
+  } else if (gameMode === 'careerhub') {
+    careerHubInput(s.pressed);
     Object.assign(s, blankInput());
   } else if (gameMode === 'achievements') {
     if (s.pressed.reset || s.pressed.ballFeet) gameMode = 'records';
@@ -2000,6 +2201,13 @@ function frame() {
   } else if (gameMode === 'scramble') {
     if (s.pressed.dUp) saveLastReplay();
     if (s.pressed.cross || (scramble.over && s.pressed.confirm)) startScramble();
+  } else if (gameMode === 'career') {
+    // the card between chances: X plays on (the player just stands meanwhile)
+    if (s.pressed.dUp) saveLastReplay();
+    if (cm?.phase === 'card') {
+      if (s.pressed.confirm) careerContinue();
+      Object.assign(s, blankInput());
+    }
   } else if (gameMode === 'practice') {
     // □ this ball again · ○ / → the next one now · ← the one before · ↑ save replay
     if (s.pressed.dUp) saveLastReplay();
@@ -2073,10 +2281,10 @@ function frame() {
   const frameOn = (b) => ({ ball: new THREE.Vector3(b.x, b.y, b.z), dist: Math.hypot(b.x - pp.x, b.z - pp.z) });
   // (scramble: between balls it stays framed - on the next crosser as soon as he's
   // known, then on his ball - instead of cutting back to the plain view, user)
-  const scrambleNext = gameMode === 'scramble' && !scramble.over && scramble.endIn < 0 && scramble.next >= 0
+  const scrambleNext = scrambling() && !scramble.over && scramble.endIn < 0 && scramble.next >= 0
     ? (scramble.prepared ? deliveries.situation.start : wingers.men[scramble.crosser].home) : null;
   // (...and a ball knocked about by the defenders / keeper stays framed until YOU touch it)
-  const scrambleLoose = gameMode === 'scramble' && !scramble.over && scramble.next < 0 && deliveries.attempt && !deliveries.attempt.touched ? ball.pos : null;
+  const scrambleLoose = scrambling() && !scramble.over && scramble.next < 0 && deliveries.attempt && !deliveries.attempt.touched ? ball.pos : null;
   const fr = deliveries.framing() ?? (launchIn > 0 ? frameOn(deliveries.situation.start) : scrambleNext ? frameOn(scrambleNext) : scrambleLoose ? frameOn(scrambleLoose) : null);
   if (camRedecide) { camAutoSide = null; camRedecide = false; }
   const want = fr
@@ -2197,7 +2405,8 @@ window.game = {
   sound, achievements: ach, get instant() { return instant; }, settings,
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
   progress, startLevel, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
-   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, keeperBox, startKeeper, stopKeeper, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
+   get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, keeperBox,
+  get career() { return career; }, set career(c) { career = c; }, get cm() { return cm; }, startCareerMatch, careerContinue, careerChanceOver, newCareer, careerCard, startKeeper, stopKeeper, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },

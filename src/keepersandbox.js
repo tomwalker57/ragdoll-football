@@ -20,7 +20,7 @@ export const KINDS = ['Mixed', 'Low', 'Mid height', 'High', 'At you', 'Penalty',
 // from there. at: where he meets it (x across, d m out from the goal line, y up), T1 s in the air,
 // speed of the finish (× difficulty CROSS_DIFF), where in the goal (y). Crossed from `from`
 // (x out wide, m out). Come for it yourself: touch the cross first and there's no finish.
-const CROSS = {
+export const CROSS = {
   Header: { x: [-2.6, 2.6], d: [5, 11], y: [1.75, 2.35], T1: [1.1, 1.6], speed: [10, 15], ty: [0.15, 1.7] },
   Volley: { x: [-3.2, 3.2], d: [7, 14], y: [0.45, 1.0], T1: [1.0, 1.5], speed: [17, 24], ty: [0.15, 2.2] },
 };
