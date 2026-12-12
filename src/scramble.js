@@ -127,21 +127,37 @@ const BACK_SPEED = 3;   // m/s jogging back to his spot after putting one in
 const HEAD_Y = 1.82;    // m: his head's centre standing (keeperBody head 0.85 above STAND_Y)
 const ACT_BACK = 2.2, ACT_RUN = 0.7;   // an attacker meeting a cross: m back from it, s run onto it
 export class Wingers {
-  constructor(scene) {
-    this.men = CROSSERS.map((c, i) => {
-      const kit = { ...PLAYER_KIT, number: c.number, hair: HAIR[i], skin: SKIN[i] };
-      const body = keeperBody(kit, true);
-      const legs = [kitLeg(kit), kitLeg(kit)];
-      const arms = [defenderArm(kit), defenderArm(kit)];
-      for (const m of [body, ...legs, ...arms]) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
-      const w = { home: c, body, legs, arms, x: c.x, z: c.z, yaw: 0, kick: -1, phase: 0, from: null, to: null };
+  // (homes: their spots - CROSSERS for your wingers; career's box players pass their own)
+  constructor(scene, homes = CROSSERS, kit = PLAYER_KIT) {
+    this.scene = scene;
+    this.men = homes.map((c, i) => {
+      const w = { home: { ...c }, x: c.x, z: c.z, yaw: 0, kick: -1, phase: 0, from: null, to: null, i };
+      this.build(w, kit);
       w.yaw = this.lookIn(w);
       return w;
     });
     this.show(false);
   }
-  // facing into the box
-  lookIn(w) { return Math.atan2(0 - w.x, -6 - w.z); }
+  build(w, kit) {
+    const k = { ...PLAYER_KIT, ...kit, number: w.home.number ?? kit.number ?? 7, hair: HAIR[w.i % HAIR.length], skin: SKIN[w.i % SKIN.length] };
+    w.body = keeperBody(k, true);
+    w.legs = [kitLeg(k), kitLeg(k)];
+    w.arms = [defenderArm(k), defenderArm(k)];
+    for (const m of [w.body, ...w.legs, ...w.arms]) { m.traverse((o) => { o.castShadow = true; }); m.visible = !!this.on; this.scene.add(m); }
+  }
+  // a new kit (career: your club's colours, or the opposition's) - the meshes are rebuilt
+  dress(kit) {
+    const key = JSON.stringify(kit);
+    if (key === this.kitKey) return;
+    this.kitKey = key;
+    for (const w of this.men) {
+      for (const m of [w.body, ...w.legs, ...w.arms]) { this.scene.remove(m); m.traverse((o) => { o.geometry?.dispose?.(); }); }
+      this.build(w, kit);
+      this.pose(w, 0, 0);
+    }
+  }
+  // facing into the box (or w.look: a point to face while standing)
+  lookIn(w) { const l = w.look ?? { x: 0, z: -6 }; return Math.atan2(l.x - w.x, l.z - w.z); }
   get meshes() { return this.men.flatMap((w) => [w.body, ...w.legs, ...w.arms]); }
   show(on) { for (const m of this.meshes) m.visible = on; this.on = on; }
   // everyone back on his spot (a new scramble)
@@ -167,12 +183,12 @@ export class Wingers {
         // back to his spot, facing the box
         const hx = w.home.x - w.x, hz = w.home.z - w.z, hl = Math.hypot(hx, hz);
         if (hl > 0.05) {
-          const m = Math.min(hl, BACK_SPEED * dt);
-          w.x += hx / hl * m; w.z += hz / hl * m; run = 0.7;
-          w.phase += dt * 8;
+          const m = Math.min(hl, (w.speed ?? BACK_SPEED) * dt);
+          w.x += hx / hl * m; w.z += hz / hl * m; run = w.speed > BACK_SPEED ? 1 : 0.7;
+          w.phase += dt * (w.speed > BACK_SPEED ? 10 : 8);
         }
-        let dy = this.lookIn(w) - w.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-        w.yaw += clamp(dy, -4 * dt, 4 * dt);
+        let dy = (w.speed > BACK_SPEED && hl > 0.3 ? Math.atan2(hx, hz) : this.lookIn(w)) - w.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        w.yaw += clamp(dy, -(w.speed > BACK_SPEED ? 10 : 4) * dt, (w.speed > BACK_SPEED ? 10 : 4) * dt);
       }
       if (w.kick >= 0) {
         w.kick += dt;
@@ -184,6 +200,13 @@ export class Wingers {
         swing = t < -0.15 ? 0 : t < 0 ? (t + 0.15) / 0.15 * 0.6 : t < 0.12 ? 0.6 - (t / 0.12) * 1.8 : t < 0.5 ? -1.2 * (1 - (t - 0.12) / 0.38) : 0;
         if (t > 0.9) w.kick = -1;
         w.phase += dt * 9 * run;
+      }
+      // (career box players: a quick strike / clearance where he stands - w.hit counts up from 0)
+      if (w.hit >= 0) {
+        w.hit += dt;
+        const t = w.hit - 0.1;
+        swing = t < -0.1 ? 0.6 : t < 0.1 ? 0.6 - (t + 0.1) / 0.2 * 1.8 : t < 0.45 ? -1.2 * (1 - (t - 0.1) / 0.35) : 0;
+        if (w.hit > 0.6) w.hit = -1;
       }
       this.pose(w, run, swing);
     }

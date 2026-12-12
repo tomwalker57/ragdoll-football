@@ -119,12 +119,29 @@ export const M = {
   goal: 0.28, conceded: 0.28, miss: 0.06,
   save: 0.05, saveXg: 0.2, catch: 0.1, catchXg: 0.25,
 };
-const GAP = [4, 13];   // minutes between chances
+// minutes between chances, ÷ the match's tempo (user: 5-3, 4-3, 7-6 were "unrealistic
+// scorelines... should have some lower xg lower scoring games"): was [4, 13] every match
+const GAP = [6, 15];
+const TEMPO = [0.7, 1.15];     // a cagey match .. an open one (fewer / more chances)
+const OPEN = [-0.06, 0.04];    // and their chances' xGOT nudged by it
+// a goal's quality (user: "better goals increase your momentum... a bicycle kick gives you a
+// much higher chance of winning the game overall"): q = { xg, acro, header, volley, kmh }
+export const STYLE = { lowXg: 0.25, acro: 0.3, aerial: 0.08, fast: 0.08, fastKmh: 90, max: 0.6, keep: 0.4 };
+export function goalStyle(q) {
+  if (!q) return 0;
+  let s = STYLE.lowXg * (1 - Math.min(1, q.xg ?? 0.5));
+  if (q.acro) s += STYLE.acro;
+  if (q.header || q.volley) s += STYLE.aerial;
+  if ((q.kmh ?? 0) >= STYLE.fastKmh) s += STYLE.fast;
+  return Math.min(STYLE.max, s);
+}
 export function newMatch(c) {
   const f = yourFixture(c), opp = c.teams[f.opp];
   const base = Math.max(-0.7, Math.min(0.7, M.start * (0.5 - opp.str) + (f.home ? M.home : -M.home)));
   const r = rng(c.seed + c.season * 7 + c.round * 1009);
-  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, log: [], next: null, over: false, ht: false, ft: false };
+  const tempo = TEMPO[0] + (TEMPO[1] - TEMPO[0]) * r();
+  const open = OPEN[0] + (OPEN[1] - OPEN[0]) * (tempo - TEMPO[0]) / (TEMPO[1] - TEMPO[0]);
+  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, tempo, open, log: [], next: null, over: false, ht: false, ft: false };
   m.next = planChance(m, c, 2 + Math.floor(r() * 5));
   return m;
 }
@@ -135,7 +152,7 @@ export function attackDiff(m, opp, k = 0) {
 }
 // THEIR chance: the xGOT band of the shot at you
 export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.08, Math.min(0.72, 0.2 + 0.32 * opp.str - 0.22 * m.mom + k));
+  const mid = Math.max(0.08, Math.min(0.72, 0.15 + 0.3 * opp.str - 0.22 * m.mom + (m.open ?? 0) + k));
   return [Math.max(0.03, mid - 0.08), Math.min(0.9, mid + 0.08)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
@@ -145,7 +162,7 @@ export function defendBand(m, opp, k = 0) {
 // End of each half: a long scramble one way or the other (the "last-minute" chance).
 export function planChance(m, c, minute = null, forced = null) {
   const r = m.r, opp = c.teams[m.opp];
-  if (minute == null) minute = m.minute + GAP[0] + Math.floor(r() * (GAP[1] - GAP[0] + 1));
+  if (minute == null) minute = m.minute + Math.round((GAP[0] + r() * (GAP[1] - GAP[0])) / (m.tempo ?? 1));
   const end = m.half === 1 ? 45 : 90;
   let late = false;
   if (minute >= end - 1) {
@@ -156,9 +173,12 @@ export function planChance(m, c, minute = null, forced = null) {
   const pUs = Math.max(0.25, Math.min(0.75, 0.5 + 0.3 * m.mom));
   const side = forced?.side ?? (r() < pUs ? 'us' : 'them');
   if (side === 'us') {
-    const kind = forced?.kind ?? (late ? 'scramble' : r() < 0.25 ? 'scramble' : 'ball');
+    // (user: "my striker's chances are all goalmouth scramble type... would be nice to have
+    // some proper headers and longer shots more like the levels"): mostly one level-style ball
+    // (main.js: a level / practice delivery), now and then a short scramble, always late on
+    const kind = forced?.kind ?? (late ? 'scramble' : r() < 0.12 ? 'scramble' : 'ball');
     const easier = kind === 'counter' ? 1 : 0;
-    return { minute, side, kind, late, diff: attackDiff(m, opp, easier * 0.35), time: kind === 'scramble' ? (late ? 25 : 12) : 0 };
+    return { minute, side, kind, late, diff: attackDiff(m, opp, easier * 0.35), time: kind === 'scramble' ? (late ? 20 : 10) : 0, seed: Math.floor(r() * 1e9) };
   }
   const kind = forced?.kind ?? (r() < 0.45 ? 'cross' : 'shot');
   const k = kind === 'rebound' ? 0.15 : late ? 0.05 : 0;
@@ -173,10 +193,15 @@ export function applyOutcome(m, c, o) {
   if (o.side === 'us') {
     m.us += o.goals;
     m.mom += o.goals ? M.goal * o.goals : -M.miss;
-    m.log.push({ minute: ch.minute, text: o.goals ? `GOAL${o.goals > 1 ? `S ×${o.goals}` : ''} - ${o.goals > 1 ? 'a flurry in the box' : ch.kind === 'counter' ? 'on the counter' : 'you finished it'}` : ch.kind === 'scramble' ? 'chances came and went' : 'chance gone', good: o.goals > 0 });
+    // a better goal = a bigger swing, and some of it lasts the whole match (the base moves)
+    const style = o.goals ? goalStyle(o.quality) : 0;
+    m.mom += style; m.base = Math.min(0.9, m.base + STYLE.keep * style);
+    m.lastStyle = style;
+    const what = o.quality ? [o.quality.acro && 'acrobatic', o.quality.header ? 'header' : o.quality.volley ? 'volley' : null].filter(Boolean).join(' ') : '';
+    m.log.push({ minute: ch.minute, text: o.goals ? `GOAL - ${style >= 0.3 ? 'a wonder goal' : what ? `a ${what}` : ch.kind === 'counter' ? 'on the counter' : 'you finished it'}${o.quality?.xg != null ? ` (xG ${o.quality.xg.toFixed(2)})` : ''}` : ch.kind === 'scramble' ? 'chances came and went' : 'chance gone', good: o.goals > 0 });
   } else {
     const xg = o.xg ?? 0;
-    if (o.result === 'GOAL') { m.them++; m.mom -= M.conceded; m.log.push({ minute: ch.minute, text: `conceded${xg ? ` (xGOT ${xg.toFixed(2)})` : ''}`, bad: true }); }
+    if (o.result === 'GOAL') { m.them++; m.mom -= M.conceded; m.log.push({ minute: ch.minute, text: `conceded${o.reboundGoal ? ' - the rebound' : ''}${xg ? ` (xGOT ${xg.toFixed(2)})` : ''}`, bad: true }); }
     else if (o.result === 'CAUGHT!') {
       m.mom += M.catch + M.catchXg * xg;
       m.log.push({ minute: ch.minute, text: 'caught it - straight out on the counter', good: true });
@@ -187,6 +212,8 @@ export function applyOutcome(m, c, o) {
       follow = { side: 'them', kind: 'rebound' };
     } else if (o.result === 'SAVED!') { m.mom += M.save + M.saveXg * xg; m.log.push({ minute: ch.minute, text: `saved${xg ? ` (xGOT ${xg.toFixed(2)})` : ''}`, good: true }); }
     else m.log.push({ minute: ch.minute, text: o.result === 'Wide' || o.result === 'Missed' ? 'they missed the target' : 'kept out' });
+    // (a rebound already played out live in the box - main.js - no extra one)
+    if (follow?.kind === 'rebound' && o.reboundDone) follow = null;
     // (late on: a second shot before the whistle, unless that was already the follow-up)
     if (!follow && o.result !== 'GOAL' && ch.shots > 1) follow = { side: 'them', kind: ch.kind, shots: ch.shots - 1 };
   }
