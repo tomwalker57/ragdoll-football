@@ -126,6 +126,7 @@ const SKIN = [0xe0ac69, 0x8d5524, 0xf1c27d, 0xc68642, 0x5c3a21];
 const BACK_SPEED = 3;   // m/s jogging back to his spot after putting one in
 const HEAD_Y = 1.82;    // m: his head's centre standing (keeperBody head 0.85 above STAND_Y)
 const ACT_BACK = 2.2, ACT_RUN = 0.7;   // an attacker meeting a cross: m back from it, s run onto it
+const BODY_Y = 0.88, BODY_HALF = 0.5, BODY_R = 0.2, HEAD_UP = 0.86;   // his collider: capsule centre (m up), half-length, radius; head above it
 export class Wingers {
   // (homes: their spots - CROSSERS for your wingers; career's box players pass their own)
   constructor(scene, homes = CROSSERS, kit = PLAYER_KIT) {
@@ -159,7 +160,20 @@ export class Wingers {
   // facing into the box (or w.look: a point to face while standing)
   lookIn(w) { const l = w.look ?? { x: 0, z: -6 }; return Math.atan2(l.x - w.x, l.z - w.z); }
   get meshes() { return this.men.flatMap((w) => [w.body, ...w.legs, ...w.arms]); }
-  show(on) { for (const m of this.meshes) m.visible = on; this.on = on; }
+  show(on) { for (const m of this.meshes) m.visible = on; this.on = on; if (!on) this.park(); }
+  // (career box players, user: "real players who the ball could hit"): a kinematic body each -
+  // one capsule from shin to shoulder + the head - in a group that meets only the ball (and the
+  // goal frame), so a shot can hit him but you never get knocked over by a man who's only scenery
+  addBodies(RAPIER, world) {
+    const GROUP_BALL_ONLY = (0x0008 << 16) | 0x0001;
+    for (const w of this.men) {
+      w.rb = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(w.x, -20, w.z));
+      const col = (d) => world.createCollider(d.setCollisionGroups(GROUP_BALL_ONLY).setRestitution(0.3).setFriction(0.5), w.rb);
+      col(RAPIER.ColliderDesc.capsule(BODY_HALF, BODY_R));
+      col(RAPIER.ColliderDesc.ball(0.12).setTranslation(0, HEAD_UP, 0));
+    }
+  }
+  park() { for (const w of this.men) w.rb?.setNextKinematicTranslation({ x: w.x, y: -20, z: w.z }); }
   // everyone back on his spot (a new scramble)
   reset() { for (const w of this.men) { w.act = null; w.x = w.home.x; w.z = w.home.z; w.kick = -1; w.yaw = this.lookIn(w); this.pose(w, 0, 0); } }
   // crosser `i` runs up to a ball at `ball` (kicks it towards `aim`) over WINGER_WINDUP
@@ -248,6 +262,7 @@ export class Wingers {
     const c = new THREE.Vector3(w.x, STAND_Y + lift + 0.03 * run * Math.abs(Math.sin(w.phase)), w.z);
     const qb = q.clone().multiply(qx(0.12 * run + pitch));
     w.body.position.copy(c); w.body.quaternion.copy(qb);
+    if (w.rb) w.rb.setNextKinematicTranslation(w.body.visible ? { x: w.x, y: BODY_Y + lift, z: w.z } : { x: w.x, y: -20, z: w.z });
     w.legs.forEach((leg, i) => {
       const sd = i === 0 ? -1 : 1;
       let th = -0.55 * run * Math.sin(w.phase + (sd > 0 ? 0 : Math.PI)), knee = 0.15 + 0.9 * run * Math.max(0, Math.cos(w.phase + (sd > 0 ? 0 : Math.PI)));

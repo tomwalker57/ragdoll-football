@@ -142,7 +142,22 @@ export class Defender {
     // (replays: the shins last - children of the legs, their knee bend is recorded as a local turn)
     this.meshes = [this.bodyMesh, ...this.legMeshes, ...this.armMeshes, ...this.legMeshes.map((l) => l.userData.shin)];
     this.cfg = null;
+    this.kit = kit; this.kitKey = JSON.stringify(kit); this.dressed = false;   // (dressed: not in his own kit)
     this.setup(null);
+  }
+  // another kit (career: the opposition's colours) - the materials are swapped in place, the
+  // objects stay (replays record them)
+  dress(kit) {
+    const key = JSON.stringify(kit);
+    if (key === this.kitKey) return;
+    this.kitKey = key; this.dressed = key !== JSON.stringify(this.kit);
+    const fresh = [keeperBody(kit, true), kitLeg(kit), kitLeg(kit), defenderArm(kit), defenderArm(kit)];
+    [this.bodyMesh, ...this.legMeshes, ...this.armMeshes].forEach((old, i) => {
+      const a = [], b = [];
+      old.traverse((o) => { if (o.isMesh) a.push(o); });
+      fresh[i].traverse((o) => { if (o.isMesh) b.push(o); });
+      if (a.length === b.length) a.forEach((m, k) => { m.material = b[k].material; });
+    });
   }
 
   get on() { return !!this.cfg; }

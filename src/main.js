@@ -14,7 +14,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
-import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, CLUB_NAMES, KITS, M as MOMENTUM } from './career.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, CLUB_NAMES, KITS, M as MOMENTUM } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -133,11 +133,13 @@ defender.mate = defender2; defender2.mate = defender;   // (they keep apart when
 defender.mateLead = true;   // (one of them works out their collisions)
 const wingers = new Wingers(scene);   // (the scramble: your wingers put the balls in)
 // (career, you in goal - user: "more realistic by having other players around... would be cool if
-// they could score on rebounds too"): their attackers and your defenders in the box, looks only;
+// they could score on rebounds too"): their attackers and your defenders in the box (the ball hits them, you don't - on your
+// chances they're your teammates and their defenders, placeAttackMen);
 // they chase a loose ball after you've got a hand to it - an attacker there first shoots, a
 // defender clears it (careerBoxStep)
 const boxAtt = new Wingers(scene, [{ x: 0, z: 0, number: 9 }, { x: 0, z: 0, number: 10 }, { x: 0, z: 0, number: 11 }]);
 const boxDef = new Wingers(scene, [{ x: 0, z: 0, number: 4 }, { x: 0, z: 0, number: 5 }, { x: 0, z: 0, number: 2 }]);
+boxAtt.addBodies(RAPIER, world); boxDef.addBodies(RAPIER, world);
 const sound = new Sound();
 const ach = new Achievements();
 let instant = null;   // instant replay after a goal: { start, goalAt, t, quiet } waiting, then + rp playing
@@ -498,7 +500,7 @@ function startScramble(opts = {}) {
   levelResult = null; deliveries.custom = null;
   applyDifficulty(); ball.mesh.visible = true;
   const diff = opts.diff ?? settings.difficulty;
-  if (opts.career) { keeper.setLevel(1 + diff); player.setOutfit(playerParts(teamKit())); }
+  if (opts.career) { keeper.setLevel(1 + diff); player.setOutfit(playerParts(teamKit())); dressDefenders(); }
   if (instant?.rp) endInstant(); else instant = null;
   const at = { x: 0, z: -4 };
   player.reset(at); controller.reset(); keeper.reset();
@@ -686,7 +688,7 @@ function startCareerMatch() {
   gameMode = 'career';
   careerPark();
   const opp = career.teams[cm.opp];
-  if (!simulating) showToast(`${cm.home ? 'HOME' : 'AWAY'} vs ${opp.name}`, `matchday ${career.round + 1} · ${oppLevel(opp)} · X kick off`, 2200);
+  if (!simulating) showToast(`${cm.home ? 'HOME' : 'AWAY'} vs ${opp.name}`, `matchday ${career.round + 1} · the bookies: ${oddsText()}`, 3000);
 }
 // between chances: everyone off, you in your kit
 function careerPark() {
@@ -712,7 +714,16 @@ function careerContinue() {
   playCareerChance();
 }
 // the opposition's kit (never the same as yours)
-const oppKit = () => { const k = career.teams[cm.opp].kit, mine = career.teams[0].kit; return { ...PLAYER_KIT, ...KITS[k === mine ? (k + 1) % KITS.length : k] }; };
+// (the nickname clubs carry their own colours, their change kit if it clashes with yours)
+const oppKit = () => {
+  const t = career.teams[cm.opp], mine = KITS[career.teams[0].kit];
+  if (!t.colours) { const k = t.kit ?? 0; return { ...PLAYER_KIT, ...KITS[k === career.teams[0].kit ? (k + 1) % KITS.length : k] }; }
+  return { ...PLAYER_KIT, ...(kitClash(t.colours, mine) ? t.away : t.colours) };
+};
+// their real (AI) defenders in their colours too
+const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
+// "Test FC 7/4 · draw 12/5 · London Red 6/4"
+const oddsText = (f = cm) => { const o = matchOdds(career, f); return `${career.teams[0].name} ${fracOdds(o.win)} · draw ${fracOdds(o.draw)} · ${career.teams[f.opp].name} ${fracOdds(o.lose)}`; };
 // your score as it stands (a goal in the chance being played counts at once)
 const careerUs = () => cm.us + (cm.phase === 'attack' ? (cm.ball ? (deliveries.attempt?.scored ? 1 : 0) : Math.min(1, scramble.goals)) : 0);
 function playCareerChance() {
@@ -760,11 +771,74 @@ function startCareerBall(ch) {
     sit = { ...p, name: 'Career', desc: p.name.toLowerCase(), window: 99, must: undefined };
   } else sit = { ...practiceSituation(Math.floor(r() * 1e9), { defender: ch.kind === 'counter' ? 0 : CAREER_DEF[ch.diff] }), name: 'Career' };
   deliveries.custom = sit;
-  cm.ball = { dead: 0, still: 0, end: -1, inside: false, desc: sit.desc };
+  cm.ball = { dead: 0, still: 0, end: -1, inside: false, desc: sit.desc, win: CAREER_WINDOW[ch.diff] * (ch.kind === 'counter' ? 1.3 : 1), closing: null };
   crossIn(LEVEL_READY + 0.6);
   keeper.setLevel(1 + ch.diff);
+  dressDefenders();
   defender.setup(sit.defender ?? null, ch.diff);
-  if (!simulating) showToast(ch.kind === 'counter' ? 'COUNTER-ATTACK' : 'YOUR CHANCE', sit.desc, 1600, true);
+  const how = placeAttackMen(sit, r, ch);
+  if (!simulating) showToast(ch.kind === 'counter' ? 'COUNTER-ATTACK' : 'YOUR CHANCE', sit.desc + (how ? ` · ${how}` : ''), 1800, true);
+}
+// (user: "feel a bit unrealistic with no defenders... the odd defender or other attacker around
+// mostly for visuals... the defender behind you running back... as if you've been played
+// through on goal... lots of variance"): your teammates (boxAtt, your kit) and their defenders
+// (boxDef, their kit) round the chance - off the ball's path in, ball-only colliders
+const CAREER_WINDOW = [3.6, 3.0, 2.5];   // s after the ball arrives before a defender closes you down
+const RUN_BACK = 5.3, TEAM_RUN = 4;      // m/s: a defender chasing back, a teammate's run
+function placeAttackMen(sit, r, ch) {
+  boxAtt.dress(teamKit()); boxDef.dress(oppKit());
+  boxAtt.show(true); boxDef.show(true);
+  const T = sit.target, S = sit.start, P = sit.player, G = { x: 0, z: GOAL_Z };
+  const segD = (p, a, b) => {
+    const vx = b.x - a.x, vz = b.z - a.z, l2 = vx * vx + vz * vz || 1;
+    const u = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.z - a.z) * vz) / l2));
+    return Math.hypot(a.x + vx * u - p.x, a.z + vz * u - p.z);
+  };
+  const taken = [P, T];
+  const clear = (p, gap = 1.3) => segD(p, S, T) > 0.9 && taken.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > gap) && Math.abs(p.x) < 12 && p.z > GOAL_Z + 1.5 && p.z < 14;
+  // (the shooting lane: from the arrival spot to the goal mouth)
+  const inLane = (p) => segD(p, T, { x: -GOAL_HALF_W, z: GOAL_Z }) < 1 || segD(p, T, { x: GOAL_HALF_W, z: GOAL_Z }) < 1 || segD(p, T, G) < 1;
+  const find = (gen, ok) => { for (let k = 0; k < 40; k++) { const p = gen(); if (ok(p)) return p; } return null; };
+  const hide = (w) => { w.off = true; for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = false; };
+  const put = (w, p, to = null, speed) => {
+    w.off = false; w.x = p.x; w.z = p.z; w.stand = to ?? p; w.home = { ...w.home, ...(to ?? p) }; w.speed = to ? speed : undefined;
+    w.kick = -1; w.hit = -1; w.act = null; w.look = { x: T.x, z: T.z }; w.yaw = Math.atan2(T.x - p.x, T.z - p.z); taken.push(to ?? p);
+  };
+  boxAtt.men.forEach(hide); boxDef.men.forEach(hide);
+  const u = (a, b) => a + (b - a) * r();
+  const how = [];
+  let di = 0;
+  // played through: a defender chasing back from behind you (towards goal, goal-side of the ball)
+  const through = ch.kind === 'counter' || r() < 0.35;
+  if (through) {
+    const back = find(() => ({ x: P.x + u(-2, 2), z: P.z + u(2.5, 4.5) }), (p) => clear(p, 1.6));
+    if (back) {
+      const d = Math.hypot(G.x - T.x, G.z - T.z) || 1, k = Math.min(2.2, d * 0.4);
+      const to = { x: T.x + (G.x - T.x) / d * k + u(-0.8, 0.8), z: T.z + (G.z - T.z) / d * k };
+      put(boxDef.men[di++], back, to, RUN_BACK * (0.9 + 0.1 * ch.diff));
+      how.push('a defender chasing back');
+    }
+  }
+  // a covering defender or two round the box, now and then one in the lane further back
+  const nDef = Math.min(boxDef.men.length - di, (ch.diff >= 1 ? 1 : 0) + (r() < 0.6 ? 1 : 0));
+  for (let i = 0; i < nDef; i++) {
+    const lane = i === 0 && r() < 0.3;
+    const p = find(() => ({ x: u(-7, 7), z: GOAL_Z + u(2.5, 11) }), (q) => clear(q) && (lane ? inLane(q) && Math.hypot(q.x - T.x, q.z - T.z) > 3.5 : !inLane(q)));
+    if (p) { put(boxDef.men[di++], p); if (lane) how.push('a defender covering'); }
+  }
+  // teammates making runs into the box (away from the ball, so they don't get in your way)
+  const nAtt = r() < 0.25 ? 0 : r() < 0.6 ? 1 : 2;
+  for (let i = 0; i < nAtt; i++) {
+    const p = find(() => ({ x: u(-8, 8), z: GOAL_Z + u(5, 14) }), (q) => clear(q) && !inLane(q));
+    const to = p && find(() => ({ x: u(-4, 4), z: GOAL_Z + u(2.5, 7) }), (q) => clear(q, 2) && !inLane(q) && segD(q, p, p) > 1);
+    if (p && to) put(boxAtt.men[i], p, to, TEAM_RUN * u(0.8, 1.1));
+  }
+  // (always someone to close you down if you dawdle)
+  if (!boxDef.men.some((w) => !w.off)) {
+    const p = find(() => ({ x: u(-7, 7), z: GOAL_Z + u(2.5, 11) }), (q) => clear(q) && !inLane(q));
+    if (p) put(boxDef.men[0], p);
+  }
+  return how.join(', ');
 }
 function careerBallStep(dt) {
   const cb = cm.ball;
@@ -781,11 +855,36 @@ function careerBallStep(dt) {
   if (!out) cb.inside = true;
   cb.dead = out && (cb.inside || at.t > 2.5) ? cb.dead + dt : 0;
   cb.still = arrived && ball.speed < 0.5 && away > 2.5 ? cb.still + dt : 0;
-  if (cb.dead > 0.3 || cb.still > 1.2 || (arrived && away > 7 && at.t > sit.T + 2) || at.t > sit.T + 9) cb.end = 0.5;
+  if (cb.dead > 0.3 || cb.still > 1.2 || (arrived && away > 7 && at.t > sit.T + 2) || at.t > sit.T + 9) { cb.end = 0.5; return; }
+  // (user: "the ones with no defenders and unlimited time are a little too easy and unrealistic"):
+  // CAREER_WINDOW s after it arrives, the nearest of their men comes and takes it off you -
+  // unless your shot is already on its way
+  const shotLive = sinceTouch < 1.2 && ball.speed > 5;
+  const left = sit.T + cb.win - at.t;
+  if (left < 1.1 && !shotLive && b.z > GOAL_Z) {
+    if (!cb.closing) {
+      let best = null, bd = 1e9;
+      for (const w of boxDef.men) if (!w.off) { const d = Math.hypot(w.x - b.x, w.z - b.z); if (d < bd) { bd = d; best = w; } }
+      cb.closing = best ?? 'none';
+    }
+    const w = cb.closing;
+    if (w !== 'none') {
+      w.home = { ...w.home, x: b.x, z: b.z }; w.speed = 6.5;
+      if (Math.hypot(w.x - b.x, w.z - b.z) < 0.6 && b.y < 1.2 && w.hit < 0) {
+        w.hit = 0;
+        const sx = Math.sign(b.x) || 1;
+        ball.body.setLinvel({ x: sx * (4 + Math.random() * 3), y: 4, z: 9 + Math.random() * 3 }, true);
+        cb.end = 0.8;
+        if (!simulating) showToast('Closed down', 'the defender got to it - be quicker next time');
+        return;
+      }
+    }
+    if (left < -0.8) { cb.end = 0.3; if (!simulating) showToast('Closed down', 'you took too long'); }
+  }
 }
 const DEAD_WAIT_CAREER = 0.8;
-// their attackers + your defenders in the box for a shot / cross at you: off the ball's lines
-// (they're looks only - a shot can't go through one), round the penalty spot
+// their attackers + your defenders in the box for a shot / cross at you: just off the ball's
+// lines (the ball can hit them - Wingers.addBodies), round the penalty spot
 const BOX_CHASE = { range: 5, att: 5.4, def: 5.0, reach: 0.55, maxY: 1.35, maxSpeed: 16 };
 function placeBoxMen(s) {
   if (!s) return;
@@ -798,7 +897,9 @@ function placeBoxMen(s) {
     return Math.hypot(a.x + vx * u - p.x, a.z + vz * u - p.z);
   };
   const taken = [];
-  const ok = (p) => lines.every((L) => segD(p, L) > 1.3) && Math.hypot(p.x - s.spot.x, p.z - s.spot.z) > 2.5
+  // (user: "okay if they sometimes block the line of sight, that's just realistic": they may stand
+  // between you and the shooter, just not right on the ball's path - it would hit them)
+  const ok = (p) => lines.every((L) => segD(p, L) > 0.75) && Math.hypot(p.x - s.spot.x, p.z - s.spot.z) > 2.5
     && p.z > GOAL_Z + 3 && taken.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 1.2);
   const look = s.cross ? s.cross.at : s.spot;
   const put = (w, p) => { w.home = { ...w.home, x: p.x, z: p.z }; w.stand = { x: p.x, z: p.z }; w.x = p.x; w.z = p.z; w.speed = undefined; w.kick = -1; w.hit = -1; w.act = null; w.look = { x: look.x, z: look.z }; w.yaw = Math.atan2(look.x - p.x, look.z - p.z); taken.push(p); };
@@ -898,7 +999,9 @@ function careerCard() {
   }
   const pct = Math.round((cm.mom + 1) * 50);
   const log = cm.log.slice(-4).reverse().map((l) => `<div class="req ${l.good ? 'ok' : l.bad ? 'no' : 'had'}"><span class="rs">${l.minute}'</span><span>${esc(l.text)}</span></div>`).join('');
-  const html = `<div class="mom"><span>${esc(me.name)}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${esc(opp.name)}</span></div>` + log;
+  // (before kick-off: the bookies' odds frame where the momentum starts)
+  const odds = !cm.log.length && cm.half === 1 ? `<div class="req had"><span class="rs">odds</span><span>${esc(oddsText())}</span></div>` : '';
+  const html = `<div class="mom"><span>${esc(me.name)}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${esc(opp.name)}</span></div>` + odds + log;
   return { scored: n.event === 'full' ? cm.us > cm.them : cm.mom > 0, stars: 0, title, sub, html, keys: n.event === 'full' ? 'X to the table' : n.event === 'half' ? 'X second half' : `X ${n.side === 'us' ? 'play your chance' : 'get in goal'} · Options menu` };
 }
 // the CAREER page: make your club, then the season - table, next match
@@ -962,7 +1065,7 @@ function drawCareerHub() {
   const last = career.results.at(-1);
   const lastHtml = last ? `<h3>MATCHDAY ${career.results.length} RESULTS</h3>` + last.map((r) => `<div class="res${r.h === 0 || r.a === 0 ? ' you' : ''}">${esc(career.teams[r.h].name)} <b>${r.hg} - ${r.ag}</b> ${esc(career.teams[r.a].name)}</div>`).join('') : '';
   const next = over ? `<div class="next">SEASON ${career.season} OVER - you finished <b>${ordinal(st.findIndex((t) => t.team.you) + 1)}</b> · X start season ${career.season + 1}</div>`
-    : `<div class="next">MATCHDAY ${career.round + 1} of ${career.fixtures.length}: ${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> (${oppLevel(career.teams[f.opp])}) · X play</div>`;
+    : `<div class="next">MATCHDAY ${career.round + 1} of ${career.fixtures.length}: ${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> (${oppLevel(career.teams[f.opp])}) · X play<div class="small">the bookies: ${esc(oddsText(f))}</div></div>`;
   const hist = career.history.length ? `<div class="small">past seasons: ${career.history.map((h) => `${h.season}: ${ordinal(h.pos)}`).join(' · ')}</div>` : '';
   careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${KITS[career.teams[0].kit].name}</small></h1>${next}`
     + `<table><tr><th>#</th><th class="n">club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th></tr>${rows}</table>${lastHtml}${hist}`
@@ -1814,6 +1917,7 @@ function physicsStep(s) {
   defender2.step(STEP, { ...dctx });
   wingers.step(STEP);
   if (boxAtt.on && gameMode !== 'career') { boxAtt.show(false); boxDef.show(false); }
+  if (gameMode !== 'career') for (const df of [defender, defender2]) if (df.dressed) df.dress(df.kit);   // (back in their own kit)
   boxAtt.step(STEP); boxDef.step(STEP);
   const hear = !simulating && sound.ready;
   if (hear) soundBefore();

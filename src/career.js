@@ -26,8 +26,62 @@ export const KITS = [
 ];
 export const LEAGUE_SIZE = 8;   // you + 7, home and away = 14 matchdays
 
+// the opposition (user: "fake names of the real English teams... London Red for Arsenal... make
+// their kits colours that and their ability match"): place-style nicknames and kit colours only
+// - no crests, sponsors or real players. str 0..1 = how good; away = their change kit (a clash)
+const K = (shirt, shorts, socks, trim) => ({ shirt, shorts, socks, trim });
+export const CLUBS = [
+  { name: 'Manchester Blue', str: 0.93, kit: K(0x6cabdd, 0xffffff, 0x6cabdd, 0x1c2c5b), away: K(0x1c2c5b, 0x1c2c5b, 0x1c2c5b, 0x6cabdd) },
+  { name: 'Merseyside Red', str: 0.91, kit: K(0xc8102e, 0xc8102e, 0xc8102e, 0xf6eb61), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xc8102e) },
+  { name: 'London Red', str: 0.89, kit: K(0xdb0007, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'London Blue', str: 0.8, kit: K(0x034694, 0x034694, 0xffffff, 0xffffff), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x034694) },
+  { name: 'Manchester Red', str: 0.78, kit: K(0xda291c, 0xffffff, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xda291c) },
+  { name: 'Tyneside Stripes', str: 0.77, kit: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x6fb8ff, 0xffffff, 0x6fb8ff, 0x1d1d1d) },
+  { name: 'North London Whites', str: 0.76, kit: K(0xf2f2f2, 0x132257, 0xf2f2f2, 0x132257), away: K(0x132257, 0x132257, 0x132257, 0xf2f2f2) },
+  { name: 'Birmingham Claret and Blue', str: 0.72, kit: K(0x670e36, 0xffffff, 0x95bfe5, 0x95bfe5), away: K(0xf2f2f2, 0x670e36, 0xf2f2f2, 0x670e36) },
+  { name: 'South Coast Seagulls', str: 0.63, kit: K(0x0057b8, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'Nottingham Red', str: 0.61, kit: K(0xdd0000, 0xffffff, 0xdd0000, 0xffffff), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xdd0000) },
+  { name: 'East London Claret', str: 0.58, kit: K(0x7a263a, 0xffffff, 0xffffff, 0x1bb1e7), away: K(0xf2f2f2, 0x1bb1e7, 0xf2f2f2, 0x7a263a) },
+  { name: 'South London Eagles', str: 0.55, kit: K(0x1b458f, 0x1b458f, 0x1b458f, 0xc4122e), away: K(0xf2f2f2, 0xc4122e, 0xf2f2f2, 0x1b458f) },
+  { name: 'West London Bees', str: 0.54, kit: K(0xe30613, 0x1d1d1d, 0x1d1d1d, 0xffffff), away: K(0x1d2f6b, 0x1d2f6b, 0x1d2f6b, 0xffffff) },
+  { name: 'Wolverhampton Gold', str: 0.52, kit: K(0xfdb913, 0x231f20, 0xfdb913, 0x231f20), away: K(0x231f20, 0x231f20, 0x231f20, 0xfdb913) },
+  { name: 'South Coast Cherries', str: 0.5, kit: K(0xda291c, 0x1d1d1d, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xda291c) },
+  { name: 'West London Whites', str: 0.48, kit: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xcc0000), away: K(0xcc0000, 0x1d1d1d, 0xcc0000, 0xf2f2f2) },
+  { name: 'Merseyside Blue', str: 0.47, kit: K(0x003399, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x003399, 0xf5d21f, 0x003399) },
+  { name: 'Yorkshire Whites', str: 0.45, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x1d428a), away: K(0x1d428a, 0x1d428a, 0x1d428a, 0xffcd00) },
+  { name: 'East Midlands Foxes', str: 0.43, kit: K(0x003090, 0xffffff, 0x003090, 0xfdbe11), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x003090) },
+  { name: 'Wearside Stripes', str: 0.36, kit: K(0xeb172b, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xeb172b) },
+  { name: 'Lancashire Claret', str: 0.33, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
+  { name: 'Suffolk Blue', str: 0.3, kit: K(0x0044a9, 0xffffff, 0x0044a9, 0xffffff), away: K(0xdd0000, 0xdd0000, 0xdd0000, 0xffffff) },
+  { name: 'South Coast Saints', str: 0.27, kit: K(0xd71920, 0x1d1d1d, 0xf2f2f2, 0xf2f2f2), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+];
+// 7 opponents spread over the league: a couple of the giants, the middle, a couple at the bottom
+function pickClubs(r, avoid = '') {
+  const pool = CLUBS.filter((c) => c.name !== avoid), tiers = [pool.slice(0, 7), pool.slice(7, 15), pool.slice(15)];
+  const take = (list, n) => list.slice().sort(() => r() - 0.5).slice(0, n);
+  return [...take(tiers[0], 2), ...take(tiers[1], 3), ...take(tiers[2], 2)].sort((a, b) => b.str - a.str);
+}
+const clubTeam = (c) => ({ name: c.name, colours: c.kit, away: c.away, str: c.str, base: c.str });
+// two colours look alike (your kit vs theirs: then they wear their change kit)
+export function kitClash(a, b) {
+  const rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255], x = rgb(a.shirt), y = rgb(b.shirt);
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 110;
+}
+
 // ---- saves ----
-export function loadCareer() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
+export function loadCareer() {
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
+  // (v1: made-up clubs - they become the nickname clubs, the same strength order, mid-season too)
+  if (c && c.v === 1) {
+    const order = c.teams.map((t, i) => [t, i]).filter(([t]) => !t.you).sort((a, b) => b[0].str - a[0].str);
+    const clubs = pickClubs(rng(c.seed + 99));
+    order.forEach(([, i], k) => { c.teams[i] = clubTeam(clubs[k]); });
+    c.v = 2;
+    saveCareer(c);
+  }
+  return c;
+}
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
 
 // ---- a new career / season ----
@@ -37,16 +91,15 @@ export function rng(seed) {
 }
 export function newCareer(name, kit, seed = (Math.random() * 1e9) >>> 0) {
   const r = rng(seed);
-  const others = CLUB_NAMES.filter((n) => n !== name).sort(() => r() - 0.5).slice(0, LEAGUE_SIZE - 1);
-  // strength 0..1 (how hard they are): spread from a soft side to a top one
-  const teams = [{ name, kit, str: 0.5, you: true }, ...others.map((n, i) => ({ name: n, kit: Math.floor(r() * KITS.length), str: +(0.12 + (0.8 * i) / (LEAGUE_SIZE - 2) + (r() - 0.5) * 0.08).toFixed(2) }))];
-  const c = { v: 1, seed, season: 1, teams, history: [] };
+  const teams = [{ name, kit, str: 0.5, you: true }, ...pickClubs(r, name).map(clubTeam)];
+  const c = { v: 2, seed, season: 1, teams, history: [] };
   newSeason(c, r);
   return c;
 }
 export function newSeason(c, r = rng(c.seed + c.season * 7919)) {
   // (each season the others move about a little)
-  for (const t of c.teams) if (!t.you) t.str = +Math.max(0.05, Math.min(0.95, t.str + (r() - 0.5) * 0.15)).toFixed(2);
+  // (a little form either side of how good they really are - the giants stay giants)
+  for (const t of c.teams) if (!t.you) t.str = +Math.max(0.05, Math.min(0.97, (t.base ?? t.str) + (r() - 0.5) * 0.1)).toFixed(2);
   c.fixtures = fixtures(c.teams.length, r);
   c.round = 0;
   c.table = c.teams.map(() => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 }));
@@ -112,13 +165,40 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // momentum m: -1 (all them) .. +1 (all you). It starts from how strong they are (and home
 // advantage), each chance pulls it back a little towards that start (M_DECAY), and what
 // happens pushes it: goals, misses, saves, catches (applyOutcome).
+// (flattened, user: "went 5 nil down because I just kept conceding and couldn't get out the
+// cycle... flatten it a little": was decay 0.85, goal / conceded 0.28, slope 0.3, and a side
+// that's ahead now eases off - `chase`)
 export const M = {
   start: 0.6,         // × (0.5 − their strength): a weak side = you start on top
   home: 0.08,
-  decay: 0.85,        // each chance, the push left over
-  goal: 0.28, conceded: 0.28, miss: 0.06,
+  decay: 0.72,        // each chance, the push left over
+  goal: 0.2, conceded: 0.18, miss: 0.05,
   save: 0.05, saveXg: 0.2, catch: 0.1, catchXg: 0.25,
+  slope: 0.24,        // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
+  chase: 0.05,        // per goal behind: the side that's losing pushes on (more of the chances)
 };
+// ---- the bookies (user: "frame the initial momentum... what the bookies' odds are of your team
+// winning"): a quick Poisson model of the match from the strengths + home, a 6% margin
+export function matchOdds(c, f = yourFixture(c)) {
+  const opp = c.teams[f.opp], gap = 0.5 - opp.str, h = f.home ? 0.18 : -0.18;
+  const mu = Math.max(0.3, 1.35 + 1.5 * gap + h), mt = Math.max(0.3, 1.35 - 1.5 * gap - h);
+  const pois = (m, k) => { let p = Math.exp(-m); for (let i = 1; i <= k; i++) p *= m / i; return p; };
+  let win = 0, draw = 0, lose = 0;
+  for (let a = 0; a <= 9; a++) for (let b = 0; b <= 9; b++) {
+    const p = pois(mu, a) * pois(mt, b);
+    if (a > b) win += p; else if (a === b) draw += p; else lose += p;
+  }
+  const s = win + draw + lose;
+  return { win: win / s, draw: draw / s, lose: lose / s };
+}
+// a probability as bookies' odds (with their margin): 'Evens', '6/4', '11/2'...
+const FRACS = [[1, 10], [1, 8], [1, 6], [1, 5], [2, 9], [1, 4], [2, 7], [1, 3], [4, 11], [2, 5], [4, 9], [1, 2], [8, 15], [4, 7], [8, 13], [4, 6], [8, 11], [4, 5], [5, 6], [10, 11], [1, 1], [11, 10], [6, 5], [5, 4], [11, 8], [6, 4], [13, 8], [7, 4], [15, 8], [2, 1], [9, 4], [5, 2], [11, 4], [3, 1], [10, 3], [7, 2], [4, 1], [9, 2], [5, 1], [11, 2], [6, 1], [7, 1], [8, 1], [9, 1], [10, 1], [12, 1], [14, 1], [16, 1], [20, 1], [25, 1], [33, 1]];
+export function fracOdds(p) {
+  const want = 1 / Math.max(0.02, p * 1.06) - 1;   // (their margin: a bit shorter than fair)
+  let best = FRACS[0];
+  for (const f of FRACS) if (Math.abs(f[0] / f[1] - want) < Math.abs(best[0] / best[1] - want)) best = f;
+  return best[0] === best[1] ? 'Evens' : `${best[0]}/${best[1]}`;
+}
 // minutes between chances, ÷ the match's tempo (user: 5-3, 4-3, 7-6 were "unrealistic
 // scorelines... should have some lower xg lower scoring games"): was [4, 13] every match
 const GAP = [6, 15];
@@ -147,12 +227,12 @@ export function newMatch(c) {
 }
 // how hard YOUR chances are, 0 easy .. 2 hard (the opposition keeper and defenders)
 export function attackDiff(m, opp, k = 0) {
-  const x = opp.str - m.mom * 0.5 - k;
+  const x = opp.str - m.mom * 0.35 - k;
   return x < 0.3 ? 0 : x < 0.65 ? 1 : 2;
 }
 // THEIR chance: the xGOT band of the shot at you
 export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.08, Math.min(0.72, 0.15 + 0.3 * opp.str - 0.22 * m.mom + (m.open ?? 0) + k));
+  const mid = Math.max(0.08, Math.min(0.72, 0.15 + 0.3 * opp.str - 0.15 * m.mom + (m.open ?? 0) + k));
   return [Math.max(0.03, mid - 0.08), Math.min(0.9, mid + 0.08)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
@@ -170,7 +250,7 @@ export function planChance(m, c, minute = null, forced = null) {
     minute = end; late = true; (m.lateDone ??= {})[m.half] = true;
   }
   // (never all one way: even on top they get some, and you always get a few)
-  const pUs = Math.max(0.25, Math.min(0.75, 0.5 + 0.3 * m.mom));
+  const pUs = Math.max(0.3, Math.min(0.7, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us)));
   const side = forced?.side ?? (r() < pUs ? 'us' : 'them');
   if (side === 'us') {
     // (user: "my striker's chances are all goalmouth scramble type... would be nice to have
