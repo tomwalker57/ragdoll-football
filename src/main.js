@@ -785,9 +785,15 @@ const clubStarText = (n) => `${'★'.repeat(Math.floor(n))}${n % 1 ? '½' : ''}`
 function careerContinue() {
   const n = cm.next;
   if (n.event === 'half') { secondHalf(cm, career); if (!simulating) showToast('SECOND HALF', `${cm.us}-${cm.them} · X when you're ready`, 1600); return; }
+  // (user: "playable pens"): a level European tie goes to a shootout you play - your kicks at their keeper,
+  // theirs with you in goal; 5 each, then sudden death (penStep / penResult)
+  if (n.event === 'full' && cm.euro && cm.us === cm.them && !cm.pens?.done) {
+    if (!cm.pens) { cm.pens = { us: [], them: [], turn: 'us', done: false, won: null }; if (!simulating) showToast('PENALTIES', 'level after 90 - five each, then sudden death · X to take the first', 2400); return; }
+    playPen(); return;
+  }
   if (n.event === 'full') {
     const starsBefore = starsNow(0);
-    const fr = finishRound(career, cm.us, cm.them), euro = fr?.euro ? fr : null;
+    const fr = finishRound(career, cm.us, cm.them, cm.pens?.won), euro = fr?.euro ? fr : null;
     // (money for upgrades: by the result, goals, clean sheets, wonder goals; prize money at the end of the season - more with a bigger stadium)
     const stadium = upLevel(career, 'club.stadium');
     // (fans: the result, goals, your celebrations, the fan zone - then the money goes by how happy they are)
@@ -1239,6 +1245,7 @@ function careerFullTimeAchievements(fansBefore) {
 }
 function careerChanceOver(o) {
   if (!cm) return;
+  if (cm.penOn) { penResult(o.side, o.side === 'us' ? o.goals > 0 : o.result === 'GOAL'); return; }
   // (user: "a chance to celebrate especially after important goals"): a goal of yours first gets
   // CELEB_TIME to celebrate in, judged for the fans, then the match goes on
   if (o.side === 'us' && o.goals && !o.celebrated && !simulating && !celeb) { startCeleb(o); return; }
@@ -1284,9 +1291,67 @@ function matchStatsHtml() {
     + (cm.fanCeleb ? row('celebrations', `fans +${cm.fanCeleb.toFixed(1)}`, '–') : '')
     + row('goals − expected', (u.shots ? (cm.us - u.xg >= 0 ? '+' : '') + f1(cm.us - u.xg) : '–'), (t.onT ? (cm.them - t.xgot >= 0 ? '+' : '') + f1(cm.them - t.xgot) : '–')) + '</table>';
 }
+// ---- the penalty shootout ----
+const PEN_SPOT_Z = GOAL_Z + 11;
+function playPen() {
+  const p = cm.pens, opp = career.teams[cm.opp];
+  cm.penOn = true; cm.goalQ = null; cm.ball = null; careerTrigLock = true;
+  boxAtt.show(false); boxDef.show(false);
+  if (p.turn === 'us') {
+    careerAttrs('att');
+    cm.phase = 'attack';
+    if (controller.keeperMode) stopKeeper();
+    gameMode = 'career'; levelResult = null; applyDifficulty(); ball.mesh.visible = true; wearKit(teamKit());
+    // the ball rolled the last few cm onto the spot, you a step and a half behind it
+    const sit = { name: 'Career', desc: 'a penalty', ground: true, window: 99, defender: null,
+      player: { x: 0.35, z: PEN_SPOT_Z + 1.6 }, start: { x: 0, y: BALL_R, z: PEN_SPOT_Z + 0.25 }, target: { x: 0, y: BALL_R, z: PEN_SPOT_Z }, T: 0.6 };
+    deliveries.custom = sit;
+    cm.ball = { dead: 0, still: 0, end: -1, inside: false, desc: sit.desc, win: 7, closing: 'none' };
+    crossIn(LEVEL_READY + 0.4);
+    keeper.setLevel(1 + (opp.str >= 0.88 ? 2 : opp.str >= 0.78 ? 1 : 0));
+    defender.setup(null);
+    if (!simulating) showToast(`PENALTY ${p.us.length + 1}`, `your kick · ${penTally()}`, 1600, true);
+  } else {
+    careerAttrs('gk');
+    cm.phase = 'defend'; gameMode = 'career';
+    wingers.dress(oppKit());
+    goInGoal();
+    keeperBox.level = { d: [11, 11], ang: [0, 0], speed: [19, 26], xgot: [0.45, 0.8], ready: 0.8, kind: 'shot', curve: null };
+    keeperBox.base = (Math.random() * 1e9) >>> 0;
+    keeperBox.setup(0);
+    cm.def = { done: false, wait: 0, rebound: false, cleared: false, since: 0 };   // (no follow-ups: careerChanceOver hands it to penResult)
+    if (!simulating) showToast(`THEIR PENALTY ${p.them.length + 1}`, `you're in goal · ${penTally()}`, 1600, true);
+  }
+}
+const penDots = (a, n) => [...a.map((s) => (s ? '●' : '✕')), ...Array(Math.max(0, n - a.length)).fill('○')].join(' ');
+function penTally() { const p = cm.pens, n = Math.max(5, p.us.length, p.them.length); return `${career.teams[0].name} ${penDots(p.us, n)} · ${career.teams[cm.opp].name} ${penDots(p.them, n)}`; }
+// one kick taken: who's ahead, is it over?
+function penResult(side, scored) {
+  const p = cm.pens;
+  cm.penOn = false;
+  (side === 'us' ? p.us : p.them).push(scored);
+  p.turn = side === 'us' ? 'them' : 'us';
+  const su = p.us.filter(Boolean).length, st = p.them.filter(Boolean).length, nu = p.us.length, nt = p.them.length;
+  let won = null;
+  if (nu <= 5 && nt <= 5) {   // (the first five: over once one side can't catch up)
+    if (su > st + (5 - nt)) won = true; else if (st > su + (5 - nu)) won = false;
+  } else if (nu === nt && su !== st) won = su > st;   // (sudden death: after each pair)
+  if (won == null && nu === 5 && nt === 5 && su !== st) won = su > st;
+  if (!simulating) showToast(scored ? (side === 'us' ? 'SCORED!' : 'THEY SCORED') : (side === 'us' ? 'MISSED!' : 'SAVED!'), penTally(), 1800);
+  if (won != null) { p.done = true; p.won = won; if (!simulating) { showToast(won ? 'YOU WIN ON PENALTIES!' : 'OUT ON PENALTIES', `${su}-${st} · ${penTally()}`, 3000); if (won) sound.cheer(); } }
+  cm.phase = 'card';
+  careerPark();
+}
 // the card between chances (shown on the level panel)
 function careerCard() {
   if (!cm || cm.phase !== 'card') return null;
+  if (cm.pens) {
+    const p = cm.pens, su = p.us.filter(Boolean).length, st = p.them.filter(Boolean).length;
+    const title = p.done ? (p.won ? 'THROUGH ON PENALTIES!' : 'OUT ON PENALTIES') : `PENALTIES ${su}-${st}`;
+    const html = `<div class="req had"><span class="rs">${esc(career.teams[0].name)}</span><span>${penDots(p.us, Math.max(5, p.us.length, p.them.length))}</span></div><div class="req had"><span class="rs">${esc(career.teams[cm.opp].name)}</span><span>${penDots(p.them, Math.max(5, p.us.length, p.them.length))}</span></div>`;
+    return { scored: p.done ? p.won : su >= st, stars: 0, title, sub: `${cm.us}-${cm.them} after 90 · ${p.done ? 'shootout over' : p.us.length + p.them.length >= 10 ? 'sudden death' : 'five each'}`, html,
+      keys: p.done ? 'X to the table' : p.turn === 'us' ? 'X take your penalty - L2 / R2 to shoot' : 'X get in goal - dive with L1 + X' };
+  }
   const me = career.teams[0], opp = career.teams[cm.opp], n = cm.next;
   const [H, A, hs, as] = cm.home ? [me, opp, cm.us, cm.them] : [opp, me, cm.them, cm.us];
   const score = `${H.name} ${hs} - ${as} ${A.name}`;

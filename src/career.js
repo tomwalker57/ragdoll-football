@@ -189,8 +189,8 @@ export function standings(c) {
     .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.team.name.localeCompare(y.team.name));
 }
 // the round's result: yours, and the others simulated from their strengths
-export function finishRound(c, yourGoals, theirGoals) {
-  if (euroDue(c)) return finishEuro(c, yourGoals, theirGoals);
+export function finishRound(c, yourGoals, theirGoals, pensWon) {
+  if (euroDue(c)) return finishEuro(c, yourGoals, theirGoals, pensWon);
   const r = rng(c.seed + c.season * 104729 + c.round * 31);
   const res = [];
   for (const [h, a] of c.fixtures[c.round]) {
@@ -212,10 +212,11 @@ export function finishRound(c, yourGoals, theirGoals) {
 }
 // a European tie: yours (level = penalties, the better side a little likelier), the rest simulated
 // -> { won, pens, prize }
-function finishEuro(c, us, them) {
+function finishEuro(c, us, them, pensWon) {
   const e = c.euro, r = rng(c.seed + c.season * 7717 + e.round * 101), opp = e.opp ?? yourFixture(c).opp, stage = e.round;
   let won = us > them, pens = null;
-  if (us === them) { won = r() < 0.5 + 0.35 * (teamStr(c) - c.teams[opp].str); pens = won ? 'won on penalties' : 'lost on penalties'; }
+  // (level: the shootout you played - main.js - or, if there wasn't one, a simulated one)
+  if (us === them) { won = pensWon ?? r() < 0.5 + 0.35 * (teamStr(c) - c.teams[opp].str); pens = won ? 'won on penalties' : 'lost on penalties'; }
   e.log.push({ stage, opp, us, them, pens });
   e.alive = e.alive.filter((i) => i !== opp);
   // the other ties (pairs of the rest)
