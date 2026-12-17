@@ -1180,7 +1180,7 @@ const CELEB_FROM = 75;
 function bigLateGoal() {
   const before = cm.us - cm.them, minute = cm.next?.minute ?? cm.minute;
   const late = minute >= CELEB_FROM || (cm.next?.late && cm.half === 2);
-  return late && (before === -1 || before === 0 || !!cm.lastWonder);
+  return !!cm.lastWonder || (late && (before === -1 || before === 0));   // (a wonder goal any time - user: "and wonder goals too")
 }
 function startCeleb(o) {
   const before = cm.us - cm.them;   // (cm.us doesn't have this goal yet)
