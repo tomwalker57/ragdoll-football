@@ -135,7 +135,10 @@ export class AssistedMovement {
     let dirFactor = 1, forwards = true;
     if (heading !== null && stick > 0.01) {
       const along = (moveX * -Math.sin(heading) + moveZ * -Math.cos(heading)) / stick; // +1 = the way you face
-      dirFactor = along >= 0 ? SIDE_SPEED + (1 - SIDE_SPEED) * along : SIDE_SPEED + (BACK_SPEED - SIDE_SPEED) * -along;
+      // (footwork, the career's striker Agility: sideways / backwards closer to forwards - at the top side steps
+      // as quick as running forwards, back steps 0.95)
+      const fw = A.footwork ?? 0, side = SIDE_SPEED + (1 - SIDE_SPEED) * fw, back = BACK_SPEED + (0.95 - BACK_SPEED) * fw;
+      dirFactor = along >= 0 ? side + (1 - side) * along : side + (back - side) * -along;
       forwards = along > 0.7;
     }
 
@@ -143,7 +146,7 @@ export class AssistedMovement {
     // direction (sideways / backpedalling pick up speed too, a little slower)
     const vh = Math.hypot(v.x, v.z);
     const straight = stick > 0.01 && vh > 1.2 && (moveX * v.x + moveZ * v.z) / (stick * vh) > STRAIGHT;
-    if (jog > 0.95 && straight) this.momentum += MOMENTUM_BUILD * A.acceleration * (forwards ? 1 : OFF_DIR_BUILD) * dt;
+    if (jog > 0.95 && straight) this.momentum += MOMENTUM_BUILD * A.acceleration * (forwards ? 1 : OFF_DIR_BUILD + (1 - OFF_DIR_BUILD) * (A.footwork ?? 0)) * dt;
     else if (!straight && vh > 1.5 && stick > 0.5) this.momentum -= (MOMENTUM_TURN_LOSE / A.agility) * dt;
     else this.momentum -= MOMENTUM_LOSE * dt;
     this.momentum = Math.max(0, Math.min(1, this.momentum));

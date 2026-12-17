@@ -738,6 +738,9 @@ function careerAttrs(role) {
   A.kickPower = D.kickPower * (1 + 0.025 * (role === 'att' ? u('att.kick') : 0));
   const pace = 1 + 0.02 * (role === 'att' ? u('att.pace') : 0);
   A.jogSpeed = D.jogSpeed * pace; A.sprintSpeed = D.sprintSpeed * pace; A.acceleration = D.acceleration * pace;
+  // (striker Agility: side / back steps up to forward speed, turns and air rotation +2% a level)
+  const ag = role === 'att' ? u('att.agility') : 0;
+  A.footwork = D.footwork + 0.1 * ag; A.agility = D.agility * (1 + 0.02 * ag); A.airControl = D.airControl * (1 + 0.025 * ag);
   A.keeperDive = 1 + 0.025 * (role === 'gk' ? u('gk.dive') : 0);
   A.keeperRecover = 1 + 0.05 * (role === 'gk' ? u('gk.recover') : 0);   // (get up quicker)
   A.keeperAgility = 1 + 0.035 * (role === 'gk' ? u('gk.agility') : 0);   // (side / back steps)

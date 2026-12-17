@@ -295,6 +295,9 @@ export const UPGRADES = [
   { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+2% a level)' },
   { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+2.5% a level)' },
   { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+2% a level)' },
+  // (user: "can the striker also have agility that makes him move around faster in side steps, back steps and in
+  // the air... he's sooo slow at those")
+  { key: 'att.agility', area: 'STRIKER', name: 'Agility', desc: 'quicker side steps and back steps, and spins / flips in the air' },
   { key: 'mid', area: 'MIDFIELD', name: 'Midfield', desc: 'a better side: more of the chances yours, and easier ones' },
   { key: 'def', area: 'DEFENCE', name: 'Defence', desc: 'a better side: they get fewer chances' },
   { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+2% a level)' },
@@ -304,12 +307,13 @@ export const UPGRADES = [
   { key: 'gk.recover', area: 'KEEPER', name: 'Recovery', desc: 'up off the grass quicker after a dive (+5% a level)' },
   { key: 'gk.agility', area: 'KEEPER', name: 'Agility', desc: 'quicker side steps and back steps in goal (+3.5% a level)' },
 ];
-export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0, recover: 0, agility: 0 }, club: { stadium: 0, fanzone: 0, community: 0 } });
+export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0, agility: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0, recover: 0, agility: 0 }, club: { stadium: 0, fanzone: 0, community: 0 } });
 // (older saves: the newer upgrade slots, and the fans)
 export function fixUpgrades(c) {
   c.up ??= newUpgrades(); c.up.club ??= {}; c.up.gk ??= {};
   for (const k of ['stadium', 'fanzone', 'community']) c.up.club[k] ??= 0;
   for (const k of ['jump', 'dive', 'catch', 'recover', 'agility']) c.up.gk[k] ??= 0;
+  c.up.att ??= {}; for (const k of ['jump', 'kick', 'pace', 'agility']) c.up.att[k] ??= 0;
   c.fans ??= FANS.start;
 }
 export const STADIUM = { money: 0.25, home: 0.03 };   // per stadium level: × money for results / prize, + starting momentum at home
@@ -329,11 +333,11 @@ export function buyUpgrade(c, key) {
 }
 // your club's rating: every level counts, midfield and defence most
 export function teamStr(c) {
-  const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch + (u.gk.recover ?? 0) + (u.gk.agility ?? 0);
+  const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + (u.att.agility ?? 0) + u.gk.jump + u.gk.dive + u.gk.catch + (u.gk.recover ?? 0) + (u.gk.agility ?? 0);
   // (user: "went from losing every game to winning every game after buying some upgrades... the biggest factor
   // should always be the player's skill": was 0.008 / 0.025 a level)
   // (10 levels each: everything maxed = 0.92, a top side - half from the players, half from midfield + defence)
-  return +Math.min(0.95, YOU_STR + 0.47 * (0.5 * player / 80 + 0.5 * (u.mid + u.def) / 20)).toFixed(3);
+  return +Math.min(0.95, YOU_STR + 0.47 * (0.5 * player / 90 + 0.5 * (u.mid + u.def) / 20)).toFixed(3);
 }
 // a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal,
 // all × the fans (fansMoney: 0.7 unhappy .. 1.3 delighted)

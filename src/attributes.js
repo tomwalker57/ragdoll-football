@@ -19,6 +19,7 @@ export const DEFAULT_ATTRIBUTES = {
   sprintSpeed: 5.0,     // m/s top speed after running straight for a while
   acceleration: 1.0,    // how quickly running momentum builds towards a sprint
   agility: 1.0,         // turning speed, and how much momentum survives a turn
+  footwork: 0,          // 0..1: side steps / back steps closer to forward speed (career Agility upgrade)
 
   // Jumping
   jumpPower: 1.0,       // standing jump
