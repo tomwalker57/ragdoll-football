@@ -6,7 +6,7 @@
 // wingers puts another one in, aimed near where you are now.
 import * as THREE from 'three';
 import { BALL_R } from './ball.js';
-import { keeperBody, kitLeg, defenderArm, PLAYER_KIT } from './looks.js';
+import { keeperBody, kitLeg, defenderArm, PLAYER_KIT, bakeMeshes } from './looks.js';
 
 export const SCRAMBLE_TIME = 60;     // s (game time) on the clock
 export const WINGER_WINDUP = 0.55;   // s from the winger starting his run-up to the ball going in
@@ -141,9 +141,10 @@ export class Wingers {
   }
   build(w, kit) {
     const k = { ...PLAYER_KIT, ...kit, number: w.home.number ?? kit.number ?? 7, hair: HAIR[w.i % HAIR.length], skin: SKIN[w.i % SKIN.length] };
-    w.body = keeperBody(k, true);
-    w.legs = [kitLeg(k), kitLeg(k)];
-    w.arms = [defenderArm(k), defenderArm(k)];
+    // (merged into a few meshes each: bakeMeshes)
+    w.body = bakeMeshes(keeperBody(k, true));
+    w.legs = [bakeMeshes(kitLeg(k)), bakeMeshes(kitLeg(k))];
+    w.arms = [bakeMeshes(defenderArm(k)), bakeMeshes(defenderArm(k))];
     for (const m of [w.body, ...w.legs, ...w.arms]) { m.traverse((o) => { o.castShadow = true; }); m.visible = !!this.on; this.scene.add(m); }
   }
   // a new kit (career: your club's colours, or the opposition's) - the meshes are rebuilt

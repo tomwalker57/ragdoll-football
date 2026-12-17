@@ -2,6 +2,7 @@
 // the shoulders, hair, face, kit with a number, socks, boots, hands, gloves)
 // laid over the simple physics shapes. Looks only - the colliders are untouched.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const mat = (color, roughness = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
 
@@ -374,4 +375,63 @@ export function defenderArm(k = DEFENDER_KIT) {
   hand.rotation.z = Math.PI; hand.position.y = 0.3;
   g.add(hand);
   return g;
+}
+// ---- fewer draw calls (user: "a bit laggy when there are quite a few players in") ----
+// A built player is ~80 little meshes (eyes, fingers, studs...): six box players were ~500 draw
+// calls, twice with shadows (+6..17 ms a frame). bakeMeshes merges every rigid piece into one
+// mesh per material: the root and any part that moves on its own (an Object3D kept in some
+// node's userData - a leg's shin - or a glove's wrist) keep their own merged meshes, so poses,
+// replays and Defender.dress (which swaps materials in the same order) still work.
+const matKey = (m) => `${m.type}|${m.color?.getHexString?.() ?? ''}|${m.map?.uuid ?? ''}|${m.transparent}|${m.roughness}|${m.side}|${m.depthWrite}`;
+export function bakeMeshes(root) {
+  root.updateMatrixWorld(true);
+  const pivots = new Set([root]);
+  root.traverse((o) => {
+    if (o.userData?.wrist) pivots.add(o);
+    for (const v of Object.values(o.userData ?? {})) if (v?.isObject3D) pivots.add(v);
+  });
+  for (const P of pivots) {
+    const inv = P.matrixWorld.clone().invert();
+    const groups = new Map(), drop = [];
+    const walk = (o) => {
+      for (const ch of o.children) {
+        if (pivots.has(ch)) continue;   // its own pivot: baked separately
+        if (ch.isMesh && ch.visible && !ch.isSkinnedMesh && !ch.children.length) {
+          const k = matKey(ch.material);
+          if (!groups.has(k)) groups.set(k, { mat: ch.material, list: [] });
+          groups.get(k).list.push(ch);
+          drop.push(ch);
+        } else walk(ch);
+      }
+    };
+    walk(P);
+    for (const { mat, list } of groups.values()) {
+      const geos = list.map((m) => {
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        const M = inv.clone().multiply(m.matrixWorld);
+        g.applyMatrix4(M);
+        if (M.determinant() < 0) {   // (mirrored: put the triangles back the right way round)
+          for (const name of Object.keys(g.attributes)) {
+            const a = g.attributes[name], s = a.itemSize, arr = a.array;
+            for (let t = 0; t < a.count; t += 3) for (let j = 0; j < s; j++) { const i1 = (t + 1) * s + j, i2 = (t + 2) * s + j, x = arr[i1]; arr[i1] = arr[i2]; arr[i2] = x; }
+          }
+        }
+        return g;
+      });
+      const names = ['position', 'normal', 'uv'].filter((n) => geos.every((g) => g.attributes[n]));
+      for (const g of geos) for (const n of Object.keys(g.attributes)) if (!names.includes(n)) g.deleteAttribute(n);
+      const merged = mergeGeometries(geos, false);
+      geos.forEach((g) => g.dispose());
+      if (!merged) { for (const m of list) drop.splice(drop.indexOf(m), 1); continue; }
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = list.some((m) => m.castShadow); mesh.receiveShadow = list.some((m) => m.receiveShadow);
+      mesh.renderOrder = list[0].renderOrder;
+      P.add(mesh);
+    }
+    for (const m of drop) { m.parent?.remove(m); m.geometry.dispose(); }
+    // (and the empty groups left behind - each pivot ends up with only its merged meshes and its pivots)
+    const hasPivot = (o) => { let f = false; o.traverse((x) => { if (x !== o && pivots.has(x)) f = true; }); return f; };
+    for (const ch of [...P.children]) if (!ch.isMesh && !pivots.has(ch) && !hasPivot(ch)) P.remove(ch);
+  }
+  return root;
 }

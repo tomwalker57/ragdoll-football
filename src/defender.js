@@ -20,7 +20,7 @@
 //  - tackles: a slow ball within TACKLE_R of his feet for TACKLE_TIME -> he
 //    pokes it away (and heads an untouched cross away when jumping for it).
 import * as THREE from 'three';
-import { keeperBody, kitLeg, defenderArm, DEFENDER_KIT } from './looks.js';
+import { keeperBody, kitLeg, defenderArm, DEFENDER_KIT, bakeMeshes } from './looks.js';
 
 // (user: "it would be funny if he knocks you over") a world member, so he meets the
 // ball AND your ragdoll - he's kinematic, so running / sliding into you shoves you over.
@@ -135,9 +135,10 @@ export class Defender {
 
     // looks: body (no legs), legs (origin at the hip) and arms - separate
     // objects so a replay records the legs going out to block
-    this.bodyMesh = keeperBody(kit, true);
-    this.legMeshes = [kitLeg(kit), kitLeg(kit)];
-    this.armMeshes = [defenderArm(kit), defenderArm(kit)];
+    // (merged into a few meshes each: bakeMeshes - the same for `fresh` in dress, so the materials line up)
+    this.bodyMesh = bakeMeshes(keeperBody(kit, true));
+    this.legMeshes = [bakeMeshes(kitLeg(kit)), bakeMeshes(kitLeg(kit))];
+    this.armMeshes = [bakeMeshes(defenderArm(kit)), bakeMeshes(defenderArm(kit))];
     for (const m of [this.bodyMesh, ...this.legMeshes, ...this.armMeshes]) { m.traverse((o) => { o.castShadow = true; }); scene.add(m); }
     // (replays: the shins last - children of the legs, their knee bend is recorded as a local turn)
     this.meshes = [this.bodyMesh, ...this.legMeshes, ...this.armMeshes, ...this.legMeshes.map((l) => l.userData.shin)];
@@ -151,12 +152,15 @@ export class Defender {
     const key = JSON.stringify(kit);
     if (key === this.kitKey) return;
     this.kitKey = key; this.dressed = key !== JSON.stringify(this.kit);
-    const fresh = [keeperBody(kit, true), kitLeg(kit), kitLeg(kit), defenderArm(kit), defenderArm(kit)];
+    const fresh = [keeperBody(kit, true), kitLeg(kit), kitLeg(kit), defenderArm(kit), defenderArm(kit)].map(bakeMeshes);
+    // (the baked meshes are swapped for the new kit's; the objects - and a leg's shin - stay)
+    const swap = (o, n) => {
+      for (const c of [...o.children]) if (c.isMesh) { o.remove(c); c.geometry.dispose(); }
+      for (const c of [...n.children]) if (c.isMesh) { c.castShadow = true; o.add(c); }
+    };
     [this.bodyMesh, ...this.legMeshes, ...this.armMeshes].forEach((old, i) => {
-      const a = [], b = [];
-      old.traverse((o) => { if (o.isMesh) a.push(o); });
-      fresh[i].traverse((o) => { if (o.isMesh) b.push(o); });
-      if (a.length === b.length) a.forEach((m, k) => { m.material = b[k].material; });
+      swap(old, fresh[i]);
+      if (old.userData.shin && fresh[i].userData.shin) swap(old.userData.shin, fresh[i].userData.shin);
     });
   }
 
