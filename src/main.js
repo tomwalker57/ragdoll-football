@@ -744,7 +744,9 @@ function careerAttrs(role) {
   A.keeperDive = 1 + 0.025 * (role === 'gk' ? u('gk.dive') : 0);
   A.keeperRecover = 1 + 0.05 * (role === 'gk' ? u('gk.recover') : 0);   // (get up quicker)
   A.keeperAgility = 1 + 0.035 * (role === 'gk' ? u('gk.agility') : 0);   // (side / back steps)
-  keeperBox.catchK = 1 + 0.06 * (role === 'gk' ? u('gk.catch') : 0);
+  // (user: "catching is slightly too easy… with no upgrades it should be a bit harder, then easier as you get better"):
+  // in career the catch window starts at 0.75 of the usual and Handling adds 0.07 a level (1.45 maxed)
+  keeperBox.catchK = role === 'gk' ? 0.75 + 0.07 * u('gk.catch') : 1;
   careerAttrsOn = !!role;
 }
 function startCareerMatch() {

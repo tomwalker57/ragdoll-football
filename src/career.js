@@ -302,7 +302,7 @@ export const UPGRADES = [
   { key: 'def', area: 'DEFENCE', name: 'Defence', desc: 'a better side: they get fewer chances' },
   { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+2% a level)' },
   { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+2.5% a level)' },
-  { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+6% a level)' },
+  { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (from 75% of the usual to 145%)' },
   // (user: "if you want a similar one for keeper you could upgrade how fast he gets up"; side steps faster)
   { key: 'gk.recover', area: 'KEEPER', name: 'Recovery', desc: 'up off the grass quicker after a dive (+5% a level)' },
   { key: 'gk.agility', area: 'KEEPER', name: 'Agility', desc: 'quicker side steps and back steps in goal (+3.5% a level)' },
