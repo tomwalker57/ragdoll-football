@@ -160,6 +160,8 @@ export function playerParts(k = PLAYER_KIT) {
   // (looks pass 2, user: "more realistic": no gaps at the joints, muscle shape,
   // real hands and face, slimmer shorts, a knit on the kit)
   const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.75), trim = fabric(k.trim, 0.7), shorts = fabric(k.shorts, 0.8), socks = fabric(k.socks, 0.85);
+  // (a second colour, user: "claret and blue Villa or West Ham would feel better": k.sleeves, the shirt's by default)
+  const sleeves = k.sleeves != null && k.sleeves !== k.shirt ? fabric(k.sleeves, 0.75) : shirt;
   const P = {};
 
   // pelvis (box 0.28 x 0.18 x 0.2; hips at y +0.0, thighs hang from x +-0.1): shorts
@@ -184,7 +186,7 @@ export function playerParts(k = PLAYER_KIT) {
   for (const s of [-1, 1]) {
     const trap = mesh(new THREE.CapsuleGeometry(0.05, 0.13, 6, 12), shirt, s * 0.11, 0.215, 0.005);
     trap.rotation.z = s * (Math.PI / 2 - 0.32); trap.scale.set(1, 1, 0.85); P.torso.add(trap);
-    const sh = mesh(new THREE.SphereGeometry(0.068, 16, 12), shirt, s * 0.215, 0.16, 0);
+    const sh = mesh(new THREE.SphereGeometry(0.068, 16, 12), sleeves, s * 0.215, 0.16, 0);
     sh.scale.set(0.9, 0.95, 0.9); P.torso.add(sh);
   }
   const collar = mesh(new THREE.TorusGeometry(0.058, 0.012, 8, 22), trim, 0, 0.27, 0);
@@ -217,9 +219,9 @@ export function playerParts(k = PLAYER_KIT) {
     // upper arm (shoulder +0.12, elbow -0.14): deltoid in the sleeve, biceps, elbow
     const ua = new THREE.Group();
     // (a keeper's kit, k.glove: long sleeves and gloves)
-    ua.add(mesh(limb(0.034, 0.046, -0.15, 0.1, 0.006, 0.55), k.glove ? shirt : skin));
-    ua.add(mesh(limb(0.055, 0.062, -0.01, 0.15), shirt));
-    const delt = mesh(new THREE.SphereGeometry(0.062, 14, 12), shirt, 0, 0.1, 0);
+    ua.add(mesh(limb(0.034, 0.046, -0.15, 0.1, 0.006, 0.55), k.glove ? sleeves : skin));
+    ua.add(mesh(limb(0.055, 0.062, -0.01, 0.15), sleeves));
+    const delt = mesh(new THREE.SphereGeometry(0.062, 14, 12), sleeves, 0, 0.1, 0);
     delt.scale.set(1, 1.1, 1); ua.add(delt);
     ua.add(mesh(new THREE.SphereGeometry(0.034, 12, 10), skin, 0, -0.14, 0));   // elbow
     const cuff = mesh(new THREE.TorusGeometry(0.056, 0.007, 6, 16), trim, 0, 0.0, 0); cuff.rotation.x = Math.PI / 2;
@@ -292,6 +294,7 @@ export function kitLeg(k = KEEPER_KIT) {
 // noLegs: the defender's legs are separate objects (they splay out to block)
 export function keeperBody(k = KEEPER_KIT, noLegs = false) {
   const skin = skinMat(k.skin), shirt = fabric(k.shirt, 0.7), shorts = fabric(k.shorts, 0.8), trim = fabric(k.trim, 0.7);
+  const sleeves = k.sleeves != null && k.sleeves !== k.shirt ? fabric(k.sleeves, 0.7) : shirt;
   const g = new THREE.Group();
   // legs: a slight ready stance, feet apart
   for (const s of noLegs ? [] : [-1, 1]) {
@@ -308,7 +311,7 @@ export function keeperBody(k = KEEPER_KIT, noLegs = false) {
   for (const s of [-1, 1]) {
     const trap = mesh(new THREE.CapsuleGeometry(0.055, 0.14, 6, 12), shirt, s * 0.12, 0.565, 0);
     trap.rotation.z = s * (Math.PI / 2 - 0.32); trap.scale.set(1, 1, 0.85); g.add(trap);
-    g.add(mesh(new THREE.SphereGeometry(0.072, 16, 12), shirt, s * 0.225, 0.5, 0));
+    g.add(mesh(new THREE.SphereGeometry(0.072, 16, 12), sleeves, s * 0.225, 0.5, 0));
   }
   const collar = mesh(new THREE.TorusGeometry(0.06, 0.014, 8, 20), trim, 0, 0.62, 0);
   collar.rotation.x = Math.PI / 2;
@@ -364,7 +367,7 @@ export const DEFENDER_KIT = { shirt: 0xb3262e, trim: 0xffffff, shorts: 0xffffff,
 // Arm group like keeperArm (origin = the capsule's centre, shoulder at -0.33,
 // hand at +0.31) but a short sleeve, bare forearm and a hand
 export function defenderArm(k = DEFENDER_KIT) {
-  const shirt = fabric(k.shirt, 0.7), skin = skinMat(k.skin);
+  const shirt = fabric(k.sleeves ?? k.shirt, 0.7), skin = skinMat(k.skin);   // (all sleeve: the second colour)
   const g = new THREE.Group();
   g.add(mesh(new THREE.SphereGeometry(0.066, 16, 12), shirt, 0, -0.33, 0));
   g.add(mesh(limb(0.066, 0.058, -0.32, -0.12), shirt));                     // sleeve

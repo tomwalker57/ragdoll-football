@@ -695,8 +695,30 @@ function endScramble() {
 // out till it's dead, or crosses coming back in until the time's up), theirs put you in goal
 // (keeper-level shots / crosses, keepersandbox.js). Between them a card (the level panel):
 // the minute, the score, the momentum, what's next - X plays it.
-const teamKit = () => ({ ...PLAYER_KIT, ...KITS[career?.teams[0].kit ?? 0] });
-let careerNew = { name: 0, kit: 0, row: 0 }, careerResetArm = false, careerShown = '', careerSel = 0;
+// your colours: your own (teams[0].custom, the kit maker) or the preset you picked
+const myColours = () => career?.teams[0].custom ?? KITS[career?.teams[0].kit ?? 0];
+const teamKit = () => ({ ...PLAYER_KIT, ...myColours() });
+// ---- the kit maker (user: "let teams have secondary colours... we could also customise our own one more") ----
+const KIT_COLOURS = [['white', 0xf2f2f2], ['black', 0x1d1d1d], ['grey', 0x9aa0a6], ['red', 0xd71920], ['dark red', 0x9e1b22], ['claret', 0x7a1f3d],
+  ['pink', 0xf28cb8], ['orange', 0xff7a1a], ['amber', 0xfdb913], ['yellow', 0xf5d21f], ['lime', 0x9ad43a], ['green', 0x1f9a4a], ['dark green', 0x0f5a30],
+  ['teal', 0x1a9c9c], ['sky blue', 0x7cc4ef], ['royal blue', 0x1f4fb4], ['navy', 0x1d2f6b], ['purple', 0x6a3bb5]];
+const KIT_PARTS = [['shirt', 'Shirt'], ['sleeves', 'Sleeves'], ['shorts', 'Shorts'], ['socks', 'Socks'], ['trim', 'Collar and trim']];
+const presetColours = (i) => { const k = KITS[i]; return { shirt: k.shirt, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; };
+// (←→ steps round the palette, from the nearest colour to the one it has now)
+function stepColour(v, d) {
+  const rgb = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255], a = rgb(v);
+  let best = 0, bd = 1e9;
+  KIT_COLOURS.forEach(([, c], i) => { const b = rgb(c), dd = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2; if (dd < bd) { bd = dd; best = i; } });
+  const n = KIT_COLOURS.length;
+  return KIT_COLOURS[bd > 0 ? best : (best + d + n) % n][1];   // (not one of ours: first press = the nearest)
+}
+const colourName = (v) => KIT_COLOURS.find(([, c]) => c === v)?.[0] ?? colourName(stepColour(v, 1));   // (a ready-made kit's own shade: the nearest one's name)
+const swatch = (v) => `<span class="sw" style="background:#${v.toString(16).padStart(6, '0')}"></span>`;
+const kitSwatches = (k) => KIT_PARTS.map(([p]) => swatch(k[p] ?? k.shirt)).join('');
+// rows of the kit maker (sel = which part is picked, -1 = none)
+const kitRowsHtml = (k, sel) => KIT_PARTS.map(([p, label], i) => `<div class="opt kitrow${sel === i ? ' sel' : ''}">${label} <b>◂ ${swatch(k[p] ?? k.shirt)} ${colourName(k[p] ?? k.shirt)} ▸</b></div>`).join('');
+let careerKitEd = null;   // the club page's kit maker: { col, row } (row KIT_PARTS.length = save)
+let careerNew = { name: 0, kit: 0, row: 0, col: null }, careerResetArm = false, careerShown = '', careerSel = 0;
 // (user: "upgrades... slowly make your striker better"): the club's upgrades on the player -
 // role 'att' up front, 'gk' in goal, null = the standard player (outside career)
 let careerAttrsOn = false, careerTrigLock = false;
@@ -746,7 +768,7 @@ function careerGround() {
     const t = career.teams[cm.opp], k = t.colours ?? KITS[t.kit ?? 0];
     return { name: t.name, shirt: k.shirt, trim: k.trim, level: Math.max(1, Math.min(5, Math.round((t.str - 0.3) / 0.13))) };
   }
-  const k = KITS[career.teams[0].kit];
+  const k = myColours();
   return { name: career.teams[0].name, shirt: k.shirt, trim: k.trim, level: upLevel(career, 'club.stadium') };
 }
 const MENU_PAGES_CAREER = ['menu'];
@@ -781,12 +803,12 @@ function careerContinue() {
 // the opposition's kit (never the same as yours)
 // (the nickname clubs carry their own colours, their change kit if it clashes with yours)
 const oppKit = () => {
-  const t = career.teams[cm.opp], mine = KITS[career.teams[0].kit];
+  const t = career.teams[cm.opp], mine = myColours();
   if (!t.colours) { const k = t.kit ?? 0; return { ...PLAYER_KIT, ...KITS[k === career.teams[0].kit ? (k + 1) % KITS.length : k] }; }
   return { ...PLAYER_KIT, ...(kitClash(t.colours, mine) ? t.away : t.colours) };
 };
 // their real (AI) defenders in their colours too
-const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
+const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
 // "Test FC 7/4 · draw 12/5 · London Red 6/4"
 const oddsText = (f = cm) => { const o = matchOdds(career, f); return `${career.teams[0].name} ${fracOdds(o.win)} · draw ${fracOdds(o.draw)} · ${career.teams[f.opp].name} ${fracOdds(o.lose)}`; };
 // your score as it stands (a goal in the chance being played counts at once)
@@ -1284,14 +1306,33 @@ function careerHubInput(P) {
     if (P.confirm) closeRename(true); else if (P.ballFeet || P.reset) closeRename(false);
     return;
   }
+  // the club page's kit maker: ↑↓ a part, ←→ its colour (worn as you go), X save, ○ put it back
+  if (career && careerKitEd) {
+    const e = careerKitEd, n = KIT_PARTS.length + 1;
+    if (P.reset || P.ballFeet) { careerKitEd = null; wearKit(teamKit()); careerShown = ''; return; }
+    if (P.dUp || P.dDown) { e.row = (e.row + (P.dDown ? 1 : n - 1)) % n; careerShown = ''; sound.blip?.(); return; }
+    if ((P.dLeft || P.dRight) && e.row < KIT_PARTS.length) {
+      const p = KIT_PARTS[e.row][0]; e.col[p] = stepColour(e.col[p] ?? e.col.shirt, P.dRight ? 1 : -1);
+      wearKit({ ...PLAYER_KIT, ...e.col }); careerShown = ''; return;
+    }
+    if (P.confirm) {
+      career.teams[0].custom = { ...e.col }; saveCareer(career); careerKitEd = null; wearKit(teamKit()); careerShown = '';
+      sound.select(); showToast('NEW KIT', 'your players wear it from the next match'); return;
+    }
+    return;
+  }
   if (P.reset || P.ballFeet) { gameMode = 'menu'; menuSel = MENU.indexOf('career'); return; }
   if (!career) {
-    const c = careerNew;
-    if (P.dUp || P.dDown) c.row = (c.row + (P.dDown ? 1 : 2)) % 3;
+    // rows: 0 name, 1 kit (a ready-made one), 2.. its colours one by one, then start
+    const c = careerNew, nRows = 3 + KIT_PARTS.length, start = nRows - 1;
+    c.col ??= presetColours(c.kit);
+    if (P.dUp || P.dDown) c.row = (c.row + (P.dDown ? 1 : nRows - 1)) % nRows;
     if (P.dLeft || P.dRight) {
       const k = P.dRight ? 1 : -1;
       if (c.row === 0) { c.custom = ''; c.name = (c.name + k + CLUB_NAMES.length) % CLUB_NAMES.length; }
-      if (c.row === 1) c.kit = (c.kit + k + KITS.length) % KITS.length;
+      if (c.row === 1) { c.kit = (c.kit + k + KITS.length) % KITS.length; c.col = presetColours(c.kit); }
+      if (c.row >= 2 && c.row < start) { const p = KIT_PARTS[c.row - 2][0]; c.col[p] = stepColour(c.col[p], k); }
+      wearKit({ ...PLAYER_KIT, ...c.col });
     }
     // (user: "you should be able to free text your team name"): X on the name row = type it
     if ((P.confirm || P.cross) && c.row === 0) {
@@ -1300,8 +1341,12 @@ function careerHubInput(P) {
         onSave: (n) => { c.custom = n.slice(0, 28); careerShown = ''; } });
       return;
     }
+    if ((P.confirm || P.cross) && c.row !== start) { c.row = start; careerShown = ''; return; }   // (X on a kit row: on to start)
     if (P.confirm || P.cross) {
-      career = newCareer(clubName(), c.kit); saveCareer(career); careerShown = '';
+      career = newCareer(clubName(), c.kit);
+      const pre = presetColours(c.kit);
+      if (KIT_PARTS.some(([p]) => c.col[p] !== pre[p])) career.teams[0].custom = { ...c.col };   // (changed: your own)
+      saveCareer(career); careerShown = '';
       wearKit(teamKit());
       sound.select();
     }
@@ -1313,7 +1358,9 @@ function careerHubInput(P) {
     return;
   }
   // rows: 0 play / next season, 1.. the upgrades
-  if (P.dUp || P.dDown) { careerSel = (careerSel + (P.dDown ? 1 : UPGRADES.length)) % (UPGRADES.length + 1); careerResetArm = false; sound.blip?.(); return; }
+  if (P.dUp || P.dDown) { careerSel = (careerSel + (P.dDown ? 1 : UPGRADES.length + 1)) % (UPGRADES.length + 2); careerResetArm = false; sound.blip?.(); return; }
+  // (the last row: your kit - X opens the kit maker)
+  if (P.confirm && careerSel === UPGRADES.length + 1) { careerKitEd = { col: { ...presetColours(0), ...myColours() }, row: 0 }; careerKitEd.col.sleeves ??= careerKitEd.col.shirt; careerShown = ''; sound.select(); return; }
   // (user: "make the go to next game button more obvious, I couldn't find what I was doing"):
   // □ plays the next match from anywhere on the page; X plays on the top row, buys on the others
   if (P.confirm || P.cross) {
@@ -1334,13 +1381,16 @@ function drawCareerHub() {
   careerEl.classList.toggle('off', !on);
   document.body.classList.toggle('careerhub', on);
   if (!on) return;
-  const key = JSON.stringify([careerNew, career?.round, career?.season, !!career, careerSel, career?.money, career?.up, career?.fans]);
+  const key = JSON.stringify([careerNew, career?.round, career?.season, !!career, careerSel, career?.money, career?.up, career?.fans, careerKitEd, career?.teams[0].custom]);
   if (key === careerShown) return;
   careerShown = key;
   if (!career) {
     const c = careerNew, row = (i, label, val) => `<div class="opt${c.row === i ? ' sel' : ''}">${label} <b>${i < 2 ? '◂ ' : ''}${val}${i < 2 ? ' ▸' : ''}</b></div>`;
-    careerEl.innerHTML = `<h1>CAREER <small>make your club</small></h1>${row(0, 'Club name <small>(X = type your own)</small>', esc(clubName()))}${row(1, 'Kit', esc(KITS[c.kit].name))}${row(2, 'Start the season', '')}`
-      + `<div class="k">↑↓ pick · ←→ change · X type the name / start · ○ back</div><div class="small">a league of 20 clubs, home and away - you start as one of the weaker sides. Win money, spend it on upgrades. Each match is a run of chances - yours up front, theirs with you in goal. Take them and the momentum swings your way.</div>`;
+    c.col ??= presetColours(c.kit);
+    const start = 2 + KIT_PARTS.length;
+    careerEl.innerHTML = `<h1>CAREER <small>make your club</small></h1>${row(0, 'Club name <small>(X = type your own)</small>', esc(clubName()))}${row(1, 'Kit <small>(a ready-made one - then change any colour below)</small>', esc(KITS[c.kit].name))}`
+      + `<div class="kitmaker">${kitRowsHtml(c.col, c.row - 2)}</div>${row(start, 'Start the season', '')}`
+      + `<div class="k">↑↓ pick · ←→ change (he wears it as you go) · X type the name / start · ○ back</div><div class="small">a league of 20 clubs, home and away - you start as one of the weaker sides. Win money, spend it on upgrades. Each match is a run of chances - yours up front, theirs with you in goal. Take them and the momentum swings your way.</div>`;
     return;
   }
   const st = standings(career), f = yourFixture(career), over = seasonOver(career);
@@ -1376,10 +1426,13 @@ function drawCareerHub() {
     const pips = '●'.repeat(lvl) + '○'.repeat(UP_MAX - lvl);
     return `${head}<div class="up${careerSel === i + 1 ? ' sel' : ''}${!max && career.money < cost ? ' dear' : ''}"><span>${u.name} <i>${pips}</i></span><b>${max ? 'MAX' : `£${cost}m`}</b>${careerSel === i + 1 ? `<div class="small">${esc(u.desc)}</div>` : ''}</div>`;
   }).join('');
+  const kitSel = careerSel === UPGRADES.length + 1;
+  const kitHtml = `<h3>YOUR KIT</h3><div class="up${kitSel ? ' sel' : ''}"><span>Change your colours ${kitSwatches({ ...presetColours(0), ...myColours() })}</span><b>X</b>${kitSel ? '<div class="small">shirt, sleeves, shorts, socks and trim - free</div>' : ''}</div>`;
+  const kitEdHtml = careerKitEd && `<h3>YOUR KIT <small>↑↓ a part · ←→ its colour · X save · ○ cancel</small></h3><div class="kitmaker">${kitRowsHtml(careerKitEd.col, careerKitEd.row)}</div><div class="opt${careerKitEd.row === KIT_PARTS.length ? ' sel' : ''}">Save the kit</div>`;
   const fans = Math.round(career.fans ?? FANS.start);
   const fansHtml = `<div class="fans" title="fan happiness: wins, goals and celebrations lift it, defeats drop it - happier fans pay more"><span>FANS</span><div class="bar"><i style="width:${fans}%"></i></div><b>${fans}%</b><small>match money ×${fansMoney(fans).toFixed(2)}</small></div>`;
   careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${clubStars(starsNow(0))} · £${career.money ?? 0}m</small></h1>${fansHtml}${next}`
-    + `<div class="cols"><div class="left"><h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${lastHtml}${hist}</div>`
+    + `<div class="cols"><div class="left">${kitEdHtml || `<h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${kitHtml}${lastHtml}${hist}`}</div>`
     + `<div class="right"><table><tr><th>#</th><th class="n">club</th><th title="how good they are right now - their strength and their results">rating</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th><th class="form">form</th></tr>${rows}</table></div></div>`
     + `<div class="k">□ ${over ? 'next season' : 'play the next match'} · ↑↓ pick an upgrade · X buy · △ new career (twice) · ○ back</div>`;
   careerEl.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });

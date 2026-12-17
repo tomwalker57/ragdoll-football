@@ -22,7 +22,9 @@ export const KITS = [
   { name: 'Purple', shirt: 0x6a3bb5, shorts: 0xffffff, socks: 0x6a3bb5, trim: 0xffd23a },
   { name: 'Orange', shirt: 0xff7a1a, shorts: 0x1d1d1d, socks: 0xff7a1a, trim: 0x1d1d1d },
   { name: 'Navy', shirt: 0x1d2f6b, shorts: 0xffffff, socks: 0x1d2f6b, trim: 0xffffff },
-  { name: 'Claret and blue', shirt: 0x7a1f3d, shorts: 0xffffff, socks: 0x6fb8ff, trim: 0x6fb8ff },
+  { name: 'Claret and blue', shirt: 0x7a1f3d, sleeves: 0x6fb8ff, shorts: 0xffffff, socks: 0x6fb8ff, trim: 0x6fb8ff },
+  { name: 'Red, white sleeves', shirt: 0xd71920, sleeves: 0xf2f2f2, shorts: 0xf2f2f2, socks: 0xd71920, trim: 0xf2f2f2 },
+  { name: 'Blue, white sleeves', shirt: 0x1f4fb4, sleeves: 0xf2f2f2, shorts: 0xf2f2f2, socks: 0x1f4fb4, trim: 0xf2f2f2 },
 ];
 // (user: "bump up to a league of 20 now with all the premier league teams"): you + 19 of the 20
 // below (the lowest-rated misses out - you've taken his place), home and away = 38 matchdays
@@ -31,16 +33,17 @@ export const LEAGUE_SIZE = 20;
 // the opposition (user: "fake names of the real English teams... London Red for Arsenal... make
 // their kits colours that and their ability match"): place-style nicknames and kit colours only
 // - no crests, sponsors or real players. str 0..1 = how good; away = their change kit (a clash)
-const K = (shirt, shorts, socks, trim) => ({ shirt, shorts, socks, trim });
+// (sleeves: a second colour - user: "claret and blue Villa or West Ham would feel better")
+const K = (shirt, shorts, socks, trim, sleeves = shirt) => ({ shirt, shorts, socks, trim, sleeves });
 // (the 2025-26 top flight; str = how good they really are - user: "an inbuilt quality so you know
 // certain teams will be a harder game... more likely to challenge you for the league title")
 export const CLUBS = [
   { name: 'Merseyside Red', str: 0.93, kit: K(0xc8102e, 0xc8102e, 0xc8102e, 0xf6eb61), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xc8102e) },
-  { name: 'London Red', str: 0.93, kit: K(0xdb0007, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'London Red', str: 0.93, kit: K(0xdb0007, 0xffffff, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
   { name: 'Manchester Blue', str: 0.91, kit: K(0x6cabdd, 0xffffff, 0x6cabdd, 0x1c2c5b), away: K(0x1c2c5b, 0x1c2c5b, 0x1c2c5b, 0x6cabdd) },
   { name: 'London Blue', str: 0.86, kit: K(0x034694, 0x034694, 0xffffff, 0xffffff), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x034694) },
   { name: 'Tyneside Stripes', str: 0.8, kit: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x6fb8ff, 0xffffff, 0x6fb8ff, 0x1d1d1d) },
-  { name: 'Birmingham Claret and Blue', str: 0.78, kit: K(0x670e36, 0xffffff, 0x95bfe5, 0x95bfe5), away: K(0xf2f2f2, 0x670e36, 0xf2f2f2, 0x670e36) },
+  { name: 'Birmingham Claret and Blue', str: 0.78, kit: K(0x670e36, 0xffffff, 0x95bfe5, 0x95bfe5, 0x95bfe5), away: K(0xf2f2f2, 0x670e36, 0xf2f2f2, 0x670e36) },
   { name: 'Manchester Red', str: 0.74, kit: K(0xda291c, 0xffffff, 0x1d1d1d, 0x1d1d1d), away: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xda291c) },
   { name: 'North London Whites', str: 0.73, kit: K(0xf2f2f2, 0x132257, 0xf2f2f2, 0x132257), away: K(0x132257, 0x132257, 0x132257, 0xf2f2f2) },
   { name: 'South Coast Seagulls', str: 0.7, kit: K(0x0057b8, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
@@ -50,11 +53,11 @@ export const CLUBS = [
   { name: 'West London Bees', str: 0.62, kit: K(0xe30613, 0x1d1d1d, 0x1d1d1d, 0xffffff), away: K(0x1d2f6b, 0x1d2f6b, 0x1d2f6b, 0xffffff) },
   { name: 'West London Whites', str: 0.6, kit: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0xcc0000), away: K(0xcc0000, 0x1d1d1d, 0xcc0000, 0xf2f2f2) },
   { name: 'Merseyside Blue', str: 0.57, kit: K(0x003399, 0xffffff, 0xffffff, 0xffffff), away: K(0xf5d21f, 0x003399, 0xf5d21f, 0x003399) },
-  { name: 'East London Claret', str: 0.56, kit: K(0x7a263a, 0xffffff, 0xffffff, 0x1bb1e7), away: K(0xf2f2f2, 0x1bb1e7, 0xf2f2f2, 0x7a263a) },
+  { name: 'East London Claret', str: 0.56, kit: K(0x7a263a, 0xffffff, 0xffffff, 0x1bb1e7, 0x1bb1e7), away: K(0xf2f2f2, 0x1bb1e7, 0xf2f2f2, 0x7a263a) },
   { name: 'Wolverhampton Gold', str: 0.5, kit: K(0xfdb913, 0x231f20, 0xfdb913, 0x231f20), away: K(0x231f20, 0x231f20, 0x231f20, 0xfdb913) },
   { name: 'Yorkshire Whites', str: 0.48, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x1d428a), away: K(0x1d428a, 0x1d428a, 0x1d428a, 0xffcd00) },
   { name: 'Wearside Stripes', str: 0.45, kit: K(0xeb172b, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xeb172b) },
-  { name: 'Lancashire Claret', str: 0.4, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
+  { name: 'Lancashire Claret', str: 0.4, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
 ];
 // everyone but the lowest-rated (you're in his place), strongest first
 function pickClubs(r, avoid = '') {
@@ -81,6 +84,8 @@ export function loadCareer() {
   }
   if (c && c.v === 2) { c.v = 3; c.money ??= START_MONEY; c.up ??= newUpgrades(); }
   if (c) { c.money ??= START_MONEY; fixUpgrades(c); }
+  // (the clubs' colours as they are now - older saves have no sleeves)
+  if (c) for (const t of c.teams) { const k = !t.you && CLUBS.find((x) => x.name === t.name); if (k) { t.colours = k.kit; t.away = k.away; } }
   return c;
 }
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
