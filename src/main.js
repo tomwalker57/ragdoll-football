@@ -273,7 +273,7 @@ delete progress.run; delete progress.bestRun;   // (the old first-time star runs
 const saveProgress = () => { try { localStorage.setItem(LEVELS_KEY, JSON.stringify(progress)); } catch { /* private mode */ } };
 const totalStars = () => progress.stars.reduce((a, b) => a + b, 0);
 let gameMode = 'menu';     // 'menu' | 'levelsel' | 'levels' | 'sudden' | 'practice' | 'scramble' | ...
-const MENU = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'career', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
+const MENU = ['warmup', 'levels', 'career', 'sudden', 'practice', 'scramble', 'replays', 'records', 'settings'];   // (same order as #menu in index.html)
 const inLevels = () => gameMode === 'levels' || gameMode === 'sudden';
 const PLAY_MODES = ['warmup', 'levels', 'sudden', 'practice', 'scramble', 'keeper', 'career'];
 const MENU_PAGES = ['menu', 'levelsel', 'settings', 'howto', 'records', 'achievements', 'replays', 'careerhub'];   // (over a game: it's paused)
@@ -812,6 +812,19 @@ function startCareerBall(ch) {
   gameMode = 'career';
   levelResult = null; applyDifficulty(); ball.mesh.visible = true;
   wearKit(teamKit());
+  const { sit, r } = pickCareerSit(ch);
+  deliveries.custom = sit;
+  cm.ball = { dead: 0, still: 0, end: -1, inside: false, desc: sit.desc, win: CAREER_WINDOW[ch.diff] * (ch.kind === 'counter' ? 1.3 : 1), closing: null };
+  crossIn(LEVEL_READY + 0.6);
+  keeper.setLevel(1 + ch.diff);
+  dressDefenders();
+  defender.setup(sit.defender ?? null, ch.diff);
+  const how = placeAttackMen(sit, r, ch);
+  if (!simulating) showToast(ch.kind === 'counter' ? 'COUNTER-ATTACK' : 'YOUR CHANCE', `${sit.desc} · xG ${ch.xg.toFixed(2)}` + (how ? ` · ${how}` : ''), 1800, true);
+}
+// the ball for one of your chances - picked once (the card shows its xG before you play it)
+function pickCareerSit(ch) {
+  if (ch.sit) return { sit: ch.sit, r: ch.r };
   const r = rng(ch.seed ?? (Math.random() * 1e9) >>> 0);
   const [lo, hi] = CAREER_LEVELS[ch.diff];
   const pool = SITUATIONS.filter((s, i) => !s.keeper && i >= lo && i < hi);
@@ -827,15 +840,18 @@ function startCareerBall(ch) {
     deliveries.preview();
     if (!pathGoesIn(deliveries.path)) break;
   }
-  deliveries.clear(); deliveries.attempt = null;
-  deliveries.custom = sit;
-  cm.ball = { dead: 0, still: 0, end: -1, inside: false, desc: sit.desc, win: CAREER_WINDOW[ch.diff] * (ch.kind === 'counter' ? 1.3 : 1), closing: null };
-  crossIn(LEVEL_READY + 0.6);
-  keeper.setLevel(1 + ch.diff);
-  dressDefenders();
-  defender.setup(sit.defender ?? null, ch.diff);
-  const how = placeAttackMen(sit, r, ch);
-  if (!simulating) showToast(ch.kind === 'counter' ? 'COUNTER-ATTACK' : 'YOUR CHANCE', sit.desc + (how ? ` · ${how}` : ''), 1800, true);
+  deliveries.clear(); deliveries.attempt = null; deliveries.custom = null;
+  ch.sit = sit; ch.r = r; ch.xg = sitXg(sit);
+  return { sit, r };
+}
+// the xG of a delivery taken first time where it arrives: header above 1.3 m, a volley off the grass,
+// else a foot shot; a defender in it costs about what one in the way does (chanceXg's own terms)
+function sitXg(sit) {
+  const T = sit.target, y = T.y ?? 0;
+  const t = { part: y > 1.3 ? 'head' : 'foot', air: !sit.ground && y > 0.3, feetY: 0 };
+  let x = chanceXg(T, t);
+  if (sit.defender) { const lg = Math.log(x / (1 - x)) + XG.block * 0.6; x = Math.max(XG.min, 1 / (1 + Math.exp(-lg))); }
+  return x;
 }
 // (user: "feel a bit unrealistic with no defenders... the odd defender or other attacker around
 // mostly for visuals... the defender behind you running back... as if you've been played
@@ -1086,7 +1102,7 @@ function careerCard() {
     title = `${n.minute}' · ${n.side === 'us' ? 'YOUR CHANCE' : 'THEIR CHANCE'}`;
     const DIFF = ['easy', 'tricky', 'hard'];
     const what = n.side === 'us'
-      ? (n.kind === 'scramble' ? `a goalmouth scramble - ${n.time} s, one goal ends it${n.late ? ' (before the whistle)' : ''}` : 'a ball in - head it, volley it, shoot - play it out') + ` · ${DIFF[n.diff]}`
+      ? (n.kind === 'scramble' ? `a goalmouth scramble - ${n.time} s, one goal ends it${n.late ? ' (before the whistle)' : ''}` : `${pickCareerSit(n).sit.desc} - play it out · xG ${n.xg.toFixed(2)}`) + ` · ${DIFF[n.diff]}`
       : (n.kind === 'cross' ? `a cross, ${n.cross === 'Header' ? 'headed' : 'volleyed'} at goal - claim it or save it` : 'a shot at you - you\'re in goal') + ` · xGOT about ${((n.band[0] + n.band[1]) / 2).toFixed(2)}${n.shots > 1 ? ' · two shots before the whistle' : ''}`;
     sub = `${score} · ${what}`;
   }
@@ -2208,6 +2224,10 @@ const menuEl = document.getElementById('menu'), menuLevelEl = document.getElemen
 // ← → on the PRACTICE row picks OUTFIELD / IN GOAL (in goal once the keeper levels are open)
 let practiceInGoal = false;
 const practiceOpen = () => import.meta.env.DEV || progress.unlocked >= KEEPER_FIRST;
+// (user: "career mode should only get unlocked once you get to the keeper levels" - a career already
+// under way stays open)
+const careerOpen = () => practiceOpen() || !!career;
+const menuCareerEl = document.getElementById('menuCareer'), menuCareerOpt = document.querySelector('#menu .opt[data-opt="2"]');
 const menuPracticeEl = document.getElementById('menuPractice');
 const menuOpts = [...menuEl.querySelectorAll('.opt')];
 const levelEl = document.getElementById('level');
@@ -2390,6 +2410,9 @@ function drawHud(s, dt) {
   for (const o of menuOpts) o.classList.toggle('sel', +o.dataset.opt === menuSel);
   setText(menuPracticeEl, !practiceOpen() ? `endless random balls · ↓ ball at your feet · in goal from level ${KEEPER_FIRST}`
     : practiceInGoal ? '◂ IN GOAL ▸ shots at you · ↑ kind of shot · ↓ shots off' : '◂ OUTFIELD ▸ endless random balls · ↓ ball at your feet · ← → in goal');
+  menuCareerOpt.classList.toggle('locked', !careerOpen());
+  setText(menuCareerEl, careerOpen() ? 'your club through a 20-team league - matches are runs of chances, up front and in goal; earn money for upgrades'
+    : `🔒 unlocks at level ${KEEPER_FIRST} (the keeper levels) - you play up front AND in goal`);
   setText(menuLevelEl, progress.allDone ? `all ${SITUATIONS.length} done · level ${progress.level}` : `level ${progress.level} of ${SITUATIONS.length}`);
   // levels: how the attempt went, and what next
   const lr = gameMode === 'career' ? careerCard() : inLevels() || gameMode === 'scramble' ? levelResult : null;
@@ -2558,7 +2581,8 @@ function frame() {
       if (controller.keeperMode && opt !== 'keeper' && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
       // (career: back into the match you left, else the club page; any other mode abandons the match)
       if (cm && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) { cm = null; deliveries.custom = null; if (controller.keeperMode) stopKeeper(); wearKit(PLAYER_KIT); }
-      if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0; careerResetArm = false; } }
+      if (opt === 'career' && !careerOpen()) showToast('Career is locked', `reach level ${KEEPER_FIRST} - the keeper levels - to unlock it: in a match you're up front and in goal`);
+      else if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0; careerResetArm = false; } }
       else if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
       else if (opt === 'sudden') startSudden();

@@ -103,6 +103,12 @@
     #menu .opt { font-size: 19px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #menu .opt small { display: block; font-size: 12.5px; font-weight: 600; opacity: 0.8; }
     #menu .opt.sel { opacity: 1; background: rgba(76,191,99,0.35); outline: 2px solid #4cbf63; }
+    /* (user: warm-up, levels and career are the game - everything else further down, smaller) */
+    #menu .opt.minor { font-size: 16px; padding: 5px 14px; margin: 3px 0; }
+    #menu .opt.locked { opacity: 0.3; }
+    #menu .opt.locked.sel { opacity: 0.75; background: rgba(255,255,255,0.08); outline-color: rgba(255,255,255,0.4); }
+    #menu .msep { margin: 12px 4px 2px; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; opacity: 0.55; border-top: 1px solid rgba(255,255,255,0.18); padding-top: 6px; text-align: left; }
+    #menu .msep:empty { margin: 8px 4px 2px; padding-top: 0; }
     #settings { top: 50%; transform: translate(-50%, -50%); min-width: 360px; max-width: 94vw; max-height: 96vh; box-sizing: border-box; }
     #settings .opt { font-size: 18px; font-weight: 700; padding: 8px 14px; margin: 6px 0; border-radius: 10px; opacity: 0.55; }
     #settings .opt b { color: #7dff9a; margin-left: 6px; }
@@ -321,13 +327,15 @@
     <h1>RAGDOLL FOOTBALL</h1>
     <div class="opt sel" data-opt="0">WARM-UP <span id="newHere" class="newhere">NEW? START HERE</span><small>the tutorial: learn the moves step by step on the training ground</small></div>
     <div class="opt" data-opt="1">LEVELS<small id="menuLevel">level 1 of 10</small><small id="menuStars">up to ★★★ a level · pick any level you've unlocked</small></div>
-    <div class="opt" data-opt="2">SUDDEN DEATH<small id="menuSudden">every level in order, one go each - miss and you're out</small></div>
-    <div class="opt" data-opt="3">PRACTICE<small id="menuPractice">endless random balls · play each out as long as you like · ↓ ball at your feet</small></div>
-    <div class="opt" data-opt="4">GOALMOUTH SCRAMBLE<small id="menuScramble">a minute in the box - your attackers keep putting it in · set a record</small></div>
-    <div class="opt" data-opt="5">CAREER<small id="menuCareer">your club through a 20-team league - matches are runs of chances, up front and in goal; earn money for upgrades</small></div>
-    <div class="opt" data-opt="6">MY REPLAYS<small id="menuReplays">D-pad ↑ saves the last go as a replay</small></div>
-    <div class="opt" data-opt="7">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
-    <div class="opt" data-opt="8">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
+    <div class="opt" data-opt="2">CAREER<small id="menuCareer">your club through a 20-team league - matches are runs of chances, up front and in goal; earn money for upgrades</small></div>
+    <div class="msep">OTHER GAME MODES</div>
+    <div class="opt minor" data-opt="3">SUDDEN DEATH<small id="menuSudden">every level in order, one go each - miss and you're out</small></div>
+    <div class="opt minor" data-opt="4">PRACTICE<small id="menuPractice">endless random balls · play each out as long as you like · ↓ ball at your feet</small></div>
+    <div class="opt minor" data-opt="5">GOALMOUTH SCRAMBLE<small id="menuScramble">a minute in the box - your attackers keep putting it in · set a record</small></div>
+    <div class="msep"></div>
+    <div class="opt minor" data-opt="6">MY REPLAYS<small id="menuReplays">D-pad ↑ saves the last go as a replay</small></div>
+    <div class="opt minor" data-opt="7">RECORDS &amp; STATS<small id="menuRecords">your best ever, with replays · all-time stats</small></div>
+    <div class="opt minor" data-opt="8">SETTINGS<small id="menuSettings">difficulty · game speed · how to play</small></div>
     <div class="small" style="margin-top:10px;opacity:0.75">↑↓ choose · X start</div>
   </div>
   <div id="career" class="panel off"></div>
