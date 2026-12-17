@@ -137,7 +137,7 @@ const wingers = new Wingers(scene);   // (the scramble: your wingers put the bal
 // chances they're your teammates and their defenders, placeAttackMen);
 // they chase a loose ball after you've got a hand to it - an attacker there first shoots, a
 // defender clears it (careerBoxStep)
-const boxAtt = new Wingers(scene, [{ x: 0, z: 0, number: 9 }, { x: 0, z: 0, number: 10 }, { x: 0, z: 0, number: 11 }]);
+const boxAtt = new Wingers(scene, [{ x: 0, z: 0, number: 7 }, { x: 0, z: 0, number: 10 }, { x: 0, z: 0, number: 11 }]);
 const boxDef = new Wingers(scene, [{ x: 0, z: 0, number: 4 }, { x: 0, z: 0, number: 5 }, { x: 0, z: 0, number: 2 }]);
 boxAtt.addBodies(RAPIER, world); boxDef.addBodies(RAPIER, world);
 const sound = new Sound();
@@ -1173,6 +1173,15 @@ function careerStep(dt) {
 const CELEB_TIME = 4.5;   // game s (at 50% game speed that is 9 real s - running about takes game time)
 const CELEB = { run: 2.5, runMax: 25, runFrom: 4, leap: 8, leapMax: 3, leapAir: 0.25, flip: 40, flipRot: 5.2, half: 15, halfRot: 2.6, slide: 20, dive: 15, spin: 10, tumble: 5 };
 let celeb = null;
+// (user: "celebrating should be for big goals near the end, not all goals"): only from CELEB_FROM'
+// (or the last chance before the whistle), and only a goal that matters - an equaliser, one that puts
+// you ahead, or a wonder goal
+const CELEB_FROM = 75;
+function bigLateGoal() {
+  const before = cm.us - cm.them, minute = cm.next?.minute ?? cm.minute;
+  const late = minute >= CELEB_FROM || (cm.next?.late && cm.half === 2);
+  return late && (before === -1 || before === 0 || !!cm.lastWonder);
+}
 function startCeleb(o) {
   const before = cm.us - cm.them;   // (cm.us doesn't have this goal yet)
   const minute = cm.next?.minute ?? cm.minute;
@@ -1183,6 +1192,15 @@ function startCeleb(o) {
   const pp = player.pelvisPos;
   celeb = { o, t: CELEB_TIME, weight, minute, run: 0, px: pp.x, pz: pp.z, airT: 0, rot: 0, bestRot: 0, leaps: 0, slide: false, dive: false, spin: 0, yaw: controller.heading, tumble: false, what: [] };
   goalCooldown = 99;   // (the ball sits in the net meanwhile)
+  // your teammates come and mob you (the box players, in your kit; any not on the pitch run in from further off)
+  const wasOn = boxAtt.on;
+  boxAtt.dress(teamKit()); boxAtt.ghost = true; boxAtt.show(true);
+  boxAtt.men.forEach((w, i) => {
+    if (!wasOn || w.off || Math.hypot(w.x - pp.x, w.z - pp.z) > 25) { const a = (i - 1) * 0.9; w.x = pp.x + Math.sin(a) * 10; w.z = pp.z + 9 + Math.cos(a) * 3; w.yaw = Math.PI; }
+    w.off = false; for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = true;
+    w.kick = -1; w.hit = -1; w.act = null;
+    w.mob = { x: w.x, z: w.z, look: { x: pp.x, z: pp.z }, speed: 7 + 0.4 * i, wait: 0.15 + 0.3 * i, t: 0 };
+  });
   showToast('CELEBRATE!', `${weight >= 1.5 ? 'a big goal - ' : ''}run to the fans, leap, flip, knee slide · □ done`, 2400);
 }
 function celebStep(dt) {
@@ -1203,6 +1221,13 @@ function celebStep(dt) {
   if (controller.dive) c.dive = true;
   if (controller.down) c.tumble = true;
   c.what = celebScore(c).what;
+  // teammates: a ring round you, the side away from where you're heading (so they chase you down)
+  const v = P.parts.pelvis.body.linvel(), sp = Math.hypot(v.x, v.z);
+  boxAtt.men.forEach((w, i) => {
+    if (!w.mob) return;
+    const a = (i - 1) * 1.1 + (sp > 1.5 ? Math.atan2(-v.x, -v.z) : Math.atan2(w.x - pp.x, w.z - pp.z) - (i - 1) * 1.1), r = sp > 1.5 ? 1.1 : 0.75;
+    w.mob.x = pp.x + Math.sin(a) * r; w.mob.z = pp.z + Math.cos(a) * r; w.mob.look = { x: pp.x, z: pp.z };
+  });
   if (c.t <= 0) endCeleb();
 }
 function celebScore(c) {
@@ -1218,6 +1243,7 @@ function celebScore(c) {
 }
 function endCeleb() {
   const c = celeb; celeb = null; goalCooldown = 0;
+  for (const w of boxAtt.men) { w.mob = null; w.cheer = 0; }
   const { score, what } = celebScore(c), fans = celebFans(score, c.weight);
   cm.fanCeleb = (cm.fanCeleb ?? 0) + fans;
   if (score >= 80) earn('showman');
@@ -1248,7 +1274,7 @@ function careerChanceOver(o) {
   if (cm.penOn) { penResult(o.side, o.side === 'us' ? o.goals > 0 : o.result === 'GOAL'); return; }
   // (user: "a chance to celebrate especially after important goals"): a goal of yours first gets
   // CELEB_TIME to celebrate in, judged for the fans, then the match goes on
-  if (o.side === 'us' && o.goals && !o.celebrated && !simulating && !celeb) { startCeleb(o); return; }
+  if (o.side === 'us' && o.goals && !o.celebrated && !simulating && !celeb && bigLateGoal()) { startCeleb(o); return; }
   // (match stats, user: "total shots, shots on target, xG, xGOT, saves, chances")
   const st = matchStats();
   if (o.side === 'us') st.us.chances++;

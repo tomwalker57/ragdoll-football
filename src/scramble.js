@@ -194,6 +194,7 @@ export class Wingers {
     for (const w of this.men) {
       let run = 0, swing = 0;
       if (w.act) { this.actStep(w, dt); continue; }
+      if (w.mob) { this.mobStep(w, dt); continue; }
       if (w.kick < 0) {
         // back to his spot, facing the box
         const hx = w.home.x - w.x, hz = w.home.z - w.z, hl = Math.hypot(hx, hz);
@@ -258,6 +259,27 @@ export class Wingers {
     }
     this.pose(w, run, swing, lift, pitch);
   }
+  // (career celebrations, user: "your players should join you when you score and run after you and
+  // congratulate you"): w.mob = { x, z (where to be - set each step by main.js, round you), look (you),
+  // speed, wait (s before he sets off), t }. He sprints there, then jumps about, arms up, facing you.
+  mobStep(w, dt) {
+    const m = w.mob; m.t = (m.t ?? 0) + dt;
+    let run = 0, lift = 0;
+    if (m.t > (m.wait ?? 0)) {
+      const hx = m.x - w.x, hz = m.z - w.z, hl = Math.hypot(hx, hz);
+      if (hl > 0.25) {
+        const v = Math.min(m.speed ?? 7, 1.5 + hl * 3), s = Math.min(hl, v * dt);
+        w.x += hx / hl * s; w.z += hz / hl * s; run = Math.min(1, v / 4);
+        w.phase += dt * 11 * run;
+      }
+      const near = Math.hypot(m.look.x - w.x, m.look.z - w.z);
+      const face = hl > 1.2 ? Math.atan2(hx, hz) : Math.atan2(m.look.x - w.x, m.look.z - w.z);
+      let dy = face - w.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); w.yaw += clamp(dy, -10 * dt, 10 * dt);
+      w.cheer = near < 2.2 ? 1 : hl < 6 ? 0.5 : 0;
+      if (near < 1.6) lift = 0.16 * Math.max(0, Math.sin(m.t * 8 + w.i * 2));   // (jumping about with you)
+    }
+    this.pose(w, run, 0, lift, near(w, m) < 1.6 ? 0.15 : 0);
+  }
   pose(w, run, swing, lift = 0, pitch = 0) {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw);
     const c = new THREE.Vector3(w.x, STAND_Y + lift + 0.03 * run * Math.abs(Math.sin(w.phase)), w.z);
@@ -277,7 +299,7 @@ export class Wingers {
     w.arms.forEach((arm, i) => {
       const sd = i === 0 ? -1 : 1;
       const sh = new THREE.Vector3(sd * SHOULDER_OUT, SHOULDER_UP, 0).applyQuaternion(qb).add(c);
-      const out = 0.2 + (swing ? 0.5 : 0);
+      const out = w.mob && w.cheer ? 0.2 + 2.4 * w.cheer + 0.15 * Math.sin((w.mob.t ?? 0) * 8 + i) : 0.2 + (swing ? 0.5 : 0);   // (arms up: celebrating)
       const dir = new THREE.Vector3(sd * Math.sin(out), -Math.cos(out), 0.1).normalize()
         .applyQuaternion(qx(-0.6 * run * Math.sin(w.phase + (sd > 0 ? Math.PI : 0)))).applyQuaternion(qb);
       arm.position.copy(sh.addScaledVector(dir, ARM_HALF + ARM_R));
@@ -286,6 +308,7 @@ export class Wingers {
   }
 }
 
+function near(w, m) { return Math.hypot(m.look.x - w.x, m.look.z - w.z); }
 function qx(a) { return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), a); }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function norm(x, z) { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l }; }
