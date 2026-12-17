@@ -186,8 +186,8 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // and then when I do win I win 5-0": was start 1.6 (±0.9), decay 0.72, goal 0.2 / conceded 0.18,
 // slope 0.24, chase 0.05 - a bad start or one goal snowballed)
 export const M = {
-  start: 0.9,         // × (P(win) − P(lose)) from the odds, within ±startMax: a long shot away = −0.55
-  startMax: 0.55,
+  start: 0.5,         // × (P(win) − P(lose)) from the odds, within ±startMax: a long shot away = −0.35 (was 0.9 / ±0.55: user, upgrades swung it too much)
+  startMax: 0.35,
   home: 0.08,         // (now in the odds)
   decay: 0.6,         // each chance, the push left over (back to the start quicker)
   goal: 0.12, conceded: 0.12, miss: 0.04,
@@ -245,7 +245,9 @@ export function buyUpgrade(c, key) {
 // your club's rating: every level counts, midfield and defence most
 export function teamStr(c) {
   const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch + (u.gk.recover ?? 0) + (u.gk.agility ?? 0);
-  return +Math.min(0.95, YOU_STR + 0.008 * player + 0.025 * (u.mid + u.def)).toFixed(3);
+  // (user: "went from losing every game to winning every game after buying some upgrades... the biggest factor
+  // should always be the player's skill": was 0.008 / 0.025 a level)
+  return +Math.min(0.95, YOU_STR + 0.005 * player + 0.012 * (u.mid + u.def)).toFixed(3);
 }
 // a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal,
 // all × the fans (fansMoney: 0.7 unhappy .. 1.3 delighted)
@@ -351,13 +353,16 @@ export function newMatch(c) {
 // how hard YOUR chances are, 0 easy .. 2 hard (the opposition keeper and defenders)
 export function attackDiff(m, opp, k = 0) {
   // (midfield upgrades: easier chances)
-  const x = opp.str - m.mom * 0.35 - k - 0.05 * (m.upMid ?? 0);
-  return x < 0.3 ? 0 : x < 0.65 ? 1 : 2;
+  // (gentler since the user's "losing every game to winning every game": momentum 0.35 -> 0.2, midfield 0.05 -> 0.02
+  // a level; and no cliffs - the level is picked at random around where x is, e.g. 1.3 = level 1 70%, level 2 30%)
+  const x = opp.str - m.mom * 0.2 - k - 0.02 * (m.upMid ?? 0);
+  const f = Math.max(0, Math.min(2, (x - 0.3) / 0.35 + 0.5)), lo = Math.floor(f);
+  return Math.min(2, lo + ((m.r ? m.r() : Math.random()) < f - lo ? 1 : 0));
 }
 // THEIR chance: the xGOT band of the shot at you (user: "still finding it very hard to save shots...
 // you might be underestimating the difficulty": was 0.15 + 0.3 str, up to 0.72; defence upgrades lower it)
 export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.06, Math.min(0.55, 0.08 + 0.25 * opp.str - 0.12 * m.mom + (m.open ?? 0) + k - 0.02 * (m.upDef ?? 0)));
+  const mid = Math.max(0.06, Math.min(0.55, 0.08 + 0.25 * opp.str - 0.07 * m.mom + (m.open ?? 0) + k - 0.01 * (m.upDef ?? 0)));
   return [Math.max(0.03, mid - 0.07), Math.min(0.8, mid + 0.07)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
@@ -376,7 +381,7 @@ export function planChance(m, c, minute = null, forced = null) {
   }
   // (never all one way: even on top they get some, and you always get a few)
   // (+ midfield and defence upgrades: more of the chances yours)
-  const pUs = Math.max(0.3, Math.min(0.75, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us) + 0.02 * (m.upMid ?? 0) + 0.015 * (m.upDef ?? 0)));
+  const pUs = Math.max(0.3, Math.min(0.75, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us) + 0.01 * (m.upMid ?? 0) + 0.008 * (m.upDef ?? 0)));
   const side = forced?.side ?? (r() < pUs ? 'us' : 'them');
   if (side === 'us') {
     // (user: "my striker's chances are all goalmouth scramble type... would be nice to have
