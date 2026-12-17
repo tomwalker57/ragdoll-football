@@ -1171,7 +1171,10 @@ function careerStep(dt) {
 // goal mattered (an equaliser / one that puts you ahead, late on, a wonder goal) -> fan happiness
 // (career.js celebFans), added up for the match in cm.fanCeleb.
 const CELEB_TIME = 4.5;   // game s (at 50% game speed that is 9 real s - running about takes game time)
-const CELEB = { run: 2.5, runMax: 25, runFrom: 4, leap: 8, leapMax: 3, leapAir: 0.25, flip: 40, flipRot: 5.2, half: 15, halfRot: 2.6, slide: 20, dive: 15, spin: 10, tumble: 5 };
+// (user: "landing the flips should be better than falling over for points"): a flip / half flip counts in
+// full only if you're still on your feet `landedAfter` s after touching down (fell = `fellK` of it), and
+// falling over on its own scores nothing
+const CELEB = { run: 2.5, runMax: 25, runFrom: 4, leap: 8, leapMax: 3, leapAir: 0.25, flip: 50, flipRot: 5.2, half: 20, halfRot: 2.6, fellK: 0.3, landedAfter: 1.0, slide: 20, dive: 15, spin: 10, tumble: 0 };
 let celeb = null;
 // (user: "celebrating should be for big goals near the end, not all goals"): only from CELEB_FROM'
 // (or the last chance before the whistle), and only a goal that matters - an equaliser, one that puts
@@ -1212,11 +1215,22 @@ function celebStep(dt) {
     const w = P.parts.pelvis.body.angvel(); c.rot += Math.hypot(w.x, w.z) * dt;   // tumbling over (not twisting)
   } else {
     if (c.airT > CELEB.leapAir) c.leaps++;
-    c.bestRot = Math.max(c.bestRot, c.rot); c.airT = 0; c.rot = 0;
+    // a flip just came down: judged once you've stayed up (or not) for landedAfter
+    if (c.rot >= CELEB.halfRot && !c.flipT) { c.flipT = { rot: c.rot, t: 0 }; }
+    c.airT = 0; c.rot = 0;
     c.run += Math.hypot(pp.x - c.px, pp.z - c.pz);
     let d = controller.heading - c.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); c.spin += Math.abs(d);
   }
   c.px = pp.x; c.pz = pp.z; c.yaw = controller.heading;
+  if (c.flipT) {
+    const f = c.flipT; f.t += dt;
+    const fell = controller.down || P.parts.head.body.translation().y < 0.9;
+    if (fell || f.t >= CELEB.landedAfter || c.t <= dt) {
+      const k = (f.rot >= CELEB.flipRot ? 2 : 1) + (fell ? 0 : 0.5);   // (full > half, landed > fell)
+      if (k > (c.bestFlip ?? 0)) c.bestFlip = k;
+      c.flipT = null;
+    }
+  }
   if (controller.slide) c.slide = true;
   if (controller.dive) c.dive = true;
   if (controller.down) c.tumble = true;
@@ -1234,11 +1248,11 @@ function celebScore(c) {
   const what = []; let s = 0;
   const run = Math.min(CELEB.runMax, c.run * CELEB.run); s += run; if (c.run >= CELEB.runFrom) what.push(`a ${Math.round(c.run)} m run`);
   const leaps = Math.min(CELEB.leapMax, c.leaps); s += leaps * CELEB.leap; if (leaps) what.push(leaps > 1 ? `${leaps} leaps` : 'a leap');
-  const rot = Math.max(c.bestRot, c.rot);
-  if (rot >= CELEB.flipRot) { s += CELEB.flip; what.push('a flip!'); } else if (rot >= CELEB.halfRot) { s += CELEB.half; what.push('half a flip'); }
+  const bf = c.bestFlip ?? 0, full = bf >= 2, landed = bf % 1 > 0;
+  if (bf) { s += (full ? CELEB.flip : CELEB.half) * (landed ? 1 : CELEB.fellK); what.push(full ? (landed ? 'a flip, landed!' : 'a flip (fell over)') : landed ? 'half a flip, landed' : 'half a flip (fell over)'); }
   if (c.slide) { s += CELEB.slide; what.push('a knee slide'); } else if (c.dive) { s += CELEB.dive; what.push('a dive'); }
   if (c.spin >= Math.PI * 2) { s += CELEB.spin; what.push('a spin'); }
-  if (c.tumble) { s += CELEB.tumble; what.push('a tumble'); }
+  if (c.tumble && CELEB.tumble) { s += CELEB.tumble; what.push('a tumble'); }
   return { score: Math.round(Math.min(100, s)), what };
 }
 function endCeleb() {
