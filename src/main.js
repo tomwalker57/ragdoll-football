@@ -12,7 +12,7 @@ import { practiceSituation } from './practice.js';
 import { scrambleBall, scrambleDefenders, pickCrosser, ballOut, rng, Wingers, SCRAMBLE_TIME, WINGER_WINDUP } from './scramble.js';
 import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
-import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
+import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT, PATTERNS } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
 import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans } from './career.js';
 import { buildScenery } from './scenery.js';
@@ -703,8 +703,14 @@ const teamKit = () => ({ ...PLAYER_KIT, ...myColours() });
 const KIT_COLOURS = [['white', 0xf2f2f2], ['black', 0x1d1d1d], ['grey', 0x9aa0a6], ['red', 0xd71920], ['dark red', 0x9e1b22], ['claret', 0x7a1f3d],
   ['pink', 0xf28cb8], ['orange', 0xff7a1a], ['amber', 0xfdb913], ['yellow', 0xf5d21f], ['lime', 0x9ad43a], ['green', 0x1f9a4a], ['dark green', 0x0f5a30],
   ['teal', 0x1a9c9c], ['sky blue', 0x7cc4ef], ['royal blue', 0x1f4fb4], ['navy', 0x1d2f6b], ['purple', 0x6a3bb5]];
-const KIT_PARTS = [['shirt', 'Shirt'], ['sleeves', 'Sleeves'], ['shorts', 'Shorts'], ['socks', 'Socks'], ['trim', 'Collar and trim']];
-const presetColours = (i) => { const k = KITS[i]; return { shirt: k.shirt, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; };
+const KIT_PARTS = [['shirt', 'Shirt'], ['pattern', 'Pattern'], ['pattern2', 'Stripe colour'], ['sleeves', 'Sleeves'], ['shorts', 'Shorts'], ['socks', 'Socks'], ['trim', 'Collar and trim']];
+const presetColours = (i) => { const k = KITS[i]; return { shirt: k.shirt, pattern: k.pattern ?? 'plain', pattern2: k.pattern2 ?? (k.trim !== k.shirt ? k.trim : 0xf2f2f2), sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; };
+// ←→ on a kit-maker row: the pattern cycles, the rest step round the palette
+function kitStep(col, p, d) {
+  if (p === 'pattern') { const i = PATTERNS.indexOf(col.pattern ?? 'plain'); col.pattern = PATTERNS[(i + d + PATTERNS.length) % PATTERNS.length]; }
+  else col[p] = stepColour(col[p] ?? (p === 'pattern2' ? 0xf2f2f2 : col.shirt), d);
+}
+const kitVal = (k, p) => (p === 'pattern' ? (k.pattern ?? 'plain') : `${swatch(k[p] ?? k.shirt)} ${colourName(k[p] ?? k.shirt)}`);
 // (←→ steps round the palette, from the nearest colour to the one it has now)
 function stepColour(v, d) {
   const rgb = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255], a = rgb(v);
@@ -715,9 +721,9 @@ function stepColour(v, d) {
 }
 const colourName = (v) => KIT_COLOURS.find(([, c]) => c === v)?.[0] ?? colourName(stepColour(v, 1));   // (a ready-made kit's own shade: the nearest one's name)
 const swatch = (v) => `<span class="sw" style="background:#${v.toString(16).padStart(6, '0')}"></span>`;
-const kitSwatches = (k) => KIT_PARTS.map(([p]) => swatch(k[p] ?? k.shirt)).join('');
+const kitSwatches = (k) => KIT_PARTS.filter(([p]) => p !== 'pattern' && (p !== 'pattern2' || (k.pattern ?? 'plain') !== 'plain')).map(([p]) => swatch(k[p] ?? k.shirt)).join('') + ((k.pattern ?? 'plain') !== 'plain' ? ` ${k.pattern}` : '');
 // rows of the kit maker (sel = which part is picked, -1 = none)
-const kitRowsHtml = (k, sel) => KIT_PARTS.map(([p, label], i) => `<div class="opt kitrow${sel === i ? ' sel' : ''}">${label} <b>◂ ${swatch(k[p] ?? k.shirt)} ${colourName(k[p] ?? k.shirt)} ▸</b></div>`).join('');
+const kitRowsHtml = (k, sel) => KIT_PARTS.map(([p, label], i) => `<div class="opt kitrow${sel === i ? ' sel' : ''}">${label} <b>◂ ${kitVal(k, p)} ▸</b></div>`).join('');
 let careerKitEd = null;   // the club page's kit maker: { col, row } (row KIT_PARTS.length = save)
 let careerNew = { name: 0, kit: 0, row: 0, col: null }, careerResetArm = false, careerShown = '', careerSel = 0;
 // (user: "upgrades... slowly make your striker better"): the club's upgrades on the player -
@@ -809,7 +815,7 @@ const oppKit = () => {
   return { ...PLAYER_KIT, ...(kitClash(t.colours, mine) ? t.away : t.colours) };
 };
 // their real (AI) defenders in their colours too
-const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
+const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, pattern: k.pattern ?? 'plain', pattern2: k.pattern2, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
 // "Test FC 7/4 · draw 12/5 · London Red 6/4"
 const oddsText = (f = cm) => { const o = matchOdds(career, f); return `${career.teams[0].name} ${fracOdds(o.win)} · draw ${fracOdds(o.draw)} · ${career.teams[f.opp].name} ${fracOdds(o.lose)}`; };
 // your score as it stands (a goal in the chance being played counts at once)
@@ -1314,7 +1320,7 @@ function careerHubInput(P) {
     if (P.reset || P.ballFeet) { careerKitEd = null; wearKit(teamKit()); careerShown = ''; return; }
     if (P.dUp || P.dDown) { e.row = (e.row + (P.dDown ? 1 : n - 1)) % n; careerShown = ''; sound.blip?.(); return; }
     if ((P.dLeft || P.dRight) && e.row < KIT_PARTS.length) {
-      const p = KIT_PARTS[e.row][0]; e.col[p] = stepColour(e.col[p] ?? e.col.shirt, P.dRight ? 1 : -1);
+      kitStep(e.col, KIT_PARTS[e.row][0], P.dRight ? 1 : -1);
       wearKit({ ...PLAYER_KIT, ...e.col }); careerShown = ''; return;
     }
     if (P.confirm) {
@@ -1333,7 +1339,7 @@ function careerHubInput(P) {
       const k = P.dRight ? 1 : -1;
       if (c.row === 0) { c.custom = ''; c.name = (c.name + k + CLUB_NAMES.length) % CLUB_NAMES.length; }
       if (c.row === 1) { c.kit = (c.kit + k + KITS.length) % KITS.length; c.col = presetColours(c.kit); }
-      if (c.row >= 2 && c.row < start) { const p = KIT_PARTS[c.row - 2][0]; c.col[p] = stepColour(c.col[p], k); }
+      if (c.row >= 2 && c.row < start) kitStep(c.col, KIT_PARTS[c.row - 2][0], k);
       wearKit({ ...PLAYER_KIT, ...c.col });
     }
     // (user: "you should be able to free text your team name"): X on the name row = type it
@@ -1429,7 +1435,7 @@ function drawCareerHub() {
     return `${head}<div class="up${careerSel === i + 1 ? ' sel' : ''}${!max && career.money < cost ? ' dear' : ''}"><span>${u.name} <i>${pips}</i></span><b>${max ? 'MAX' : `£${cost}m`}</b>${careerSel === i + 1 ? `<div class="small">${esc(u.desc)}</div>` : ''}</div>`;
   }).join('');
   const kitSel = careerSel === UPGRADES.length + 1;
-  const kitHtml = `<h3>YOUR KIT</h3><div class="up${kitSel ? ' sel' : ''}"><span>Change your colours ${kitSwatches({ ...presetColours(0), ...myColours() })}</span><b>X</b>${kitSel ? '<div class="small">shirt, sleeves, shorts, socks and trim - free</div>' : ''}</div>`;
+  const kitHtml = `<h3>YOUR KIT</h3><div class="up${kitSel ? ' sel' : ''}"><span>Change your colours ${kitSwatches({ ...presetColours(0), ...myColours() })}</span><b>X</b>${kitSel ? '<div class="small">shirt, stripes / hoops / halves / sash, sleeves, shorts, socks and trim - free</div>' : ''}</div>`;
   const kitEdHtml = careerKitEd && `<h3>YOUR KIT <small>↑↓ a part · ←→ its colour · X save · ○ cancel</small></h3><div class="kitmaker">${kitRowsHtml(careerKitEd.col, careerKitEd.row)}</div><div class="opt${careerKitEd.row === KIT_PARTS.length ? ' sel' : ''}">Save the kit</div>`;
   const fans = Math.round(career.fans ?? FANS.start);
   const fansHtml = `<div class="fans" title="fan happiness: wins, goals and celebrations lift it, defeats drop it - happier fans pay more"><span>FANS</span><div class="bar"><i style="width:${fans}%"></i></div><b>${fans}%</b><small>match money ×${fansMoney(fans).toFixed(2)}</small></div>`;
