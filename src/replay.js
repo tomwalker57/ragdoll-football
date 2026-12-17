@@ -10,13 +10,19 @@ import * as THREE from 'three';
 export const REPLAY_FPS = 60;        // frames per second of game time
 const KEEP = 14;                     // s kept in the rolling buffer
 const CAM = 8;                       // camera floats per frame: position, quaternion, fov
+export const REPLAY_V = 2;           // 2: + shown per object (1: 7 floats an object, no visibility)
+const PER = 8;
 
 // ---------- recording ----------
 export class Recorder {
+  // objects: THREE.Object3D[] (their world = local transform), or a function giving them - the
+  // list can be rebuilt (a winger's new kit = new meshes) but never changes length.
+  // Per object per frame: position, quaternion, shown (user: the defenders "just disappear")
   constructor(objects, camera) {
-    this.objects = objects;            // THREE.Object3D[] (their world = local transform)
+    this.list = typeof objects === 'function' ? objects : () => objects;
     this.camera = camera;
-    this.stride = objects.length * 7 + CAM;
+    this.size = this.list().length;
+    this.stride = this.size * PER + CAM;
     this.max = KEEP * REPLAY_FPS;
     this.buf = new Float32Array(this.max * this.stride);
     this.head = 0; this.n = 0;
@@ -25,9 +31,9 @@ export class Recorder {
   capture() {
     const o = this.head * this.stride, b = this.buf;
     let i = o;
-    for (const m of this.objects) {
+    for (const m of this.list()) {
       const p = m.position, q = m.quaternion;
-      b[i++] = p.x; b[i++] = p.y; b[i++] = p.z; b[i++] = q.x; b[i++] = q.y; b[i++] = q.z; b[i++] = q.w;
+      b[i++] = p.x; b[i++] = p.y; b[i++] = p.z; b[i++] = q.x; b[i++] = q.y; b[i++] = q.z; b[i++] = q.w; b[i++] = m.visible ? 1 : 0;
     }
     const c = this.camera;
     b[i++] = c.position.x; b[i++] = c.position.y; b[i++] = c.position.z;
@@ -106,6 +112,7 @@ export class Player {
   constructor(rec, objects, camera) {
     this.meta = rec.meta; this.data = rec.data; this.objects = objects; this.camera = camera;
     this.stride = this.meta.stride; this.frames = this.meta.frames;
+    this.per = (this.meta.v ?? 1) >= 2 ? 8 : 7;
     this.f = 0;              // current frame (fractional)
     this.speed = 1;
     this.paused = false;
@@ -152,14 +159,16 @@ export class Player {
   apply() {
     const i0 = Math.floor(this.f), i1 = Math.min(this.frames - 1, i0 + 1), k = this.f - i0;
     const d = this.data, s = this.stride, a = i0 * s, b = i1 * s;
+    const per = this.per;
     this.objects.forEach((m, j) => {
-      const o = j * 7;
+      const o = j * per;
+      if (per === 8) m.visible = d[a + o + 7] > 0.5;
       m.position.set(lerp(d[a + o], d[b + o], k), lerp(d[a + o + 1], d[b + o + 1], k), lerp(d[a + o + 2], d[b + o + 2], k));
       qa.set(d[a + o + 3], d[a + o + 4], d[a + o + 5], d[a + o + 6]);
       qb.set(d[b + o + 3], d[b + o + 4], d[b + o + 5], d[b + o + 6]);
       m.quaternion.copy(qa.slerp(qb, k));
     });
-    const c = this.objects.length * 7, cam = this.camera;
+    const c = this.objects.length * per, cam = this.camera;
     const fovNow = this.view === 0 ? lerp(d[a + c + 7], d[b + c + 7], k) : [0, 38, 45, 55][this.view];
     if (Math.abs(cam.fov - fovNow) > 0.01) { cam.fov = fovNow; cam.updateProjectionMatrix(); }
     if (this.view === 0) {

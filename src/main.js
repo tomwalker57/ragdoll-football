@@ -16,7 +16,7 @@ import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
 import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM } from './career.js';
 import { buildScenery } from './scenery.js';
-import { Recorder, Player as ReplayPlayer, REPLAY_FPS, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
+import { Recorder, Player as ReplayPlayer, REPLAY_FPS, REPLAY_V, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
 import { WarmUp, STEPS, makeCone, makeHurdle } from './warmup.js';
 import { handPoints } from './keeperplayer.js';
@@ -468,7 +468,7 @@ function goInGoal() {
   wingers.show(true); wingers.men.forEach((w, i) => { if (i) for (const m of [w.body, ...w.legs, ...w.arms]) m.visible = false; });
   if (!controller.keeperMode) {
     controller.keeperMode = true;
-    player.setOutfit(playerParts(MY_KEEPER_KIT)); player.setArmFrame(true); player.setGloves(true);
+    wearKit(MY_KEEPER_KIT); player.setArmFrame(true); player.setGloves(true);
   }
   keeperBox.difficulty = settings.difficulty;
   keeperBox.noShots = false;   // (the warm-up's no-shot steps left it on: level 21 straight after had no shot)
@@ -485,7 +485,7 @@ function startKeeper() {
 function stopKeeper() {
   keeperBox.release(); keeperBox.attacker(null); keeperBox.s = null; keeperBox.level = null; keeperBox.noShots = false; keeperGo = null;
   controller.keeperMode = false; controller.holding = false;
-  player.setOutfit(playerParts(PLAYER_KIT)); player.setArmFrame(false); player.setGloves(false);
+  wearKit(PLAYER_KIT); player.setArmFrame(false); player.setGloves(false);
   wingers.show(false);
   applyDifficulty();
 }
@@ -501,7 +501,7 @@ function startScramble(opts = {}) {
   levelResult = null; deliveries.custom = null;
   applyDifficulty(); ball.mesh.visible = true;
   const diff = opts.diff ?? settings.difficulty;
-  if (opts.career) { keeper.setLevel(1 + diff); player.setOutfit(playerParts(teamKit())); dressDefenders(); }
+  if (opts.career) { keeper.setLevel(1 + diff); wearKit(teamKit()); dressDefenders(); }
   if (instant?.rp) endInstant(); else instant = null;
   const at = { x: 0, z: -4 };
   player.reset(at); controller.reset(); keeper.reset();
@@ -709,7 +709,7 @@ function startCareerMatch() {
 // between chances: everyone off, you in your kit
 function careerPark() {
   if (controller.keeperMode) stopKeeper();
-  player.setOutfit(playerParts(teamKit()));
+  wearKit(teamKit());
   defender.setup(null); defender2.setup(null); wingers.show(false); boxAtt.show(false); boxDef.show(false);
   deliveries.clear(); deliveries.custom = null; deliveries.attempt = null; launchIn = -1;
   levelResult = null;
@@ -811,7 +811,7 @@ function startCareerBall(ch) {
   if (controller.keeperMode) stopKeeper();
   gameMode = 'career';
   levelResult = null; applyDifficulty(); ball.mesh.visible = true;
-  player.setOutfit(playerParts(teamKit()));
+  wearKit(teamKit());
   const r = rng(ch.seed ?? (Math.random() * 1e9) >>> 0);
   const [lo, hi] = CAREER_LEVELS[ch.diff];
   const pool = SITUATIONS.filter((s, i) => !s.keeper && i >= lo && i < hi);
@@ -1124,7 +1124,7 @@ function careerHubInput(P) {
     }
     if (P.confirm || P.cross) {
       career = newCareer(clubName(), c.kit); saveCareer(career); careerShown = '';
-      player.setOutfit(playerParts(teamKit()));
+      wearKit(teamKit());
       sound.select();
     }
     return;
@@ -1390,9 +1390,41 @@ hints.deliveries = deliveries;
 // ---------- replays (replay.js): every goal is saved ----------
 // (object 0 must be the pelvis - the TV camera follows it)
 // (the defender's last: older replays without him still play - see watchReplay)
+// (v1 replays recorded only these: still played back with them)
 const replayObjects = [...Object.values(player.parts).map((p) => p.mesh), ball.mesh, ...keeper.meshes, ...defender.meshes];
+// (user: "save all the defenders too... the kit and stadium and everything else"): everyone else
+// on the pitch is recorded as well, with whether he's shown - the second defender, the wingers,
+// the career box players. Rebuilt each frame: a winger's new kit makes new meshes
+const recordedObjects = () => [...replayObjects, ...defender2.meshes, ...wingers.meshes, ...boxAtt.meshes, ...boxDef.meshes];
 const BALL_INDEX = Object.keys(player.parts).length;
-const recorder = new Recorder(replayObjects, camera);
+const recorder = new Recorder(recordedObjects, camera);
+// what everyone's wearing and where: saved with a replay, put back on to watch it
+let playerKitNow = PLAYER_KIT, replayVenue = null, playbackSaved = null;
+function wearKit(kit) { playerKitNow = kit; player.setOutfit(playerParts(kit)); }
+const kitOf = (x) => (x.kitKey ? JSON.parse(x.kitKey) : PLAYER_KIT);
+const lookNow = () => ({ player: playerKitNow, def: kitOf(defender), def2: kitOf(defender2), wingers: kitOf(wingers), boxAtt: kitOf(boxAtt), boxDef: kitOf(boxDef), venue: venueShown });
+function applyLook(l) {
+  if (JSON.stringify(l.player) !== JSON.stringify(playerKitNow)) wearKit(l.player);
+  defender.dress(l.def); defender2.dress(l.def2);
+  wingers.dress(l.wingers); boxAtt.dress(l.boxAtt); boxDef.dress(l.boxDef);
+}
+// watching starts: remember how things are now, dress as the replay was; returns its objects
+function beginPlayback(meta) {
+  const list = recordedObjects();
+  playbackSaved = { look: lookNow(), xf: list.map((o) => [o.position.clone(), o.quaternion.clone(), o.visible]) };
+  if ((meta.v ?? 1) < 2) return meta.objects <= replayObjects.length && meta.objects >= replayObjects.length - defender.meshes.length ? replayObjects.slice(0, meta.objects) : null;
+  if (meta.look) { applyLook(meta.look); replayVenue = meta.look.venue || null; }
+  const now = recordedObjects();
+  return meta.objects === now.length ? now : null;
+}
+// and ends: back as it was
+function endPlayback() {
+  const s = playbackSaved;
+  playbackSaved = null; replayVenue = null;
+  if (!s) return;
+  applyLook(s.look);
+  recordedObjects().forEach((o, i) => { const x = s.xf[i]; if (x) { o.position.copy(x[0]); o.quaternion.copy(x[1]); o.visible = x[2]; } });
+}
 const REPLAY_LEAD = 0.8;    // s before the ball is played in
 const REPLAY_MAX = 12;      // s at most
 let recStep = 0, clipStart = 0;
@@ -1542,7 +1574,7 @@ function makeClip(start, end, floor = -1) {
   if (start < 0 || end - start < REPLAY_FPS || frames < REPLAY_FPS) return null;
   const clip = recorder.clip(frames + back);
   const data = clip.data.subarray(0, (clip.frames - back) * recorder.stride).slice();
-  return { data, meta: { date: new Date().toISOString(), frames: clip.frames - back, stride: recorder.stride, objects: replayObjects.length,
+  return { data, meta: { date: new Date().toISOString(), frames: clip.frames - back, stride: recorder.stride, objects: recorder.size, v: REPLAY_V, look: lookNow(),
     ballIndex: BALL_INDEX, keeperOn: keeper.on, defenderOn: defender.on, goalZ: GOAL_Z } };
 }
 // ---------- WARM-UP (warmup.js): guided training on the training ground ----------
@@ -1662,7 +1694,9 @@ function startInstant() {
   const clip = makeClip(instant.start, end, seqFloor);
   if (!clip) { instant = null; return; }
   instant.goalF = clip.meta.frames - 1 - (end - instant.goalAt);   // the goal's frame in the clip
-  const rp = new ReplayPlayer({ meta: { ...clip.meta, title: 'INSTANT REPLAY' }, data: clip.data }, replayObjects, camera);
+  const objs = beginPlayback(clip.meta);
+  if (!objs) { endPlayback(); instant = null; return; }
+  const rp = new ReplayPlayer({ meta: { ...clip.meta, title: 'INSTANT REPLAY' }, data: clip.data }, objs, camera);
   rp.setView(1);
   instant.rp = rp; instant.tail = 0;
   instant.markers = deliveries.markers.map((m) => m.visible);
@@ -1670,7 +1704,7 @@ function startInstant() {
 }
 function endInstant() {
   if (instant?.markers) deliveries.markers.forEach((m, i) => { m.visible = instant.markers[i]; });
-  if (instant?.rp) camSnap = true;   // (straight back to your camera, no swoop from the TV camera)
+  if (instant?.rp) { camSnap = true; endPlayback(); }   // (straight back to your camera, no swoop from the TV camera)
   instant = null;
 }
 // X / ○ skip it, △ changes the camera, ←→↑↓ skip it and then do what they do
@@ -1776,23 +1810,26 @@ function openReplays() { gameMode = 'replays'; replayDelArm = null; refreshRepla
 async function watchReplay(meta, makeVideo, data = null, back = 'replays') {
   data ??= await loadReplay(meta.id);
   replayBack = back;
-  // (saved before the defender existed: the same objects minus his)
-  // (objects are only ever added at the end: an older replay is a prefix of today's list)
-  const objs = meta.objects <= replayObjects.length && meta.objects >= replayObjects.length - defender.meshes.length ? replayObjects.slice(0, meta.objects) : null;
-  if (!data || !objs) { showToast("Can't play that one", 'it was saved by an older version'); return; }
+  // (v1, saved before everyone was recorded: the player, ball, keeper and maybe the defender -
+  // a prefix of replayObjects; v2: everyone, with who was shown, the kits and the ground)
+  const objs = data ? beginPlayback(meta) : null;
+  if (!data || !objs) { endPlayback(); showToast("Can't play that one", 'it was saved by an older version'); return; }
   replayPlayer = new ReplayPlayer({ meta, data }, objs, camera);
   gameMode = 'replay';
   markersVis = deliveries.markers.map((m) => m.visible);
   deliveries.showMarkers(false);
-  for (const m of keeper.meshes) m.visible = meta.keeperOn;
-  for (const m of defender.meshes) m.visible = !!meta.defenderOn;
-  for (const m of [...defender2.meshes, ...wingers.meshes]) m.visible = false;   // (not recorded)
+  if ((meta.v ?? 1) < 2) {   // (v2 records who's shown)
+    for (const m of keeper.meshes) m.visible = meta.keeperOn;
+    for (const m of defender.meshes) m.visible = !!meta.defenderOn;
+    for (const m of [...defender2.meshes, ...wingers.meshes, ...boxAtt.meshes, ...boxDef.meshes]) m.visible = false;   // (not recorded)
+  }
   if (makeVideo) makeReplayVideo();
 }
 let replayBack = 'replays';   // where ○ goes from watching (My Replays or Records)
 function stopWatching() {
   gameMode = replayBack;
   replayPlayer = null;
+  endPlayback();
   if (markersVis) deliveries.markers.forEach((m, i) => { m.visible = markersVis[i]; });
   for (const m of keeper.meshes) m.visible = keeper.on;
   for (const m of defender.meshes) m.visible = defender.on;
@@ -2520,7 +2557,7 @@ function frame() {
       if (opt === 'practice' && practiceInGoal && practiceOpen()) opt = 'keeper';
       if (controller.keeperMode && opt !== 'keeper' && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
       // (career: back into the match you left, else the club page; any other mode abandons the match)
-      if (cm && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) { cm = null; deliveries.custom = null; if (controller.keeperMode) stopKeeper(); player.setOutfit(playerParts(PLAYER_KIT)); }
+      if (cm && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) { cm = null; deliveries.custom = null; if (controller.keeperMode) stopKeeper(); wearKit(PLAYER_KIT); }
       if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0; careerResetArm = false; } }
       else if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
@@ -2628,8 +2665,9 @@ function frame() {
   const training = gameMode === 'warmup' || (gameMode === 'menu' && lastMode === 'warmup');
   // (career: the club's own ground - yours at home and on the club page, theirs away)
   const ground = training ? null : careerGround();
-  const venueKey = training ? 'training' : ground ? JSON.stringify(ground) : 'stadium';
-  if (venueKey !== venueShown) { venueShown = venueKey; venue.show(training ? 'training' : ground ? 'club' : 'stadium', ground); }
+  // (a replay: the ground it was played at)
+  const venueKey = replayVenue ?? (training ? 'training' : ground ? JSON.stringify(ground) : 'stadium');
+  if (venueKey !== venueShown) { venueShown = venueKey; const club = venueKey.startsWith('{'); venue.show(club ? 'club' : venueKey, club ? JSON.parse(venueKey) : null); }
   if (sound.crowdOn === training) sound.setCrowd(!training);   // (no crowd at the training ground)
   // (the warm-up's cone + ring and hurdle stayed up after going to the LEVELS - user)
   if (inPlay() && (warmCone.visible || warmHurdle.visible)) { warmCone.visible = false; warmHurdle.visible = false; }
@@ -2807,7 +2845,7 @@ window.game = {
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
-    get listed() { return replayList; }, makeClip, get seq() { return { clipStart, seqFloor, count: recorder.count }; } },
+    get listed() { return replayList; }, makeClip, watch: watchReplay, stopWatching, recorder, startScramble, get seq() { return { clipStart, seqFloor, count: recorder.count }; } },
   get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
