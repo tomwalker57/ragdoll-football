@@ -519,6 +519,7 @@ function startScramble(opts = {}) {
   { const c = wingers.men[scramble.crosser].home; ball.place(c.x * 0.97, BALL_R, c.z); sv.skip = 2; }
   newSequence(); seqWaiting = true;
   if (!simulating && !opts.career) showToast('GOALMOUTH SCRAMBLE', `89 minutes gone - ${SCRAMBLE_TIME} seconds to score as many as you can`, 2000);
+  else if (!simulating && !cm?.next?.late) showToast('SCRAMBLE', 'the ball keeps coming back in - one goal ends it', 1600, true);
 }
 // the next ball: aimed near where you are now, its flight line shown straight
 // away (user: 'the line appear earlier... more time to react') - the crosser's
@@ -587,13 +588,12 @@ function scrambleStep(dt) {
   // away) or after FINAL_MAX
   if (sc.time <= 0 && !sc.final) {
     sc.final = true; sc.finalT = 0;
-    // (career, user: "sometimes it says final play even when it's not": a mid-match scramble's clock
-    // running out is only the last ball of that attack - FINAL PLAY only at the very end of the match)
-    const n = sc.career ? cm?.next : null, endOfMatch = !sc.career || (n?.late && cm.half === 2);
+    // (career, user: "mid match... they should just say scramble. Last ball or final play should only be
+    // for pre half time or final whistle"): nothing when a mid-match scramble's time runs out
+    const n = sc.career ? cm?.next : null;
     if (!simulating && !sc.single) {
-      if (endOfMatch) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
+      if (!sc.career || (n?.late && cm.half === 2)) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
       else if (n?.late) showToast('LAST BALL', 'before half time - play this one out', 1800);
-      else showToast('LAST BALL', 'this attack ends when this ball is dead', 1600);
     }
   }
   if (sc.final && (sc.finalT += dt) > FINAL_MAX && sc.endIn < 0) sc.endIn = 0.01;
@@ -646,8 +646,10 @@ function drawScrambleClock() {
     setText(sclockGoalsEl, `${careerUs()}-${cm.them}`);
     setText(sclockBestLblEl, 'MOMENTUM');
     setText(sclockBestEl, `${Math.round((cm.mom + 1) * 50)}%`);
-    const late = att && !cm.ball && !sc.single && sc.started && sc.time <= 5 && !sc.over;
-    setText(sclockStateEl, att ? (cm.ball || sc.single ? 'YOUR CHANCE' : sc.final ? 'LAST BALL' : `${Math.ceil(sc.time)} S LEFT`) : 'IN GOAL');
+    const late = att && n.late && !cm.ball && !sc.single && sc.started && sc.time <= 5 && !sc.over;
+    // (a scramble is just SCRAMBLE mid-match; only the late one before half time / the whistle counts down)
+    const scr = !n.late ? 'SCRAMBLE' : sc.final ? (cm.half === 2 ? 'FINAL PLAY' : 'LAST BALL') : `${Math.ceil(sc.time)} S LEFT`;
+    setText(sclockStateEl, att ? (cm.ball || sc.single ? 'YOUR CHANCE' : scr) : 'IN GOAL');
     sclockEl.classList.toggle('late', late); sclockEl.classList.remove('ft');
     return;
   }
