@@ -730,7 +730,7 @@ function careerContinue() {
     saveCareer(career);
     const res = cm.us > cm.them ? 'WON' : cm.us < cm.them ? 'LOST' : 'DREW';
     if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name} · +£${earned}m${prize ? ` · season prize +£${prize}m` : ''} to spend on upgrades`, 3200); if (cm.us > cm.them) sound.cheer(); }
-    cm = null; gameMode = 'careerhub'; careerShown = '';
+    cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0;
     return;
   }
   playCareerChance();
@@ -1088,9 +1088,11 @@ function careerHubInput(P) {
   }
   // rows: 0 play / next season, 1.. the upgrades
   if (P.dUp || P.dDown) { careerSel = (careerSel + (P.dDown ? 1 : UPGRADES.length)) % (UPGRADES.length + 1); careerResetArm = false; sound.blip?.(); return; }
+  // (user: "make the go to next game button more obvious, I couldn't find what I was doing"):
+  // □ plays the next match from anywhere on the page; X plays on the top row, buys on the others
   if (P.confirm || P.cross) {
     careerResetArm = false;
-    if (careerSel > 0) {
+    if (careerSel > 0 && !P.cross) {
       const u = UPGRADES[careerSel - 1], lvl = upLevel(career, u.key);
       if (buyUpgrade(career, u.key)) { saveCareer(career); sound.select(); showToast(`${u.area} · ${u.name} ${lvl + 1}`, `£${career.money}m left · club rating ${rating(career.teams[0])}`); }
       else showToast(lvl >= UP_MAX ? 'Maxed out' : 'Not enough money', lvl >= UP_MAX ? `${u.name} is as good as it gets` : `£${upgradeCost(lvl)}m needed, you have £${career.money}m - win matches to earn more`);
@@ -1120,9 +1122,14 @@ function drawCareerHub() {
   const rows = st.map((t, i) => `<tr class="${t.team.you ? 'you' : ''}"><td>${i + 1}</td><td class="n">${esc(t.team.name)}</td><td class="rt">${rating(t.team)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}-${t.ga}</td><td><b>${t.pts}</b></td></tr>`).join('');
   const last = career.results.at(-1);
   const lastHtml = last ? `<h3>MATCHDAY ${career.results.length} RESULTS</h3>` + last.map((r) => `<div class="res${r.h === 0 || r.a === 0 ? ' you' : ''}">${esc(career.teams[r.h].name)} <b>${r.hg} - ${r.ag}</b> ${esc(career.teams[r.a].name)}</div>`).join('') : '';
+  // the big PLAY button (row 0): X on it, or □ from anywhere
   const sel = careerSel === 0 ? ' sel' : '';
-  const next = over ? `<div class="next${sel}">SEASON ${career.season} OVER - you finished <b>${ordinal(st.findIndex((t) => t.team.you) + 1)}</b> · X start season ${career.season + 1}</div>`
-    : `<div class="next${sel}">MATCHDAY ${career.round + 1} of ${career.fixtures.length}: ${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> (${oppLevel(career.teams[f.opp])}, rated ${rating(career.teams[f.opp])}) · X play<div class="small">the bookies: ${esc(oddsText(f))}</div></div>`;
+  const press = careerSel === 0 ? 'press X or □' : 'press □ (or ↑ back to here + X)';
+  const next = over
+    ? `<div class="go${sel}"><div class="btn">▶ START SEASON ${career.season + 1}</div><div class="what">season ${career.season} over - you finished <b>${ordinal(st.findIndex((t) => t.team.you) + 1)}</b> · ${press}</div></div>`
+    : `<div class="go${sel}"><div class="btn">▶ PLAY NEXT MATCH <span>matchday ${career.round + 1} of ${career.fixtures.length}</span></div>`
+      + `<div class="what">${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> (${oppLevel(career.teams[f.opp])}, rated ${rating(career.teams[f.opp])}) · ${press}</div>`
+      + `<div class="small">the bookies: ${esc(oddsText(f))}</div></div>`;
   const hist = career.history.length ? `<div class="small">past seasons: ${career.history.map((h) => `${h.season}: ${ordinal(h.pos)}`).join(' · ')}</div>` : '';
   // the upgrades: level pips, the next level's price
   let area = '';
@@ -1135,7 +1142,7 @@ function drawCareerHub() {
   careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · rated ${rating(career.teams[0])} · £${career.money ?? 0}m</small></h1>${next}`
     + `<div class="cols"><div class="left"><h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${lastHtml}${hist}</div>`
     + `<div class="right"><table><tr><th>#</th><th class="n">club</th><th title="rating">rt</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th></tr>${rows}</table></div></div>`
-    + '<div class="k">↑↓ pick · X play / buy · △ new career (twice) · ○ back</div>';
+    + `<div class="k">□ ${over ? 'next season' : 'play the next match'} · ↑↓ pick an upgrade · X buy · △ new career (twice) · ○ back</div>`;
   careerEl.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
@@ -2466,7 +2473,7 @@ function frame() {
       if (controller.keeperMode && opt !== 'keeper' && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) stopKeeper();
       // (career: back into the match you left, else the club page; any other mode abandons the match)
       if (cm && opt !== 'career' && PLAY_MODES.includes(opt === 'levels' ? 'levels' : opt)) { cm = null; deliveries.custom = null; if (controller.keeperMode) stopKeeper(); player.setOutfit(playerParts(PLAYER_KIT)); }
-      if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerResetArm = false; } }
+      if (opt === 'career') { if (cm && lastMode === 'career') gameMode = 'career'; else { cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0; careerResetArm = false; } }
       else if (opt === 'warmup') startWarmup();
       else if (opt === 'levels') { gameMode = 'levelsel'; levelSel = progress.level - 1; }
       else if (opt === 'sudden') startSudden();
