@@ -882,6 +882,7 @@ const CAREER_WINDOW = [3.6, 3.0, 2.5];   // s after the ball arrives before a de
 const RUN_BACK = 5.3, TEAM_RUN = 4;      // m/s: a defender chasing back, a teammate's run
 function placeAttackMen(sit, r, ch) {
   boxAtt.dress(teamKit()); boxDef.dress(oppKit());
+  boxAtt.ghost = true;   // (your teammates never block your shot - and they move out of its way, teammatesOutOfLane)
   boxAtt.show(true); boxDef.show(true);
   const T = sit.target, S = sit.start, P = sit.player, G = { x: 0, z: GOAL_Z };
   const segD = (p, a, b) => {
@@ -987,6 +988,7 @@ const DEAD_WAIT_CAREER = 0.8;
 const BOX_CHASE = { range: 5, attRange: 7.5, att: 6.2, def: 4.6, defWait: 0.35, reach: 0.55, maxY: 1.35, maxSpeed: 16 };
 function placeBoxMen(s) {
   if (!s) return;
+  boxAtt.ghost = false;   // (in goal they're their attackers: real to the ball)
   boxAtt.dress(oppKit()); boxDef.dress(teamKit());
   // (kept well off the ball's lines and the line from where it's struck to the middle of the
   // goal - they blocked your view of the shot too often, user)
@@ -1084,9 +1086,30 @@ function boxSeparate(men) {
     a.x -= ux * push; a.z -= uz * push; c.x += ux * push; c.z += uz * push;
   }
 }
+// (user: "my own players keep blocking my shots... make them a bit smarter so they get out the way"):
+// on your chances, a teammate in the lane from where you'll shoot (the ball once it's near you, else
+// you) to the goal mouth - the posts' wedge + LANE_CLEAR - side-steps out of it at LANE_RUN m/s.
+// (His body no longer stops the ball either: boxAtt.ghost.)
+const LANE_CLEAR = 1.3, LANE_RUN = 5.5;
+function teammatesOutOfLane() {
+  const pp = player.pelvisPos, b = ball.pos;
+  const from = Math.hypot(b.x - pp.x, b.z - pp.z) < 3 ? { x: b.x, z: b.z } : { x: pp.x, z: pp.z };
+  const gx = 0 - from.x, gz = GOAL_Z - from.z, L = Math.hypot(gx, gz) || 1, ux = gx / L, uz = gz / L;
+  for (const w of boxAtt.men) {
+    if (w.off || w.act || !w.body.visible) continue;
+    const rx = w.x - from.x, rz = w.z - from.z, along = rx * ux + rz * uz, side = rx * -uz + rz * ux;
+    if (along < -0.5 || along > L + 0.5) continue;   // behind you / past the goal line
+    const need = GOAL_HALF_W * Math.max(0, Math.min(1, along / L)) + LANE_CLEAR;
+    if (Math.abs(side) >= need) continue;
+    const sg = Math.sign(side) || (w.x >= from.x ? 1 : -1), to = need + 0.4;
+    const p = { x: from.x + ux * along - uz * sg * to, z: from.z + uz * along + ux * sg * to };
+    w.home = { ...w.home, x: p.x, z: p.z }; w.stand = p; w.speed = LANE_RUN;
+  }
+}
 function careerStep(dt) {
   if (!cm) return;
   if (celeb) { celebStep(dt); return; }
+  if (cm.phase === 'attack' && boxAtt.on) teammatesOutOfLane();
   if (cm.phase === 'attack') { if (cm.ball) careerBallStep(dt); else scrambleStep(dt); }
   else if (cm.phase === 'defend') {
     keeperBox.step(dt);

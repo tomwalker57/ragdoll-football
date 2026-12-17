@@ -263,7 +263,8 @@ export class Wingers {
     const c = new THREE.Vector3(w.x, STAND_Y + lift + 0.03 * run * Math.abs(Math.sin(w.phase)), w.z);
     const qb = q.clone().multiply(qx(0.12 * run + pitch));
     w.body.position.copy(c); w.body.quaternion.copy(qb);
-    if (w.rb) w.rb.setNextKinematicTranslation(w.body.visible ? { x: w.x, y: BODY_Y + lift, z: w.z } : { x: w.x, y: -20, z: w.z });
+    // (ghost: your own teammates - the ball goes through them, user: "my own players keep blocking my shots")
+    if (w.rb) w.rb.setNextKinematicTranslation(w.body.visible && !this.ghost ? { x: w.x, y: BODY_Y + lift, z: w.z } : { x: w.x, y: -20, z: w.z });
     w.legs.forEach((leg, i) => {
       const sd = i === 0 ? -1 : 1;
       let th = -0.55 * run * Math.sin(w.phase + (sd > 0 ? 0 : Math.PI)), knee = 0.15 + 0.9 * run * Math.max(0, Math.cos(w.phase + (sd > 0 ? 0 : Math.PI)));
