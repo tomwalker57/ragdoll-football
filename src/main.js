@@ -587,7 +587,14 @@ function scrambleStep(dt) {
   // away) or after FINAL_MAX
   if (sc.time <= 0 && !sc.final) {
     sc.final = true; sc.finalT = 0;
-    if (!simulating && !sc.single) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
+    // (career, user: "sometimes it says final play even when it's not": a mid-match scramble's clock
+    // running out is only the last ball of that attack - FINAL PLAY only at the very end of the match)
+    const n = sc.career ? cm?.next : null, endOfMatch = !sc.career || (n?.late && cm.half === 2);
+    if (!simulating && !sc.single) {
+      if (endOfMatch) showToast('FINAL PLAY', 'last chance - the whistle goes when this ball is dead', 1800);
+      else if (n?.late) showToast('LAST BALL', 'before half time - play this one out', 1800);
+      else showToast('LAST BALL', 'this attack ends when this ball is dead', 1600);
+    }
   }
   if (sc.final && (sc.finalT += dt) > FINAL_MAX && sc.endIn < 0) sc.endIn = 0.01;
   if (sc.endIn >= 0) { if ((sc.endIn -= dt) <= 0) endScramble(); return; }
@@ -2464,6 +2471,20 @@ const RUSH_IN = 25, RUSH_OUT = 3;   // /s: how fast a kick lifts the slow-mo, an
 let kickRushK = 0;
 const KEEPER_DIVE_SPEED = 0.25, DIVE_SLOW_IN = 8, DIVE_SLOW_OUT = 2;   // game speed mid-dive in goal; /s easing in / back out
 let keeperDiveK = 1;
+// (career in goal, user: "rebounds could get the slow mo too... they just fly in before you even have
+// chance to think"): once your save leaves it loose for one of their attackers, through his
+// follow-up, and the rebound chance's shot - × REBOUND_SLOW[difficulty] (no lifting it by pressing)
+const REBOUND_SLOW = [0.4, 0.5, 0.65], REBOUND_IN = 5, REBOUND_OUT = 1.5, REBOUND_FOR = 1.5;   // easy / medium / hard; /s; s after the follow-up
+let reboundK = 1;
+function reboundDanger() {
+  if (!cm || cm.phase !== 'defend' || !controller.keeperMode) return false;
+  const s = keeperBox.s, d = cm.def;
+  if (!s?.launched) return false;
+  if (keeperBox.level?.kind === 'rebound' && !s.touched && !s.result) return true;   // the rebound chance's shot
+  if (!d || d.cleared || d.done) return false;
+  if (d.rebound) return d.since < REBOUND_FOR && ball.speed > 3 && ball.pos.z > GOAL_Z - 0.2;   // he's followed it in (till it's dead)
+  return (d.looseT ?? 0) > 0 && boxAtt.on && boxAtt.men.some((w) => !w.off && Math.hypot(ball.pos.x - w.x, ball.pos.z - w.z) < BOX_CHASE.attRange);   // loose, one of theirs going for it
+}
 const INPUT_RUSH = 0.3, INPUT_RUSH_K = 0.7, FLICK_RATE = 6;   // real s it lasts, how much of the slow-mo it lifts, stick units / s that count as a flick
 let inputRush = 0, prevIn = null;
 function inputActivity(s, dt) {
@@ -2507,7 +2528,9 @@ function frame() {
   // KEEPER_DIVE_SPEED - a press mid-dive (the gloves) doesn't lift it
   const diving = controller.keeperMode && controller.ks?.fly > 0 && !controller.ks.push
     && player.parts.pelvis.body.translation().y > 0.35;   // (not once he's lying on the grass)
-  const base = speedNow * slow, diveTo = diving && base > KEEPER_DIVE_SPEED ? KEEPER_DIVE_SPEED / base : 1;
+  const rbTo = reboundDanger() ? REBOUND_SLOW[settings.difficulty] ?? 0.5 : 1;
+  reboundK = rbTo < reboundK ? Math.max(rbTo, reboundK - dt * REBOUND_IN) : Math.min(rbTo, reboundK + dt * REBOUND_OUT);
+  const base = speedNow * slow * reboundK, diveTo = diving && base > KEEPER_DIVE_SPEED ? KEEPER_DIVE_SPEED / base : 1;
   keeperDiveK = diveTo < keeperDiveK ? Math.max(diveTo, keeperDiveK - dt * DIVE_SLOW_IN) : Math.min(diveTo, keeperDiveK + dt * DIVE_SLOW_OUT);
   acc += dt * base * keeperDiveK;
   controller.timeScale = base * keeperDiveK;
@@ -2870,7 +2893,7 @@ window.game = {
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
     get listed() { return replayList; }, makeClip, watch: watchReplay, stopWatching, recorder, startScramble, get seq() { return { clipStart, seqFloor, count: recorder.count }; } },
-  get assist() { return assistLevel; }, set assist(v) { assistLevel = v; },
+  get assist() { return assistLevel; }, set assist(v) { assistLevel = v; }, get reboundK() { return reboundK; },
   reset() { player.reset(); controller.reset(); movement.momentum = 0; movement.amp = 0; },
   sim(seconds, inputs = {}, onStep = null) {
     simulating = true;
