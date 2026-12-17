@@ -80,7 +80,7 @@ export function loadCareer() {
     c.v = 2;
   }
   if (c && c.v === 2) { c.v = 3; c.money ??= START_MONEY; c.up ??= newUpgrades(); }
-  if (c) { c.money ??= START_MONEY; c.up ??= newUpgrades(); c.up.club ??= { stadium: 0 }; }
+  if (c) { c.money ??= START_MONEY; fixUpgrades(c); }
   return c;
 }
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
@@ -93,7 +93,7 @@ export function rng(seed) {
 export function newCareer(name, kit, seed = (Math.random() * 1e9) >>> 0) {
   const r = rng(seed);
   const teams = [{ name, kit, str: YOU_STR, you: true }, ...pickClubs(r, name).map(clubTeam)];
-  const c = { v: 3, seed, season: 1, teams, history: [], money: START_MONEY, up: newUpgrades() };
+  const c = { v: 3, seed, season: 1, teams, history: [], money: START_MONEY, up: newUpgrades(), fans: FANS.start };
   newSeason(c, r);
   return c;
 }
@@ -177,14 +177,18 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // (flattened, user: "went 5 nil down because I just kept conceding and couldn't get out the
 // cycle... flatten it a little": was decay 0.85, goal / conceded 0.28, slope 0.3, and a side
 // that's ahead now eases off - `chase`)
+// (flattened again, user 2026-12-17: "momentum is still maybe too strong because I always lose
+// and then when I do win I win 5-0": was start 1.6 (±0.9), decay 0.72, goal 0.2 / conceded 0.18,
+// slope 0.24, chase 0.05 - a bad start or one goal snowballed)
 export const M = {
-  start: 1.6,         // × (P(win) − P(lose)) from the odds: 6/1 away at the best = −0.9 (was 0.9 × the rating gap)
+  start: 0.9,         // × (P(win) − P(lose)) from the odds, within ±startMax: a long shot away = −0.55
+  startMax: 0.55,
   home: 0.08,         // (now in the odds)
-  decay: 0.72,        // each chance, the push left over
-  goal: 0.2, conceded: 0.18, miss: 0.05,
-  save: 0.05, saveXg: 0.2, catch: 0.1, catchXg: 0.25,
-  slope: 0.24,        // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
-  chase: 0.05,        // per goal behind: the side that's losing pushes on (more of the chances)
+  decay: 0.6,         // each chance, the push left over (back to the start quicker)
+  goal: 0.12, conceded: 0.12, miss: 0.04,
+  save: 0.05, saveXg: 0.15, catch: 0.08, catchXg: 0.2,
+  slope: 0.2,         // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
+  chase: 0.08,        // per goal behind: the side that's losing pushes on (more of the chances)
 };
 // ---- money and upgrades (user: "depending on score you could earn money to spend on upgrades...
 // slowly over many games you'll feel your player and team get better") ----
@@ -196,6 +200,9 @@ export const UPGRADES = [
   // (user: "club upgrades... a stadium upgrade, you earn more money for wins and draws and league
   // finish position each time you buy it, so it's an investment... the stadium visibly got nicer")
   { key: 'club.stadium', area: 'CLUB', name: 'Stadium', desc: 'a bigger, better ground: +25% money for results and the season prize each level, a bit more home advantage', cost: [10, 18, 28, 40, 55] },
+  // (user: "fan happiness... affects your income from matches... other upgrades which improve fan happiness")
+  { key: 'club.fanzone', area: 'CLUB', name: 'Fan zone', desc: 'match-day fun: +1.5 fan happiness after every match a level', cost: [5, 9, 14, 20, 27] },
+  { key: 'club.community', area: 'CLUB', name: 'Community', desc: 'the fans stick with you: defeats cost 15% less happiness a level', cost: [4, 7, 11, 15, 20] },
   { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+4% a level)' },
   { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+5% a level)' },
   { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+4% a level)' },
@@ -204,15 +211,25 @@ export const UPGRADES = [
   { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+4% a level)' },
   { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+5% a level)' },
   { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+12% a level)' },
+  // (user: "if you want a similar one for keeper you could upgrade how fast he gets up"; side steps faster)
+  { key: 'gk.recover', area: 'KEEPER', name: 'Recovery', desc: 'up off the grass quicker after a dive (+10% a level)' },
+  { key: 'gk.agility', area: 'KEEPER', name: 'Agility', desc: 'quicker side steps and back steps in goal (+7% a level)' },
 ];
-export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0 }, club: { stadium: 0 } });
+export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0, recover: 0, agility: 0 }, club: { stadium: 0, fanzone: 0, community: 0 } });
+// (older saves: the newer upgrade slots, and the fans)
+export function fixUpgrades(c) {
+  c.up ??= newUpgrades(); c.up.club ??= {}; c.up.gk ??= {};
+  for (const k of ['stadium', 'fanzone', 'community']) c.up.club[k] ??= 0;
+  for (const k of ['jump', 'dive', 'catch', 'recover', 'agility']) c.up.gk[k] ??= 0;
+  c.fans ??= FANS.start;
+}
 export const STADIUM = { money: 0.25, home: 0.03 };   // per stadium level: × money for results / prize, + starting momentum at home
 export function upLevel(c, key) { const [a, b] = key.split('.'); return (b ? c.up?.[a]?.[b] : c.up?.[a]) ?? 0; }
 // £m for the next level: 2, 4, 6, 8, 10 (the club ones have their own prices)
 export const upgradeCost = (lvl, key) => UPGRADES.find((u) => u.key === key)?.cost?.[lvl] ?? 2 + 2 * lvl;
 export function buyUpgrade(c, key) {
   const lvl = upLevel(c, key), cost = upgradeCost(lvl, key);
-  c.up.club ??= { stadium: 0 };
+  fixUpgrades(c);
   if (lvl >= UP_MAX || c.money < cost) return false;
   c.money -= cost;
   const [a, b] = key.split('.');
@@ -222,13 +239,33 @@ export function buyUpgrade(c, key) {
 }
 // your club's rating: every level counts, midfield and defence most
 export function teamStr(c) {
-  const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch;
+  const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch + (u.gk.recover ?? 0) + (u.gk.agility ?? 0);
   return +Math.min(0.95, YOU_STR + 0.008 * player + 0.025 * (u.mid + u.def)).toFixed(3);
 }
-// a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal
-export function matchMoney(us, them, wonders = 0, stadium = 0) {
-  return Math.round((us > them ? 5 : us === them ? 2 : 1) * (1 + STADIUM.money * stadium)) + us + (them === 0 ? 1 : 0) + 2 * wonders;
+// a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal,
+// all × the fans (fansMoney: 0.7 unhappy .. 1.3 delighted)
+export function matchMoney(us, them, wonders = 0, stadium = 0, fans = FANS.start) {
+  return Math.max(1, Math.round((Math.round((us > them ? 5 : us === them ? 2 : 1) * (1 + STADIUM.money * stadium)) + us + (them === 0 ? 1 : 0) + 2 * wonders) * fansMoney(fans)));
 }
+// ---- fan happiness 0..100 (user: "good celebrations could improve fan happiness, which could be another
+// thing which affects your income from matches and another bar / metric to keep high") ----
+// after a match: result (win / draw / loss, defeats softened by Community), goals for / against,
+// the match's celebrations (main.js adds them to m.fanCeleb), + the Fan zone; then eased a little
+// back towards `mid` so it never sticks at either end
+export const FANS = { start: 50, win: 6, draw: 0, loss: -7, goal: 1, goalMax: 4, conceded: -1, concededFrom: 2, fanzone: 1.5, community: 0.15, ease: 0.06, mid: 50, money: [0.7, 1.3], home: 0.05 };
+export const fansMoney = (f) => FANS.money[0] + (FANS.money[1] - FANS.money[0]) * Math.max(0, Math.min(100, f)) / 100;
+export function fanChange(c, m) {
+  const u = c.up?.club ?? {};
+  let d = m.us > m.them ? FANS.win : m.us === m.them ? FANS.draw : FANS.loss * (1 - FANS.community * (u.community ?? 0));
+  d += Math.min(FANS.goalMax, m.us * FANS.goal) + FANS.conceded * Math.max(0, m.them - FANS.concededFrom);
+  d += m.fanCeleb ?? 0;
+  d += FANS.fanzone * (u.fanzone ?? 0);
+  const f0 = c.fans ?? FANS.start, f1 = f0 + d;
+  return Math.max(0, Math.min(100, f1 + (FANS.mid - f1) * FANS.ease)) - f0;
+}
+// a celebration's fan happiness: score 0..100 × how much the goal mattered (an equaliser / a goal
+// that puts you ahead, late on, a wonder goal count more)
+export function celebFans(score, weight) { return Math.round(score / 100 * 5 * weight * 10) / 10; }
 // the end of the season: prize money by where you finished (top £20m .. bottom £1m, × the stadium)
 export const seasonPrize = (pos, n = LEAGUE_SIZE, stadium = 0) => Math.round(Math.max(1, Math.round(20 * (n - pos) / (n - 1))) * (1 + STADIUM.money * stadium));
 
@@ -279,7 +316,7 @@ const TEMPO = [0.7, 1.15];     // a cagey match .. an open one (fewer / more cha
 const OPEN = [-0.06, 0.04];    // and their chances' xGOT nudged by it
 // a goal's quality (user: "better goals increase your momentum... a bicycle kick gives you a
 // much higher chance of winning the game overall"): q = { xg, acro, header, volley, kmh }
-export const STYLE = { lowXg: 0.25, acro: 0.3, aerial: 0.08, fast: 0.08, fastKmh: 90, max: 0.6, keep: 0.4 };
+export const STYLE = { lowXg: 0.2, acro: 0.2, aerial: 0.06, fast: 0.06, fastKmh: 90, max: 0.35, keep: 0.25, wonder: 0.18 };   // (was max 0.6, keep 0.4, a wonder goal ≥ 0.3)
 export function goalStyle(q) {
   if (!q) return 0;
   let s = STYLE.lowXg * (1 - Math.min(1, q.xg ?? 0.5));
@@ -292,8 +329,8 @@ export function newMatch(c) {
   const f = yourFixture(c), you = rating(c, 0);
   // (user: "a game we're highly unlikely to win, your momentum should start very low"): from the
   // bookies - their win chance minus their lose chance (home advantage is in it), + the stadium at home
-  const o = matchOdds(c, f), st = f.home ? STADIUM.home * (c.up?.club?.stadium ?? 0) : 0;
-  const base = Math.max(-0.9, Math.min(0.9, M.start * (o.win - o.lose) + st));
+  const o = matchOdds(c, f), st = f.home ? STADIUM.home * (c.up?.club?.stadium ?? 0) + FANS.home * ((c.fans ?? FANS.start) - FANS.mid) / 50 : 0;   // (+ a happy home crowd)
+  const base = Math.max(-M.startMax, Math.min(M.startMax, M.start * (o.win - o.lose) + st));
   const r = rng(c.seed + c.season * 7 + c.round * 1009);
   const tempo = TEMPO[0] + (TEMPO[1] - TEMPO[0]) * r();
   const open = OPEN[0] + (OPEN[1] - OPEN[0]) * (tempo - TEMPO[0]) / (TEMPO[1] - TEMPO[0]);
@@ -358,7 +395,7 @@ export function applyOutcome(m, c, o) {
     m.mom += style; m.base = Math.min(0.9, m.base + STYLE.keep * style);
     m.lastStyle = style;
     const what = o.quality ? [o.quality.acro && 'acrobatic', o.quality.header ? 'header' : o.quality.volley ? 'volley' : null].filter(Boolean).join(' ') : '';
-    m.log.push({ minute: ch.minute, text: o.goals ? `GOAL - ${style >= 0.3 ? 'a wonder goal' : what ? `a ${what}` : ch.kind === 'counter' ? 'on the counter' : 'you finished it'}${o.quality?.xg != null ? ` (xG ${o.quality.xg.toFixed(2)})` : ''}` : ch.kind === 'scramble' ? 'chances came and went' : 'chance gone', good: o.goals > 0 });
+    m.log.push({ minute: ch.minute, text: o.goals ? `GOAL - ${style >= STYLE.wonder ? 'a wonder goal' : what ? `a ${what}` : ch.kind === 'counter' ? 'on the counter' : 'you finished it'}${o.quality?.xg != null ? ` (xG ${o.quality.xg.toFixed(2)})` : ''}` : ch.kind === 'scramble' ? 'chances came and went' : 'chance gone', good: o.goals > 0 });
   } else {
     const xg = o.xg ?? 0;
     if (o.result === 'GOAL') { m.them++; m.mom -= M.conceded; m.log.push({ minute: ch.minute, text: `conceded${o.reboundGoal ? ' - the rebound' : ''}${xg ? ` (xGOT ${xg.toFixed(2)})` : ''}`, bad: true }); }

@@ -297,6 +297,16 @@ const SUPPORT_COM_BOOST = 3;    // weight-over-the-standing-foot help is this mu
 const GET_UP_TIME = 1.4;
 const GET_UP_STRENGTH_IN = 0.25; // fraction of the get-up over which the muscles go from limp to full
 const GET_UP_HELP = 1;
+// (user: "the keeper could get up a bit faster, rebounds are still so hard"): in goal the get-up takes
+// KEEPER_GET_UP_TIME ÷ A.keeperRecover (career upgrade), everything in it sped up to match; X also gets him up
+// GU_TUNE (keeper get-up): t = time, h = hips' sideways speed kept a step (0.9 swung him ~1 m),
+// hips wait for the chest (≤ hip0 + hip1 × chest up), not over until chest and hips are upEnd
+// upright (≤ extra s longer), then rec s of hip support. Up in ~0.65 s (was ~1.1), 21/24 stand
+// (the old one 18/24 in the same test), drift ~0.35 m.
+export const GU_TUNE = { t: 0.75, h: 0.7, rec: 0.3, extra: 0.8, hip0: 0.35, hip1: 0.6, upEnd: 0.98 };
+const KEEPER_GET_UP_TIME = 0.75;
+// in goal the shuffle / back step is pushed at this (× A.keeperAgility, career upgrade; was SHIMMY_SPEED 2)
+const KEEPER_SHUFFLE_SPEED = 2.8;
 const GET_UP_TURN_RATE = 3.5;
 const GET_UP_PUSH_RATE = 2.4; // rad/s: the chest rising on the arms (first stage of the get-up) // rad/s: how fast the body turns upright
 const TILT_HELP_FROM = 0.45; // rad of torso tilt where the balance help starts fading...
@@ -366,6 +376,10 @@ const LEAN_DEADZONE = 0.05;      // rad of weight lean that doesn't count (norma
 // legs caught in an odd position or a foot snagged under you used to give a tiny hop
 const JUMP_TOPUP = [0.3, 3.2];
 const JUMP_TOPUP_STAND = [0.3, 2.9]; // standing jumps: take-off speed (m/s) tap .. full - full ~3.2 m/s = feet ~0.6 m up (was 4.3: ~1.5 m)
+// (user: "press X on the ground as a goalkeeper and you end up skidding for ages"): X let go as a
+// dive lands (or lying on the grass) fired a normal jump from the lying body - a diving jump along
+// the grass, ~2.5-3 m more. In goal a jump needs the head above JUMP_MIN_HEAD (crouched ~1.0+).
+const JUMP_MIN_HEAD = 0.7;
 const JUMP_BUFFER = 0.25;       // s (game time): let go of X this long before landing still jumps as you land
 const JUMP_GRACE = 0.25;        // s: let go of X this soon after bouncing off the grass (a landing's rebound) still jumps
 const TAKEOFF_MIN = 0.06;        // s: the take-off can't end before this (feet briefly off the grass on the toes at release)
@@ -419,6 +433,9 @@ export class BodyController {
     this.kneeBase = { L: STANCE.knee, R: STANCE.knee }; // knee bend without trigger
     this.jumpPower = 0;    // power of the current take-off
   }
+
+  // how long a get-up takes (quicker in goal, quicker still with the career Recovery upgrade)
+  getUpDur() { return this.keeperMode ? GU_TUNE.t / (A.keeperRecover ?? 1) : GET_UP_TIME; }
 
   reset() {
     this.keeperHands = null;   // (keeper sandbox: glove / punch state)
@@ -1081,8 +1098,10 @@ export class BodyController {
     let turning = 0;
 
     // △: get back up (from lying on your front, back or side)
-    if (s.pressed?.getUp) {
-      this.getUp = GET_UP_TIME;
+    if (s.pressed?.getUp || (this.keeperMode && this.down && jumpPressed)) {
+      if (!s.pressed?.getUp) this.keeperXCancel = true;
+      this.getUpExtra = 0;   // (X got him up: held on, it doesn't charge a jump)
+      this.getUp = this.getUpDur();
       // which way up are you lying? (chest facing the grass = press-up; facing the sky = sit-up)
       const r = P.parts.torso.body.rotation();
       const chest = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
@@ -1109,7 +1128,7 @@ export class BodyController {
     // (getting up: strength comes back over the first part of the get-up -
     // switching straight from limp to full yanked him into a squat at once)
     P.unlimp = {};
-    P.limp = this.down ? DOWN_LIMP : this.getUp > 0 ? lerp(DOWN_LIMP, 1, clamp((1 - this.getUp / GET_UP_TIME) / GET_UP_STRENGTH_IN, 0, 1)) : 1;
+    P.limp = this.down ? DOWN_LIMP : this.getUp > 0 ? lerp(DOWN_LIMP, 1, clamp((1 - this.getUp / this.getUpDur()) / GET_UP_STRENGTH_IN, 0, 1)) : 1;
     this.downTime = this.down ? (this.downTime ?? 0) + dt : 0;
     const kickingDown = ['L', 'R'].some((l) => (l === 'L' ? s.l2 : s.r2) > 0.1 || this.snap?.[l]?.time > 0);
     if (this.down && this.downTime > DOWN_SETTLE && !kickingDown) {
@@ -1132,7 +1151,17 @@ export class BodyController {
       // rate and the hips lifted to each stage's height (no flinging about).
       this.getUp -= dt;
       this.movement.idle(dt);
-      const k = 1 - this.getUp / GET_UP_TIME;
+      // (in goal, the quick get-up: the hips rose before the chest from face down and he
+      // jackknifed onto his head - the hips wait for the chest, and the get-up isn't over
+      // until the chest is up (at most GU_TUNE.extra longer))
+      let chestUp = 1;
+      if (this.keeperMode) {
+        const r = P.parts.torso.body.rotation(); chestUp = 1 - 2 * (r.x * r.x + r.z * r.z);
+        const pr = P.parts.pelvis.body.rotation(), hipsUp = 1 - 2 * (pr.x * pr.x + pr.z * pr.z);
+        // (and not over until he's really upright: ending ~25° over, the help let go and he toppled - the old get-up too)
+        if (this.getUp < 0.05 && Math.min(chestUp, hipsUp) < GU_TUNE.upEnd && (this.getUpExtra = (this.getUpExtra ?? 0) + dt) < GU_TUNE.extra) this.getUp = 0.05;
+      }
+      const k = 1 - this.getUp / this.getUpDur();
       // (one steady rise: before, the squat came almost at once and then he sat
       // in it for most of a second before standing)
       const crouch = k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
@@ -1146,15 +1175,18 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, lerp(STANCE.ankleX, 0.6, crouch), tt);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * STANCE.hipZ, tt);
       }
-      const hipTarget = k < 0.25 ? 0.3 : k < 0.45 ? lerp(0.3, 0.55, (k - 0.25) / 0.2) : lerp(0.55, 0.92, (k - 0.45) / 0.55);
+      let hipTarget = k < 0.25 ? 0.3 : k < 0.45 ? lerp(0.3, 0.55, (k - 0.25) / 0.2) : lerp(0.55, 0.92, (k - 0.45) / 0.55);
       // (stage 1 slower: the chest rises on the arms, like a press-up)
       // (the chest leads early on, then the hips; steered part by part here -
       // turning the whole body as one piece would swing the legs into the grass)
-      this.steerUpright('torso', k < 0.3 ? GET_UP_PUSH_RATE : GET_UP_TURN_RATE);
-      if (k > 0.2) this.steerUpright('pelvis', GET_UP_TURN_RATE);
+      const fast = GET_UP_TIME / this.getUpDur();   // (a quicker get-up turns and rises quicker)
+      this.steerUpright('torso', (k < 0.3 ? GET_UP_PUSH_RATE : GET_UP_TURN_RATE) * fast);
+      if (k > 0.2) this.steerUpright('pelvis', GET_UP_TURN_RATE * fast);
       const pel = P.parts.pelvis.body, v = pel.linvel(), y = pel.translation().y;
-      pel.setLinvel({ x: v.x * 0.9, y: clamp((hipTarget - y) * 6, -1, 2), z: v.z * 0.9 }, true);
-      if (this.getUp <= 0) this.getUpFace = null;
+      if (this.keeperMode) hipTarget = Math.min(hipTarget, GU_TUNE.hip0 + GU_TUNE.hip1 * clamp(chestUp, 0, 1));
+      const hk = this.keeperMode ? GU_TUNE.h : 0.9;   // (in goal the quick get-up swung the hips ~1 m sideways)
+      pel.setLinvel({ x: v.x * hk, y: clamp((hipTarget - y) * 6 * fast, -1, 2 * fast), z: v.z * hk }, true);
+      if (this.getUp <= 0) { this.getUpFace = null; this.getUpExtra = 0; if (this.keeperMode && GU_TUNE.rec) this.recover = GU_TUNE.rec; }   // (in goal: a moment of hip support at the end - the quick get-up sometimes sank back down)
       this.triggerKicks(s, t);
     } else if (this.down) {
       // lying on the grass: legs relaxed, no running, no help (△ to get up)
@@ -1173,7 +1205,7 @@ export class BodyController {
       if (!s.body || dv.t > DIVE_MAX_TIME) {
         // (lying after the dive: stay down until △)
         this.dive = null; P.setSliding(false);
-        if (P.headHeight < DOWN_HEAD) this.down = true; else this.getUp = GET_UP_TIME;
+        if (P.headHeight < DOWN_HEAD) this.down = true; else this.getUp = this.getUpDur();
       } else {
         // (a running fall carries only its own momentum until it's down: pushing
         // the hips + chest on at running speed while the feet grip spun him
@@ -1229,7 +1261,7 @@ export class BodyController {
       // the legs are yours - tackle, hook the ball, kick it - still sliding)
       if ((!s.body && !s.legs) || target < 0.4 || sl.t > SLIDE_MAX_TIME) {
         // (a slide is a move, not a fall: you get up from it by yourself)
-        this.slide = null; P.setSliding(false); this.getUp = GET_UP_TIME;
+        this.slide = null; P.setSliding(false); this.getUp = this.getUpDur();
       } else {
         // carried along firmly on the run-up (the trailing foot mustn't brake it)
         this.movement.pushTowards((sl.vx / sp0) * target, (sl.vz / sp0) * target, dt * SLIDE_CARRY);
@@ -1377,7 +1409,7 @@ export class BodyController {
       this.chargeStick = { x: 0, y: 0 };
       const sq = SHIMMY_SQUAT * Math.min(1, 0.4 + this.crouch);
       // (pushed at a set speed: the deep squat's short steps alone barely moved him)
-      const sv = SHIMMY_SPEED * Math.min(1, moveStick / 0.75) / Math.max(moveStick, 1e-3);
+      const sv = (this.keeperMode ? KEEPER_SHUFFLE_SPEED * (A.keeperAgility ?? 1) : SHIMMY_SPEED) * Math.min(1, moveStick / 0.75) / Math.max(moveStick, 1e-3);
       this.movement.update(s.lx, s.ly, dt, Math.min(1, dt * 20), this.heading, faceTurn, sq, { x: s.lx * sv, z: s.ly * sv });
       turning = faceTurn;
     } else if (jumpHeld && !airborne && layer === 'walk' && moveStick < 0.12 && speedNow > CROUCH_STEP_SPEED && !(this.getUp > 0) && !this.down) {
@@ -1432,7 +1464,7 @@ export class BodyController {
         p['ankle' + leg].x = lerp(p['ankle' + leg].x, STANCE.ankleX + CROUCH_ANKLE * c + ln.ankleX, t);
         p['ankle' + leg].z = lerp(p['ankle' + leg].z, -sign * (STANCE.hipZ + kw) + ln.ankleZ, t);
       }
-    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && (!airborne || (!this.inJump && P.airTime < JUMP_GRACE && P.headHeight > 1.0) || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
+    } else if (jumpReleased && this.crouch > JUMP_MIN_POWER && ((!airborne && (P.headHeight > JUMP_MIN_HEAD || !this.keeperMode)) || (!this.inJump && P.airTime < JUMP_GRACE && P.headHeight > 1.0) || (this.shimmied && layer === 'body' && P.airTime < SHIMMY_GRACE && P.headHeight > 0.8))) {
       // (out of the shimmy a full lean tips you so fast that the feet are off
       // the grass a moment before you let go: that still springs)
       const jp = this.crouch;
@@ -1939,7 +1971,7 @@ export class BodyController {
     if (this.getUp > 0) {
       // the arms do the work of getting up: press-up from the front, hands
       // behind you from the back, then forward for balance as you rise
-      const k = 1 - this.getUp / GET_UP_TIME;
+      const k = 1 - this.getUp / this.getUpDur();
       leanX = leanZ = headX = headZ = runLean = 0;
       if (k < 0.3) {
         const push = k / 0.3; // elbows straighten as you push
@@ -2157,7 +2189,7 @@ export class BodyController {
       // (get-up: the capped steering does the turning; the assist's upright pull
       // only comes in later - at full strength it threw the chest up at ~9 rad/s)
       // (a right-stick save in goal: no help at all - it pulled small saves back onto his feet)
-      helpScale: this.ks?.fly > 0 ? 0 : (this.getUp > 0 ? GET_UP_HELP * clamp(((1 - this.getUp / GET_UP_TIME) - 0.15) / 0.35, 0.15, 1) : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? (layer === 'legs' && !airborne ? LEGS_HELP : 1) : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - BODY_LEAN_LETGO * leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
+      helpScale: this.ks?.fly > 0 ? 0 : (this.getUp > 0 ? GET_UP_HELP * clamp(((1 - this.getUp / this.getUpDur()) - 0.15) / 0.35, 0.15, 1) : this.down || this.dive ? 0 : this.slide ? (this.slide.t < SLIDE_THROW_TIME ? SLIDE_THROW_HELP : SLIDE_UPRIGHT_HELP) : this.recover > 0 ? 1.8 : runningOn ? 1 - RUN_LEAN_HELP * Math.min(1, leanMag / fallStick) : this.glide ? (layer === 'legs' && !airborne ? LEGS_HELP : 1) : layer === 'legs' && !airborne ? LEGS_HELP : layer === 'body' && !airborne ? 1 - BODY_LEAN_LETGO * leanMag ** 1.5 : 1) * (ownMove ? 1 : tiltHelp),
       keepWeightOverFeet: !(this.ks?.fly > 0) && !this.slide && !this.dive && !this.down && ((layer !== 'walk' || this.standing) || this.recover > 0 || this.getUp > 0) && this.jumpTimer <= 0 && !leaningJump
         // (no braking while the run carries you - but in R1 with a leg up, once
         // the run has mostly faded the weight comes back over the standing foot:

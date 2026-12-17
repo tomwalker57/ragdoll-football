@@ -26,6 +26,8 @@ export const DEFAULT_ATTRIBUTES = {
 
   // In goal
   keeperDive: 1.0,      // how far the keeper's spring carries him (career upgrades)
+  keeperRecover: 1.0,   // how quickly he gets up off the grass (career upgrade)
+  keeperAgility: 1.0,   // side steps / back steps in goal (career upgrade)
 
   // In the air
   airControl: 1.0,      // how fast you can build flips / rolls

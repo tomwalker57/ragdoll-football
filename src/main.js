@@ -14,7 +14,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
-import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM } from './career.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, REPLAY_V, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -180,8 +180,9 @@ function checkGoal(dt) {
     if (gameMode === 'career' && cm) {
       const t = sinceTouch < 3 ? lastTouch : null, foot = t && /^(foot|shin)/.test(t.part);
       cm.goalQ = { xg: curShot && sinceTouch < 3 ? curShot.xg : null, acro: !!(t && (t.upside || t.feetY >= 0.5)), header: t?.part === 'head', volley: !!(foot && t.air), kmh: shotMax * 3.6 };
-      wonder = goalStyle(cm.goalQ) >= 0.3;
-      if (wonder) cm.wonders = (cm.wonders ?? 0) + 1;
+      wonder = goalStyle(cm.goalQ) >= STYLE.wonder;
+      cm.lastWonder = wonder;
+      if (wonder) { cm.wonders = (cm.wonders ?? 0) + 1; if (!simulating) earn('wonderGoal'); }
     }
     if (!simulating) {
       const xg = curShot && sinceTouch < 3 ? ` · ${xgText(curShot.xg)}` : '';   // (how hard a chance it was)
@@ -444,8 +445,12 @@ function practiceStep(dt) {
 // now just over the bar, which fades while it's in the way: BAR_FADE)
 // (v3, user: "closer to what the keeper sees… angle slightly to match where the ball is
 // coming from": back 3.4 / up 2.5 / fov 64 before; turn = share of the ball's bearing)
-const KEEPER_CAM = { back: 2.6, up: 2.15, side: 0.45, lookOut: 8, lookY: 1.3, fov: 70, net: 0.18, turn: 0.55, turnMax: 0.6, turnRate: 3 };
-let keeperCamYaw = 0, keeperCamWant = 0;
+// (v4, user: "the camera slides across behind you rather than tilting and spinning… the ball
+// coming towards the camera, more like what the keeper would see"): turn 0 = never swings
+// round; the camera slides sideways after you (side 0.9 of your x, at slideRate / s, within
+// ±slideMax), always looking straight out - the sticks never turn either
+const KEEPER_CAM = { back: 2.6, up: 2.15, side: 0.9, slideRate: 5, slideMax: 3.6, lookOut: 8, lookY: 1.3, fov: 70, net: 0.18, turn: 0, turnMax: 0.6, turnRate: 3 };
+let keeperCamYaw = 0, keeperCamWant = 0, keeperCamX = 0;
 const BODY_FADE = 0.35, BODY_FADE_NEAR = 0.1;   // the keeper's opacity while his body hides the ball; m of margin round each part
 let bodyFade = 1;
 const BAR_FADE = 0.3, BAR_FADE_NEAR = 0.25;   // crossbar opacity while in the way; m around it that counts
@@ -704,12 +709,15 @@ function careerAttrs(role) {
   const pace = 1 + 0.04 * (role === 'att' ? u('att.pace') : 0);
   A.jogSpeed = D.jogSpeed * pace; A.sprintSpeed = D.sprintSpeed * pace; A.acceleration = D.acceleration * pace;
   A.keeperDive = 1 + 0.05 * (role === 'gk' ? u('gk.dive') : 0);
+  A.keeperRecover = 1 + 0.1 * (role === 'gk' ? u('gk.recover') : 0);   // (get up quicker)
+  A.keeperAgility = 1 + 0.07 * (role === 'gk' ? u('gk.agility') : 0);   // (side / back steps)
   keeperBox.catchK = 1 + 0.12 * (role === 'gk' ? u('gk.catch') : 0);
   careerAttrsOn = !!role;
 }
 function startCareerMatch() {
   if (!career || seasonOver(career)) return;
   cm = newMatch(career); cm.phase = 'card';
+  cm.pWin = matchOdds(career, cm).win;   // (giant killer: a win the bookies gave you < 25%)
   gameMode = 'career';
   careerPark();
   const opp = career.teams[cm.opp];
@@ -752,7 +760,11 @@ function careerContinue() {
     finishRound(career, cm.us, cm.them);
     // (money for upgrades: by the result, goals, clean sheets, wonder goals; prize money at the end of the season - more with a bigger stadium)
     const stadium = upLevel(career, 'club.stadium');
-    const earned = matchMoney(cm.us, cm.them, cm.wonders ?? 0, stadium);
+    // (fans: the result, goals, your celebrations, the fan zone - then the money goes by how happy they are)
+    const fansBefore = career.fans ?? FANS.start, fd = fanChange(career, cm);
+    career.fans = Math.round((fansBefore + fd) * 10) / 10;
+    const earned = matchMoney(cm.us, cm.them, cm.wonders ?? 0, stadium, career.fans);
+    careerFullTimeAchievements(fansBefore);
     career.money = (career.money ?? 0) + earned;
     let prize = 0;
     if (seasonOver(career)) { prize = seasonPrize(career.history.at(-1).pos, career.teams.length, stadium); career.money += prize; }
@@ -760,7 +772,7 @@ function careerContinue() {
     if (!simulating && starsAfter !== starsBefore) setTimeout(() => showToast(starsAfter > starsBefore ? 'YOUR RATING IS UP' : 'YOUR RATING HAS DROPPED', `${clubStarText(starsBefore)} → ${clubStarText(starsAfter)} - from your results`, 2600), 3300);
     saveCareer(career);
     const res = cm.us > cm.them ? 'WON' : cm.us < cm.them ? 'LOST' : 'DREW';
-    if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name} · +£${earned}m${prize ? ` · season prize +£${prize}m` : ''} to spend on upgrades`, 3200); if (cm.us > cm.them) sound.cheer(); }
+    if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name} · +£${earned}m${prize ? ` · season prize +£${prize}m` : ''} to spend on upgrades · fans ${Math.round(career.fans)}% (${fd >= 0 ? '+' : ''}${fd.toFixed(1)})`, 3200); if (cm.us > cm.them) sound.cheer(); }
     cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0;
     return;
   }
@@ -1008,6 +1020,19 @@ function placeBoxMen(s) {
     if (q) { d.off = false; put(d, q); } else { d.off = true; for (const m of [d.body, ...d.legs, ...d.arms]) m.visible = false; }
   });
   boxDef.men.forEach((d, i) => { if (i >= n) { d.off = true; for (const m of [d.body, ...d.legs, ...d.arms]) m.visible = false; } });
+  // (user: "occasionally there's no defenders at all so they have infinite time on rebounds"): there's
+  // always one of yours - if no marker found room, one goes wherever fits, the rules loosened step by step
+  if (!boxDef.men.some((w) => !w.off)) {
+    const d = boxDef.men[0];
+    for (const gap of [1.2, 0.9, 0.6, 0]) {
+      let q = null;
+      for (let k = 0; k < 40 && !q; k++) {
+        const c = { x: (Math.random() * 2 - 1) * 6, z: GOAL_Z + 3 + Math.random() * 7 };
+        if (lines.every((L) => segD(c, L) > gap) && taken.every((t) => Math.hypot(t.x - c.x, t.z - c.z) > 1.2) && Math.hypot(c.x - s.spot.x, c.z - s.spot.z) > 2.5) q = c;
+      }
+      if (q) { d.off = false; for (const m of [d.body, ...d.legs, ...d.arms]) m.visible = true; put(d, q); break; }
+    }
+  }
 }
 // a loose ball after you've got a hand to it: the nearest men go for it; an attacker who gets
 // there first shoots (once a chance), a defender clears it
@@ -1018,9 +1043,12 @@ function careerBoxStep(dt, s, d) {
     && b.z > GOAL_Z + 0.3 && b.y < 2.5 && ball.speed < BOX_CHASE.maxSpeed;
   d.looseT = loose ? (d.looseT ?? 0) + dt : 0;
   const men = [...boxAtt.men.filter((w) => !w.off).map((w) => [w, 'att']), ...boxDef.men.filter((w) => !w.off).map((w) => [w, 'def'])];
+  // (the nearest of yours always goes for a loose ball, however far: one 5 m+ away used to leave it there for ever)
+  let nearDef = null, nd = 1e9;
+  for (const [w, side] of men) if (side === 'def') { const dd = Math.hypot(b.x - w.x, b.z - w.z); if (dd < nd) { nd = dd; nearDef = w; } }
   for (const [w, side] of men) {
     const aim = { x: b.x + bv.x * 0.25, z: b.z + bv.z * 0.25 }, dist = Math.hypot(b.x - w.x, b.z - w.z);
-    const goes = side === 'att' ? !d.rebound && dist < BOX_CHASE.attRange : dist < BOX_CHASE.range && d.looseT > BOX_CHASE.defWait;
+    const goes = side === 'att' ? !d.rebound && dist < BOX_CHASE.attRange : (dist < BOX_CHASE.range || w === nearDef) && d.looseT > BOX_CHASE.defWait;
     if (loose && goes) { w.home = { ...w.home, ...aim }; w.speed = BOX_CHASE[side]; }
     else { w.home = { ...w.home, ...w.stand }; w.speed = undefined; w.look = { x: b.x, z: b.z }; }
     if (!loose || dist > BOX_CHASE.reach || b.y > BOX_CHASE.maxY || w.hit >= 0 || (side === 'def' && d.looseT < BOX_CHASE.defWait)) continue;
@@ -1043,9 +1071,22 @@ function careerBoxStep(dt, s, d) {
       if (!simulating) showToast('Cleared!', 'your defender hacks it away');
     }
   }
+  boxSeparate(men.map(([w]) => w));
+}
+// (user: "our defender and their attacker sort of glitch inside each other and flash lots when they're in
+// the same spot"): two men chasing the same ball ran into the same spot - they're kept BOX_SEP apart
+const BOX_SEP = 0.7;
+function boxSeparate(men) {
+  for (let i = 0; i < men.length; i++) for (let j = i + 1; j < men.length; j++) {
+    const a = men[i], c = men[j], dx = c.x - a.x, dz = c.z - a.z, dd = Math.hypot(dx, dz);
+    if (dd >= BOX_SEP) continue;
+    const ux = dd > 1e-3 ? dx / dd : 1, uz = dd > 1e-3 ? dz / dd : 0, push = (BOX_SEP - dd) / 2;
+    a.x -= ux * push; a.z -= uz * push; c.x += ux * push; c.z += uz * push;
+  }
 }
 function careerStep(dt) {
   if (!cm) return;
+  if (celeb) { celebStep(dt); return; }
   if (cm.phase === 'attack') { if (cm.ball) careerBallStep(dt); else scrambleStep(dt); }
   else if (cm.phase === 'defend') {
     keeperBox.step(dt);
@@ -1057,13 +1098,95 @@ function careerStep(dt) {
     const settled = keeperSettled(s) && (!d.rebound || s.result === 'GOAL' || d.since > 1.8);
     if (s.result && !s.recDone && settled) keeperRecords(s);
     if (!d.done && s.result && settled) { d.done = true; d.wait = RESULT_DELAY; }
-    if (d.done && (d.wait -= dt) <= 0) careerChanceOver({ side: 'them', result: s.result, xg: s.xg ?? 0, safe: s.safe || d.cleared, claimed: !!s.cross?.claimed, reboundDone: d.rebound || d.cleared, reboundGoal: d.rebound && s.result === 'GOAL' });
+    if (d.done && (d.wait -= dt) <= 0) careerChanceOver({ side: 'them', result: s.result, xg: s.xg ?? 0, safe: s.safe || d.cleared, claimed: !!s.cross?.claimed, reboundDone: d.rebound || d.cleared, reboundShot: d.rebound, reboundGoal: d.rebound && s.result === 'GOAL' });
   }
 }
 // a chance is over: the score and momentum move on; a follow-up (a counter after a catch, a
 // rebound off a parry into danger, the second late shot) is played straight away
+// ---- celebrations (career, user: "a chance to celebrate especially after important goals, and maybe a
+// good celebration could improve fan happiness") ----
+// CELEB_TIME game seconds after your goal (□ ends it early), judged from what you do: a run to the
+// fans, leaps, a flip, a knee slide / dive, a spin, even a tumble. The score (0..100) × how much the
+// goal mattered (an equaliser / one that puts you ahead, late on, a wonder goal) -> fan happiness
+// (career.js celebFans), added up for the match in cm.fanCeleb.
+const CELEB_TIME = 4.5;   // game s (at 50% game speed that is 9 real s - running about takes game time)
+const CELEB = { run: 2.5, runMax: 25, runFrom: 4, leap: 8, leapMax: 3, leapAir: 0.25, flip: 40, flipRot: 5.2, half: 15, halfRot: 2.6, slide: 20, dive: 15, spin: 10, tumble: 5 };
+let celeb = null;
+function startCeleb(o) {
+  const before = cm.us - cm.them;   // (cm.us doesn't have this goal yet)
+  const minute = cm.next?.minute ?? cm.minute;
+  let weight = 1;
+  if (before === -1 || before === 0) weight += 0.5;   // an equaliser / puts you ahead
+  if (minute >= 80) weight += 0.5;                    // late on
+  if (cm.lastWonder) weight += 0.3;
+  const pp = player.pelvisPos;
+  celeb = { o, t: CELEB_TIME, weight, minute, run: 0, px: pp.x, pz: pp.z, airT: 0, rot: 0, bestRot: 0, leaps: 0, slide: false, dive: false, spin: 0, yaw: controller.heading, tumble: false, what: [] };
+  goalCooldown = 99;   // (the ball sits in the net meanwhile)
+  showToast('CELEBRATE!', `${weight >= 1.5 ? 'a big goal - ' : ''}run to the fans, leap, flip, knee slide · □ done`, 2400);
+}
+function celebStep(dt) {
+  const c = celeb, P = player, pp = P.pelvisPos;
+  c.t -= dt;
+  const air = P.airborne;
+  if (air) {
+    c.airT += dt;
+    const w = P.parts.pelvis.body.angvel(); c.rot += Math.hypot(w.x, w.z) * dt;   // tumbling over (not twisting)
+  } else {
+    if (c.airT > CELEB.leapAir) c.leaps++;
+    c.bestRot = Math.max(c.bestRot, c.rot); c.airT = 0; c.rot = 0;
+    c.run += Math.hypot(pp.x - c.px, pp.z - c.pz);
+    let d = controller.heading - c.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); c.spin += Math.abs(d);
+  }
+  c.px = pp.x; c.pz = pp.z; c.yaw = controller.heading;
+  if (controller.slide) c.slide = true;
+  if (controller.dive) c.dive = true;
+  if (controller.down) c.tumble = true;
+  c.what = celebScore(c).what;
+  if (c.t <= 0) endCeleb();
+}
+function celebScore(c) {
+  const what = []; let s = 0;
+  const run = Math.min(CELEB.runMax, c.run * CELEB.run); s += run; if (c.run >= CELEB.runFrom) what.push(`a ${Math.round(c.run)} m run`);
+  const leaps = Math.min(CELEB.leapMax, c.leaps); s += leaps * CELEB.leap; if (leaps) what.push(leaps > 1 ? `${leaps} leaps` : 'a leap');
+  const rot = Math.max(c.bestRot, c.rot);
+  if (rot >= CELEB.flipRot) { s += CELEB.flip; what.push('a flip!'); } else if (rot >= CELEB.halfRot) { s += CELEB.half; what.push('half a flip'); }
+  if (c.slide) { s += CELEB.slide; what.push('a knee slide'); } else if (c.dive) { s += CELEB.dive; what.push('a dive'); }
+  if (c.spin >= Math.PI * 2) { s += CELEB.spin; what.push('a spin'); }
+  if (c.tumble) { s += CELEB.tumble; what.push('a tumble'); }
+  return { score: Math.round(Math.min(100, s)), what };
+}
+function endCeleb() {
+  const c = celeb; celeb = null; goalCooldown = 0;
+  const { score, what } = celebScore(c), fans = celebFans(score, c.weight);
+  cm.fanCeleb = (cm.fanCeleb ?? 0) + fans;
+  if (score >= 80) earn('showman');
+  showToast(`CELEBRATION ${score}`, `${what.length ? what.join(', ') : 'a quiet one'} · fans +${fans.toFixed(1)}${c.weight >= 1.5 ? ' (a big goal)' : ''}`, 2600);
+  careerChanceOver({ ...c.o, celebrated: true });
+}
+// career achievements at full time (fansBefore: the fans before this match's change)
+function careerFullTimeAchievements(fansBefore) {
+  if (simulating) return;
+  const won = cm.us > cm.them;
+  earn('careerDebut');
+  if (won) earn('careerWin');
+  if (cm.them === 0) earn('cleanSheet');
+  if (won && (cm.pWin ?? 1) < 0.25) earn('giantKiller');
+  if (won && cm.wasBehind) earn('comeback');
+  if (cm.us - cm.them >= 4) earn('thrashing');
+  if ((career.fans ?? 0) >= 90) earn('fanFavourite');
+  if (starsNow(0) >= 5) earn('fiveStars');
+  if (seasonOver(career)) {
+    const pos = career.history.at(-1)?.pos;
+    earn('seasonDone');
+    if (pos <= 4) earn('topFour');
+    if (pos === 1) earn('champions');
+  }
+}
 function careerChanceOver(o) {
   if (!cm) return;
+  // (user: "a chance to celebrate especially after important goals"): a goal of yours first gets
+  // CELEB_TIME to celebrate in, judged for the fans, then the match goes on
+  if (o.side === 'us' && o.goals && !o.celebrated && !simulating && !celeb) { startCeleb(o); return; }
   // (match stats, user: "total shots, shots on target, xG, xGOT, saves, chances")
   const st = matchStats();
   if (o.side === 'us') st.us.chances++;
@@ -1075,7 +1198,13 @@ function careerChanceOver(o) {
       if (o.result === 'SAVED!' || o.result === 'CAUGHT!') st.them.saved++;
     } else st.us.claims++;
   }
+  if (o.side === 'them' && !simulating) {   // (keeper achievements)
+    if (o.result === 'CAUGHT!') earn('safeHands');
+    if ((o.result === 'SAVED!' || o.result === 'CAUGHT!') && (o.xg ?? 0) >= 0.5) earn('worldieSave');
+    if ((o.result === 'SAVED!' || o.result === 'CAUGHT!') && (cm.next?.kind === 'rebound' || o.reboundShot)) earn('secondSave');
+  }
   const n = applyOutcome(cm, career, o);
+  if (cm.them > cm.us) cm.wasBehind = true;
   if (n.follow && !n.event) {
     if (!simulating) showToast(n.kind === 'counter' ? 'COUNTER-ATTACK!' : n.kind === 'rebound' ? 'REBOUND!' : 'THEY GO AGAIN', n.kind === 'counter' ? 'you caught it - quick, up the other end' : n.kind === 'rebound' ? 'still in front of goal - get up!' : 'another one before the whistle', 1400);
     playCareerChance();
@@ -1096,6 +1225,7 @@ function matchStatsHtml() {
     + row('on target', u.onT, t.onT) + row('big chances (xG 0.3+)', u.big, '–')
     + row('xG / xGOT faced', `xG ${f1(u.xg)}`, `xGOT ${f1(t.xgot)}`)
     + row('keeper saves', t.saved + (u.claims ? ` <small>+${u.claims} claimed</small>` : ''), u.saved)
+    + (cm.fanCeleb ? row('celebrations', `fans +${cm.fanCeleb.toFixed(1)}`, '–') : '')
     + row('goals − expected', (u.shots ? (cm.us - u.xg >= 0 ? '+' : '') + f1(cm.us - u.xg) : '–'), (t.onT ? (cm.them - t.xgot >= 0 ? '+' : '') + f1(cm.them - t.xgot) : '–')) + '</table>';
 }
 // the card between chances (shown on the level panel)
@@ -1167,7 +1297,7 @@ function careerHubInput(P) {
     careerResetArm = false;
     if (careerSel > 0 && !P.cross) {
       const u = UPGRADES[careerSel - 1], lvl = upLevel(career, u.key);
-      if (buyUpgrade(career, u.key)) { saveCareer(career); sound.select(); showToast(`${u.area} · ${u.name} ${lvl + 1}`, `£${career.money}m left · your club ${clubStarText(starsNow(0))}${u.key === 'club.stadium' ? ' · the ground has grown' : ''}`); }
+      if (buyUpgrade(career, u.key)) { saveCareer(career); sound.select(); if (upLevel(career, u.key) >= UP_MAX) earn(u.key === 'club.stadium' ? 'bigStadium' : 'maxedOut'); showToast(`${u.area} · ${u.name} ${lvl + 1}`, `£${career.money}m left · your club ${clubStarText(starsNow(0))}${u.key === 'club.stadium' ? ' · the ground has grown' : ''}`); }
       else showToast(lvl >= UP_MAX ? 'Maxed out' : 'Not enough money', lvl >= UP_MAX ? `${u.name} is as good as it gets` : `£${upgradeCost(lvl, u.key)}m needed, you have £${career.money}m - win matches to earn more`);
       careerShown = '';
       return;
@@ -1181,7 +1311,7 @@ function drawCareerHub() {
   careerEl.classList.toggle('off', !on);
   document.body.classList.toggle('careerhub', on);
   if (!on) return;
-  const key = JSON.stringify([careerNew, career?.round, career?.season, !!career, careerSel, career?.money, career?.up]);
+  const key = JSON.stringify([careerNew, career?.round, career?.season, !!career, careerSel, career?.money, career?.up, career?.fans]);
   if (key === careerShown) return;
   careerShown = key;
   if (!career) {
@@ -1191,7 +1321,19 @@ function drawCareerHub() {
     return;
   }
   const st = standings(career), f = yourFixture(career), over = seasonOver(career);
-  const rows = st.map((t, i) => `<tr class="${t.team.you ? 'you' : ''}"><td>${i + 1}</td><td class="n">${esc(t.team.name)}</td><td class="rt">${clubStars(starsNow(t.i))}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}-${t.ga}</td><td><b>${t.pts}</b></td></tr>`).join('');
+  // (user: "show form for each team as red and green dots for the last few games"): the last FORM_GAMES
+  // results, oldest first - green won, grey drew, red lost
+  const formOf = (ti) => {
+    const out = [];
+    for (let k = career.results.length - 1; k >= 0 && out.length < FORM_GAMES; k--) {
+      const r = career.results[k].find((x) => x.h === ti || x.a === ti);
+      if (!r) continue;
+      const f = r.h === ti ? r.hg : r.ag, a = r.h === ti ? r.ag : r.hg;
+      out.unshift(`<i class="${f > a ? 'w' : f < a ? 'l' : 'd'}" title="${esc(career.teams[r.h].name)} ${r.hg}-${r.ag} ${esc(career.teams[r.a].name)}"></i>`);
+    }
+    return out.join('');
+  };
+  const rows = st.map((t, i) => `<tr class="${t.team.you ? 'you' : ''}"><td>${i + 1}</td><td class="n">${esc(t.team.name)}</td><td class="rt">${clubStars(starsNow(t.i))}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}-${t.ga}</td><td><b>${t.pts}</b></td><td class="form">${formOf(t.i)}</td></tr>`).join('');
   const last = career.results.at(-1);
   const lastHtml = last ? `<h3>MATCHDAY ${career.results.length} RESULTS</h3>` + last.map((r) => `<div class="res${r.h === 0 || r.a === 0 ? ' you' : ''}">${esc(career.teams[r.h].name)} <b>${r.hg} - ${r.ag}</b> ${esc(career.teams[r.a].name)}</div>`).join('') : '';
   // the big PLAY button (row 0): X on it, or □ from anywhere
@@ -1211,12 +1353,15 @@ function drawCareerHub() {
     const pips = '●'.repeat(lvl) + '○'.repeat(UP_MAX - lvl);
     return `${head}<div class="up${careerSel === i + 1 ? ' sel' : ''}${!max && career.money < cost ? ' dear' : ''}"><span>${u.name} <i>${pips}</i></span><b>${max ? 'MAX' : `£${cost}m`}</b>${careerSel === i + 1 ? `<div class="small">${esc(u.desc)}</div>` : ''}</div>`;
   }).join('');
-  careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${clubStars(starsNow(0))} · £${career.money ?? 0}m</small></h1>${next}`
+  const fans = Math.round(career.fans ?? FANS.start);
+  const fansHtml = `<div class="fans" title="fan happiness: wins, goals and celebrations lift it, defeats drop it - happier fans pay more"><span>FANS</span><div class="bar"><i style="width:${fans}%"></i></div><b>${fans}%</b><small>match money ×${fansMoney(fans).toFixed(2)}</small></div>`;
+  careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${clubStars(starsNow(0))} · £${career.money ?? 0}m</small></h1>${fansHtml}${next}`
     + `<div class="cols"><div class="left"><h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${lastHtml}${hist}</div>`
-    + `<div class="right"><table><tr><th>#</th><th class="n">club</th><th title="how good they are right now - their strength and their results">rating</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th></tr>${rows}</table></div></div>`
+    + `<div class="right"><table><tr><th>#</th><th class="n">club</th><th title="how good they are right now - their strength and their results">rating</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th><th class="form">form</th></tr>${rows}</table></div></div>`
     + `<div class="k">□ ${over ? 'next season' : 'play the next match'} · ↑↓ pick an upgrade · X buy · △ new career (twice) · ○ back</div>`;
   careerEl.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
+const FORM_GAMES = 5;
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
 // a keeper level's go (null outfield): { done, result } - the shot is keeperBox.s
@@ -2305,8 +2450,8 @@ function drawHud(s, dt) {
     setText(deliveryEl, `Goalmouth scramble ${Math.ceil(scramble.time)} s · ${scramble.goals} goal${scramble.goals === 1 ? '' : 's'} · best ${Math.max(scrambleBest(), scramble.over ? 0 : scramble.goals)}`);
     setText(deliveryKeyEl, '□ restart');
   } else if (gameMode === 'career' && cm) {
-    setText(deliveryEl, `Career · ${career.teams[0].name} ${cm.us}-${cm.them} ${career.teams[cm.opp].name} · ${cm.next?.minute ?? cm.minute}'`);
-    setText(deliveryKeyEl, cm.phase === 'card' ? 'X play on' : '↑ save replay');
+    setText(deliveryEl, celeb ? `CELEBRATE! ${Math.ceil(celeb.t)} s · ${celebScore(celeb).score} pts${celeb.what.length ? ' · ' + celebScore(celeb).what.join(', ') : ''}` : `Career · ${career.teams[0].name} ${cm.us}-${cm.them} ${career.teams[cm.opp].name} · ${cm.next?.minute ?? cm.minute}'`);
+    setText(deliveryKeyEl, celeb ? '□ done' : cm.phase === 'card' ? 'X play on' : '↑ save replay');
   } else if (gameMode === 'keeper') {
     const kt = keeperBox.tally;
     setText(deliveryEl, keeperBox.noShots ? 'In goal · shots off (↓ on) · □ back on your line' : `In goal · ${KEEPER_KINDS[keeperBox.kind]} · kept out ${kt.saves}/${kt.shots} · safe ${kt.safe} · caught ${kt.catches} · xGOT faced ${(kt.xg ?? 0).toFixed(1)} · prevented ${keeperBox.prevented >= 0 ? '+' : ''}${keeperBox.prevented.toFixed(1)}`);
@@ -2684,6 +2829,7 @@ function frame() {
   } else if (gameMode === 'career') {
     // the card between chances: X plays on (the player just stands meanwhile)
     if (s.pressed.dUp) saveLastReplay();
+    if (celeb && s.pressed.cross) celeb.t = 0;   // (□: done celebrating)
     if (cm?.phase === 'card') {
       if (s.pressed.confirm) careerContinue();
       Object.assign(s, blankInput());
@@ -2815,11 +2961,14 @@ function frame() {
   // swung round his spot KEEPER_CAM.turn of the way towards the ball's bearing (≤ turnMax),
   // read only while the ball is out on the pitch, eased (turnRate / s) - the sticks turn with it
   if (inGoal) {
-    const b = ball.pos, px = KEEPER_CAM.side * pp.x, pz = GOAL_Z + KEEPER_SPOT;
+    const b = ball.pos, pz = GOAL_Z + KEEPER_SPOT;
+    const wantX = Math.max(-KEEPER_CAM.slideMax, Math.min(KEEPER_CAM.slideMax, KEEPER_CAM.side * pp.x));
+    keeperCamX = snap ? wantX : keeperCamX + (wantX - keeperCamX) * Math.min(1, KEEPER_CAM.slideRate * dt);
+    const px = keeperCamX;
     if (b.z > GOAL_Z + 4) keeperCamWant = Math.max(-KEEPER_CAM.turnMax, Math.min(KEEPER_CAM.turnMax, KEEPER_CAM.turn * Math.atan2(b.x - px, b.z - pz)));
     keeperCamYaw = snap ? keeperCamWant : keeperCamYaw + (keeperCamWant - keeperCamYaw) * Math.min(1, KEEPER_CAM.turnRate * dt);
     const sx = Math.sin(keeperCamYaw), cz = Math.cos(keeperCamYaw), r = KEEPER_CAM.back + KEEPER_SPOT;
-    camera.position.lerp(new THREE.Vector3(px - sx * r, KEEPER_CAM.up, pz - cz * r), snap ? 1 : 0.08);
+    camera.position.set(px - sx * r, KEEPER_CAM.up, pz - cz * r);
     camera.lookAt(px + sx * KEEPER_CAM.lookOut, KEEPER_CAM.lookY, pz + cz * KEEPER_CAM.lookOut);
   }
   if (netFaded !== inGoal) { netFaded = inGoal; venue.netSeeThrough?.(inGoal ? KEEPER_CAM.net : 1); }
@@ -2890,7 +3039,7 @@ window.game = {
   get mode() { return gameMode; }, set mode(m) { gameMode = m; },
   progress, startLevel, startSudden, frame, get cue() { return cueState; }, // (frame: one real frame by hand - tests in a hidden pane)
    get sudden() { return sudden; }, get levelResult() { return levelResult; }, get practice() { return practice; }, startPractice, get scramble() { return scramble; }, startScramble, keeperBox,
-  get career() { return career; }, set career(c) { career = c; }, get cm() { return cm; }, startCareerMatch, careerContinue, careerChanceOver, newCareer, careerCard, boxAtt, boxDef, startKeeper, stopKeeper, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
+  get career() { return career; }, set career(c) { career = c; }, get cm() { return cm; }, get celeb() { return celeb; }, startCeleb, celebScore, startCareerMatch, careerContinue, careerChanceOver, newCareer, careerCard, boxAtt, boxDef, startKeeper, stopKeeper, defender2, wingers, playPractice, practiceSituation, warm, startWarmup, venue,
   replays: { recorder, list: listReplays, load: loadReplay, remove: deleteReplay, open: openReplays, watch: watchReplay, get player() { return replayPlayer; }, stop: stopWatching, video: makeReplayVideo,
     // (tests: game.sim doesn't record - capture yourself in onStep, then save the last `sec` s)
     saveLast: saveLastReplay, newSequence, records: { stats, open: openRecords, list: listRecordReplays, load: loadRecordReplay, draw: drawRecords, input: recordsInput }, openRename, closeRename, input: replaysInput, get kept() { return keptCount; },
