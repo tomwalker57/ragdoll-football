@@ -93,9 +93,48 @@ function pickClubs(r, avoid = '') {
 }
 const clubTeam = (c) => ({ name: c.name, colours: c.kit, away: c.away, str: c.str, base: c.str });
 // two colours look alike (your kit vs theirs: then they wear their change kit)
-export function kitClash(a, b) {
-  const rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255], x = rgb(a.shirt), y = rgb(b.shirt);
-  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 110;
+// (user: "kit clashes need to be fixed"): the shirt alone (and a plain RGB distance under 110) let close
+// shades, sleeves, stripes and shorts through. Now every colour you see on a kit counts by how much of it
+// there is (the shirt's base and its pattern colour, the sleeves, shorts, socks), compared pairwise with a
+// perceptual distance (redmean); kitClashScore 0 = nothing alike .. 1 = the same kit
+const PATTERN_SHARE = { plain: 0, stripes: 0.5, hoops: 0.5, halves: 0.5, sash: 0.2, pinstripes: 0.12 };
+const rgbOf = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+function colourDist(a, b) {
+  const x = rgbOf(a), y = rgbOf(b), r = (x[0] + y[0]) / 2, dr = x[0] - y[0], dg = x[1] - y[1], db = x[2] - y[2];
+  return Math.sqrt((2 + r / 256) * dr * dr + 4 * dg * dg + (2 + (255 - r) / 256) * db * db);
+}
+function kitColours(k) {
+  const p = PATTERN_SHARE[k.pattern ?? 'plain'] ?? 0, sl = k.sleeves ?? k.shirt;
+  const top = [[k.shirt, 0.75 * (1 - p)], [k.pattern2 ?? k.shirt, 0.75 * p], [sl, 0.25]];
+  return { top, shorts: k.shorts ?? 0xffffff, socks: k.socks ?? k.shirt };
+}
+const SAME = 260;   // redmean distance under which two colours read as alike (fades to 0 there)
+const alike = (a, b) => Math.max(0, 1 - colourDist(a, b) / SAME);
+export function kitClashScore(a, b) {
+  const A = kitColours(a), B = kitColours(b);
+  let top = 0;
+  for (const [ca, wa] of A.top) for (const [cb, wb] of B.top) top += wa * wb * alike(ca, cb);
+  // (the shirts' own colours share - so a white shirt v a white-sleeved one still counts, but much less)
+  return 0.75 * top / Math.max(1e-6, A.top.reduce((s, [, w]) => s + w * w, 0) ** 0.5 * B.top.reduce((s, [, w]) => s + w * w, 0) ** 0.5)
+    + 0.18 * alike(A.shorts, B.shorts) + 0.07 * alike(A.socks, B.socks);
+}
+export const CLASH_AT = 0.32;   // (red v claret, red v orange with the same shorts count as a clash)
+export function kitClash(a, b) { return kitClashScore(a, b) > CLASH_AT; }
+// third kits for when their home and change kits both clash with yours
+export const THIRD_KITS = [
+  { shirt: 0xf2f2f2, shorts: 0xf2f2f2, socks: 0xf2f2f2, trim: 0x1d1d1d },
+  { shirt: 0x1d1d1d, shorts: 0x1d1d1d, socks: 0x1d1d1d, trim: 0xf5d21f },
+  { shirt: 0xf5d21f, shorts: 0x1d2f6b, socks: 0xf5d21f, trim: 0x1d2f6b },
+  { shirt: 0x7a2fb5, shorts: 0x7a2fb5, socks: 0x7a2fb5, trim: 0xf2f2f2 },
+  { shirt: 0x14b8a6, shorts: 0x1d1d1d, socks: 0x14b8a6, trim: 0x1d1d1d },
+];
+// the kit a side wears against yours: home, else the change kit, else whichever clashes least
+export function pickKit(home, away, mine) {
+  if (!kitClash(home, mine)) return home;
+  if (away && !kitClash(away, mine)) return away;
+  let best = away ?? home, bs = kitClashScore(best, mine);
+  for (const k of THIRD_KITS) { const s = kitClashScore(k, mine); if (s < bs) { bs = s; best = k; } }
+  return best;
 }
 
 // ---- saves ----

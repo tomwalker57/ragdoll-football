@@ -14,7 +14,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT, PATTERNS } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
-import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans, upMaxOf, leagueCount, EURO_ROUNDS } from './career.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, pickKit, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans, upMaxOf, leagueCount, EURO_ROUNDS } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, REPLAY_V, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -825,8 +825,9 @@ function careerContinue() {
 // (the nickname clubs carry their own colours, their change kit if it clashes with yours)
 const oppKit = () => {
   const t = career.teams[cm.opp], mine = myColours();
-  if (!t.colours) { const k = t.kit ?? 0; return { ...PLAYER_KIT, ...KITS[k === career.teams[0].kit ? (k + 1) % KITS.length : k] }; }
-  return { ...PLAYER_KIT, ...(kitClash(t.colours, mine) ? t.away : t.colours) };
+  if (!t.colours) { const k = t.kit ?? 0; return { ...PLAYER_KIT, ...pickKit(KITS[k], KITS[(k + 1) % KITS.length], mine) }; }
+  // (home, else their change kit, else a third kit - whichever doesn't clash: career.js kitClashScore)
+  return { ...PLAYER_KIT, ...pickKit(t.colours, t.away, mine) };
 };
 // their real (AI) defenders in their colours too
 const dressDefenders = () => { const k = oppKit(), c = { shirt: k.shirt, pattern: k.pattern ?? 'plain', pattern2: k.pattern2, sleeves: k.sleeves ?? k.shirt, shorts: k.shorts, socks: k.socks, trim: k.trim }; defender.dress({ ...defender.kit, ...c }); defender2.dress({ ...defender2.kit, ...c }); };
