@@ -195,8 +195,13 @@ export const M = {
   decay: 0.6,         // each chance, the push left over (back to the start quicker)
   goal: 0.12, conceded: 0.12, miss: 0.04,
   save: 0.05, saveXg: 0.15, catch: 0.08, catchXg: 0.2,
+  // (user, after upgrades: "it just becomes too easy because momentum is always so high, I preferred the earlier
+  // game where I was struggling"): good momentum is hard to build and hard to keep - a push the right way
+  // shrinks as it nears upMax, leads make them push harder (chase, leadBand), a wonder goal's lasting lift
+  // is capped (baseMax), and every match is a touch harder (EDGE)
+  upMax: 0.55, baseMax: 0.3, leadBand: 0.025,
   slope: 0.2,         // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
-  chase: 0.08,        // per goal behind: the side that's losing pushes on (more of the chances)
+  chase: 0.12,        // per goal behind: the side that's losing pushes on (more of the chances)
 };
 // ---- money and upgrades (user: "depending on score you could earn money to spend on upgrades...
 // slowly over many games you'll feel your player and team get better") ----
@@ -354,18 +359,20 @@ export function newMatch(c) {
   return m;
 }
 // how hard YOUR chances are, 0 easy .. 2 hard (the opposition keeper and defenders)
+// (a touch harder for everyone - the user liked the struggle: your chances' difficulty, their shots' xGOT)
+export const EDGE = { attack: 0.06, defend: 0.03 };
 export function attackDiff(m, opp, k = 0) {
   // (midfield upgrades: easier chances)
   // (gentler since the user's "losing every game to winning every game": momentum 0.35 -> 0.2, midfield 0.05 -> 0.02
   // a level; and no cliffs - the level is picked at random around where x is, e.g. 1.3 = level 1 70%, level 2 30%)
-  const x = opp.str - m.mom * 0.2 - k - 0.02 * (m.upMid ?? 0);
+  const x = opp.str + EDGE.attack - m.mom * 0.2 - k - 0.02 * (m.upMid ?? 0);
   const f = Math.max(0, Math.min(2, (x - 0.3) / 0.35 + 0.5)), lo = Math.floor(f);
   return Math.min(2, lo + ((m.r ? m.r() : Math.random()) < f - lo ? 1 : 0));
 }
 // THEIR chance: the xGOT band of the shot at you (user: "still finding it very hard to save shots...
 // you might be underestimating the difficulty": was 0.15 + 0.3 str, up to 0.72; defence upgrades lower it)
 export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.06, Math.min(0.55, 0.08 + 0.25 * opp.str - 0.07 * m.mom + (m.open ?? 0) + k - 0.01 * (m.upDef ?? 0)));
+  const mid = Math.max(0.06, Math.min(0.55, 0.08 + EDGE.defend + 0.25 * opp.str - 0.07 * m.mom + (m.open ?? 0) + k - 0.01 * (m.upDef ?? 0) + M.leadBand * Math.max(0, Math.min(3, (m.us ?? 0) - (m.them ?? 0)))));
   return [Math.max(0.03, mid - 0.07), Math.min(0.8, mid + 0.07)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
@@ -403,13 +410,14 @@ export function planChance(m, c, minute = null, forced = null) {
 export function applyOutcome(m, c, o) {
   const ch = m.next;
   m.mom = m.base + (m.mom - m.base) * M.decay;
+  const mom0 = m.mom;
   let follow = null;
   if (o.side === 'us') {
     m.us += o.goals;
     m.mom += o.goals ? M.goal * o.goals : -M.miss;
     // a better goal = a bigger swing, and some of it lasts the whole match (the base moves)
     const style = o.goals ? goalStyle(o.quality) : 0;
-    m.mom += style; m.base = Math.min(0.9, m.base + STYLE.keep * style);
+    m.mom += style; m.base = Math.min(Math.max(m.base, M.baseMax), m.base + STYLE.keep * style);
     m.lastStyle = style;
     const what = o.quality ? [o.quality.acro && 'acrobatic', o.quality.header ? 'header' : o.quality.volley ? 'volley' : null].filter(Boolean).join(' ') : '';
     m.log.push({ minute: ch.minute, text: o.goals ? `GOAL - ${style >= STYLE.wonder ? 'a wonder goal' : what ? `a ${what}` : ch.kind === 'counter' ? 'on the counter' : 'you finished it'}${o.quality?.xg != null ? ` (xG ${o.quality.xg.toFixed(2)})` : ''}` : ch.kind === 'scramble' ? 'chances came and went' : 'chance gone', good: o.goals > 0 });
@@ -431,7 +439,9 @@ export function applyOutcome(m, c, o) {
     // (late on: a second shot before the whistle, unless that was already the follow-up)
     if (!follow && o.result !== 'GOAL' && ch.shots > 1) follow = { side: 'them', kind: ch.kind, shots: ch.shots - 1 };
   }
-  m.mom = Math.max(-1, Math.min(1, m.mom));
+  // (good momentum is harder to come by the more you have: a push up shrinks towards upMax)
+  if (m.mom > mom0 && mom0 > 0) m.mom = mom0 + (m.mom - mom0) * Math.max(0, 1 - mom0 / M.upMax);
+  m.mom = Math.max(-1, Math.min(Math.max(M.upMax, m.base), m.mom));
   m.minute = ch.minute;
   if (follow) {
     const nx = planChance({ ...m, lateDone: {} }, c, Math.min(ch.minute + 1, m.half === 1 ? 45 : 90), follow);
