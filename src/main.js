@@ -14,7 +14,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT, PATTERNS } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
-import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans } from './career.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans, upMaxOf, leagueCount, EURO_ROUNDS } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, REPLAY_V, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -732,15 +732,16 @@ let careerAttrsOn = false, careerTrigLock = false;
 function careerAttrs(role) {
   const D = DEFAULT_ATTRIBUTES, A = ATTRIBUTES, u = (k) => (career && role ? upLevel(career, k) : 0);
   const aj = role === 'att' ? u('att.jump') : role === 'gk' ? u('gk.jump') : 0;
-  A.jumpPower = D.jumpPower * (1 + 0.04 * aj);
-  A.runningJumpPower = D.runningJumpPower * (1 + 0.04 * aj);
-  A.kickPower = D.kickPower * (1 + 0.05 * (role === 'att' ? u('att.kick') : 0));
-  const pace = 1 + 0.04 * (role === 'att' ? u('att.pace') : 0);
+  // (10 levels now, half a step each - the same at the top: user, "make the upgrading slower")
+  A.jumpPower = D.jumpPower * (1 + 0.02 * aj);
+  A.runningJumpPower = D.runningJumpPower * (1 + 0.02 * aj);
+  A.kickPower = D.kickPower * (1 + 0.025 * (role === 'att' ? u('att.kick') : 0));
+  const pace = 1 + 0.02 * (role === 'att' ? u('att.pace') : 0);
   A.jogSpeed = D.jogSpeed * pace; A.sprintSpeed = D.sprintSpeed * pace; A.acceleration = D.acceleration * pace;
-  A.keeperDive = 1 + 0.05 * (role === 'gk' ? u('gk.dive') : 0);
-  A.keeperRecover = 1 + 0.1 * (role === 'gk' ? u('gk.recover') : 0);   // (get up quicker)
-  A.keeperAgility = 1 + 0.07 * (role === 'gk' ? u('gk.agility') : 0);   // (side / back steps)
-  keeperBox.catchK = 1 + 0.12 * (role === 'gk' ? u('gk.catch') : 0);
+  A.keeperDive = 1 + 0.025 * (role === 'gk' ? u('gk.dive') : 0);
+  A.keeperRecover = 1 + 0.05 * (role === 'gk' ? u('gk.recover') : 0);   // (get up quicker)
+  A.keeperAgility = 1 + 0.035 * (role === 'gk' ? u('gk.agility') : 0);   // (side / back steps)
+  keeperBox.catchK = 1 + 0.06 * (role === 'gk' ? u('gk.catch') : 0);
   careerAttrsOn = !!role;
 }
 function startCareerMatch() {
@@ -750,7 +751,7 @@ function startCareerMatch() {
   gameMode = 'career';
   careerPark();
   const opp = career.teams[cm.opp];
-  if (!simulating) showToast(`${cm.home ? 'HOME' : 'AWAY'} vs ${opp.name}`, `matchday ${career.round + 1} · the bookies: ${oddsText()}`, 3000);
+  if (!simulating) showToast(cm.euro ? `EUROPE · ${EURO_ROUNDS[cm.stage].toUpperCase()} vs ${opp.name}` : `${cm.home ? 'HOME' : 'AWAY'} vs ${opp.name}`, `${cm.euro ? (cm.neutral ? 'the final, on neutral ground' : cm.home ? 'at home' : 'away') : `matchday ${career.round + 1}`} · the bookies: ${oddsText()}`, 3000);
 }
 // between chances: everyone off, you in your kit
 function careerPark() {
@@ -786,7 +787,7 @@ function careerContinue() {
   if (n.event === 'half') { secondHalf(cm, career); if (!simulating) showToast('SECOND HALF', `${cm.us}-${cm.them} · X when you're ready`, 1600); return; }
   if (n.event === 'full') {
     const starsBefore = starsNow(0);
-    finishRound(career, cm.us, cm.them);
+    const fr = finishRound(career, cm.us, cm.them), euro = fr?.euro ? fr : null;
     // (money for upgrades: by the result, goals, clean sheets, wonder goals; prize money at the end of the season - more with a bigger stadium)
     const stadium = upLevel(career, 'club.stadium');
     // (fans: the result, goals, your celebrations, the fan zone - then the money goes by how happy they are)
@@ -796,12 +797,14 @@ function careerContinue() {
     careerFullTimeAchievements(fansBefore);
     career.money = (career.money ?? 0) + earned;
     let prize = 0;
-    if (seasonOver(career)) { prize = seasonPrize(career.history.at(-1).pos, career.teams.length, stadium); career.money += prize; }
+    if (euro) { prize = euro.prize; career.money += prize; if (euro.won && euro.stage === EURO_ROUNDS.length - 1) earn('euroWin'); if (euro.won) earn('euroWin1'); }
+    else if (seasonOver(career)) { prize = seasonPrize(career.history.at(-1).pos, leagueCount(career), stadium); career.money += prize; }
     const starsAfter = starsNow(0);
     if (!simulating && starsAfter !== starsBefore) setTimeout(() => showToast(starsAfter > starsBefore ? 'YOUR RATING IS UP' : 'YOUR RATING HAS DROPPED', `${clubStarText(starsBefore)} → ${clubStarText(starsAfter)} - from your results`, 2600), 3300);
     saveCareer(career);
     const res = cm.us > cm.them ? 'WON' : cm.us < cm.them ? 'LOST' : 'DREW';
-    if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name} · +£${earned}m${prize ? ` · season prize +£${prize}m` : ''} to spend on upgrades · fans ${Math.round(career.fans)}% (${fd >= 0 ? '+' : ''}${fd.toFixed(1)})`, 3200); if (cm.us > cm.them) sound.cheer(); }
+    const euroTxt = euro ? ` · ${euro.pens ? euro.pens + ' - ' : ''}${euro.won ? (euro.stage === EURO_ROUNDS.length - 1 ? 'CHAMPIONS OF EUROPE!' : `through to the ${EURO_ROUNDS[euro.stage + 1]}`) : `out of Europe in the ${EURO_ROUNDS[euro.stage]}`}` : '';
+    if (!simulating) { showToast(`FULL TIME - ${res} ${cm.us}-${cm.them}`, `vs ${career.teams[cm.opp].name}${euroTxt} · +£${earned}m${prize ? ` · ${euro ? 'European' : 'season'} prize +£${prize}m` : ''} to spend on upgrades · fans ${Math.round(career.fans)}% (${fd >= 0 ? '+' : ''}${fd.toFixed(1)})`, 3200); if (cm.us > cm.them) sound.cheer(); }
     cm = null; gameMode = 'careerhub'; careerShown = ''; careerSel = 0;
     return;
   }
@@ -844,7 +847,7 @@ function playCareerChance() {
     // blocked - you might be underestimating the difficulty"): no swerve at all, slower shots
     keeperBox.level = ch.kind === 'cross' ? { cross: ch.cross, ...KEEPER_CROSS[ch.cross], xgot: ch.band, ready: 0.8 }
       : ch.kind === 'rebound' ? { d: [6, 9.5], ang: [-0.6, 0.6], speed: [13, 18], xgot: ch.band, ready: 0.6, kind: 'rebound' }
-      : { d: [12, 24], ang: [-0.55, 0.55], speed: [14, 22], y: [0.25, 2.0], xgot: ch.band, curve: null, kind: 'shot' };
+      : { d: [12, 24], ang: [-0.55, 0.55], speed: [14, ch.band[1] > 0.5 ? 28 : 23], y: [0.25, 2.0], xgot: ch.band, curve: null, kind: 'shot' };   // (a worldie: up to 28 m/s)
     keeperBox.base = (Math.random() * 1e9) >>> 0;
     keeperBox.setup(0);
     cm.def = { done: false, wait: 0, rebound: false, cleared: false, since: 0 };
@@ -1289,7 +1292,7 @@ function careerCard() {
   const score = `${H.name} ${hs} - ${as} ${A.name}`;
   let title, sub;
   if (n.event === 'half') { title = 'HALF TIME'; sub = score; }
-  else if (n.event === 'full') { title = `FULL TIME - ${cm.us > cm.them ? 'YOU WON' : cm.us < cm.them ? 'YOU LOST' : 'A DRAW'}`; sub = score; }
+  else if (n.event === 'full') { title = `FULL TIME - ${cm.us > cm.them ? 'YOU WON' : cm.us < cm.them ? 'YOU LOST' : cm.euro ? 'A DRAW - PENALTIES' : 'A DRAW'}`; sub = score; }
   else {
     title = `${n.minute}' · ${n.side === 'us' ? 'YOUR CHANCE' : 'THEIR CHANCE'}`;
     const DIFF = ['easy', 'tricky', 'hard'];
@@ -1375,8 +1378,8 @@ function careerHubInput(P) {
     careerResetArm = false;
     if (careerSel > 0 && !P.cross) {
       const u = UPGRADES[careerSel - 1], lvl = upLevel(career, u.key);
-      if (buyUpgrade(career, u.key)) { saveCareer(career); sound.select(); if (upLevel(career, u.key) >= UP_MAX) earn(u.key === 'club.stadium' ? 'bigStadium' : 'maxedOut'); showToast(`${u.area} · ${u.name} ${lvl + 1}`, `£${career.money}m left · your club ${clubStarText(starsNow(0))}${u.key === 'club.stadium' ? ' · the ground has grown' : ''}`); }
-      else showToast(lvl >= UP_MAX ? 'Maxed out' : 'Not enough money', lvl >= UP_MAX ? `${u.name} is as good as it gets` : `£${upgradeCost(lvl, u.key)}m needed, you have £${career.money}m - win matches to earn more`);
+      if (buyUpgrade(career, u.key)) { saveCareer(career); sound.select(); if (upLevel(career, u.key) >= upMaxOf(u.key)) earn(u.key === 'club.stadium' ? 'bigStadium' : 'maxedOut'); showToast(`${u.area} · ${u.name} ${lvl + 1}`, `£${career.money}m left · your club ${clubStarText(starsNow(0))}${u.key === 'club.stadium' ? ' · the ground has grown' : ''}`); }
+      else showToast(lvl >= upMaxOf(u.key) ? 'Maxed out' : 'Not enough money', lvl >= upMaxOf(u.key) ? `${u.name} is as good as it gets` : `£${upgradeCost(lvl, u.key)}m needed, you have £${career.money}m - win matches to earn more`);
       careerShown = '';
       return;
     }
@@ -1422,16 +1425,19 @@ function drawCareerHub() {
   const press = careerSel === 0 ? 'press X or □' : 'press □ (or ↑ back to here + X)';
   const next = over
     ? `<div class="go${sel}"><div class="btn">▶ START SEASON ${career.season + 1}</div><div class="what">season ${career.season} over - you finished <b>${ordinal(st.findIndex((t) => t.team.you) + 1)}</b> · ${press}</div></div>`
-    : `<div class="go${sel}"><div class="btn">▶ PLAY NEXT MATCH <span>matchday ${career.round + 1} of ${career.fixtures.length}</span></div>`
-      + `<div class="what">${f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> ${clubStars(starsNow(f.opp))} (${oppLevel(career.teams[f.opp])}) · ${press}</div>`
+    : `<div class="go${sel}"><div class="btn">▶ PLAY NEXT MATCH <span>${f.euro ? `EUROPE · ${EURO_ROUNDS[f.stage]}` : `matchday ${career.round + 1} of ${career.fixtures.length}`}</span></div>`
+      + `<div class="what">${f.neutral ? 'the final against' : f.home ? 'home to' : 'away at'} <b>${esc(career.teams[f.opp].name)}</b> ${clubStars(starsNow(f.opp))} (${oppLevel(career.teams[f.opp])}) · ${press}</div>`
       + `<div class="small">the bookies: ${esc(oddsText(f))}</div></div>`;
-  const hist = career.history.length ? `<div class="small">past seasons: ${career.history.map((h) => `${h.season}: ${ordinal(h.pos)}`).join(' · ')}</div>` : '';
+  const hist = career.history.length ? `<div class="small">past seasons: ${career.history.map((h) => `${h.season}: ${ordinal(h.pos)}${h.euro ? ` (Europe: ${h.euro === 'won' ? 'WON' : h.euro})` : ''}`).join(' · ')}</div>` : '';
+  // Europe this season: where you are
+  const e = career.euro;
+  const euroHtml = e ? `<h3>EUROPE</h3><div class="small">${e.log.map((x) => `${EURO_ROUNDS[x.stage]}: ${esc(career.teams[x.opp].name)} ${x.us}-${x.them}${x.pens ? ` (${x.pens})` : ''}`).join(' · ') || 'the round of 16 comes after matchday 9'}${e.won ? ' · <b>CHAMPIONS OF EUROPE</b>' : e.out ? ' · out' : ''}</div>` : (career.season === 1 ? '<div class="small">finish in the top four to play in Europe next season</div>' : '');
   // the upgrades: level pips, the next level's price
   let area = '';
   const ups = UPGRADES.map((u, i) => {
-    const lvl = upLevel(career, u.key), max = lvl >= UP_MAX, cost = upgradeCost(lvl, u.key), head = u.area !== area ? `<h3>${u.area}</h3>` : '';
+    const umax = upMaxOf(u.key), lvl = upLevel(career, u.key), max = lvl >= umax, cost = upgradeCost(lvl, u.key), head = u.area !== area ? `<h3>${u.area}</h3>` : '';
     area = u.area;
-    const pips = '●'.repeat(lvl) + '○'.repeat(UP_MAX - lvl);
+    const pips = '●'.repeat(lvl) + '○'.repeat(Math.max(0, umax - lvl));
     return `${head}<div class="up${careerSel === i + 1 ? ' sel' : ''}${!max && career.money < cost ? ' dear' : ''}"><span>${u.name} <i>${pips}</i></span><b>${max ? 'MAX' : `£${cost}m`}</b>${careerSel === i + 1 ? `<div class="small">${esc(u.desc)}</div>` : ''}</div>`;
   }).join('');
   const kitSel = careerSel === UPGRADES.length + 1;
@@ -1440,7 +1446,7 @@ function drawCareerHub() {
   const fans = Math.round(career.fans ?? FANS.start);
   const fansHtml = `<div class="fans" title="fan happiness: wins, goals and celebrations lift it, defeats drop it - happier fans pay more"><span>FANS</span><div class="bar"><i style="width:${fans}%"></i></div><b>${fans}%</b><small>match money ×${fansMoney(fans).toFixed(2)}</small></div>`;
   careerEl.innerHTML = `<h1>${esc(career.teams[0].name)} <small>season ${career.season} · ${clubStars(starsNow(0))} · £${career.money ?? 0}m</small></h1>${fansHtml}${next}`
-    + `<div class="cols"><div class="left">${kitEdHtml || `<h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${kitHtml}${lastHtml}${hist}`}</div>`
+    + `<div class="cols"><div class="left">${kitEdHtml || `<h3>UPGRADES <small>£${career.money ?? 0}m to spend</small></h3>${ups}${kitHtml}${euroHtml}${lastHtml}${hist}`}</div>`
     + `<div class="right"><table><tr><th>#</th><th class="n">club</th><th title="how good they are right now - their strength and their results">rating</th><th>P</th><th>W</th><th>D</th><th>L</th><th>goals</th><th>pts</th><th class="form">form</th></tr>${rows}</table></div></div>`
     + `<div class="k">□ ${over ? 'next season' : 'play the next match'} · ↑↓ pick an upgrade · X buy · △ new career (twice) · ○ back</div>`;
   careerEl.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });

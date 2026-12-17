@@ -62,6 +62,31 @@ export const CLUBS = [
   { name: 'Wearside Stripes', str: 0.45, kit: K(0xeb172b, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2, 0xeb172b, 'stripes', 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xeb172b) },
   { name: 'Lancashire Claret', str: 0.4, kit: K(0x6c1d45, 0xffffff, 0x6c1d45, 0x99d6ea, 0x99d6ea), away: K(0x99d6ea, 0x6c1d45, 0x99d6ea, 0x6c1d45) },
 ];
+// ---- the European cup (user: "a european trophy for the second season where you can play Munich Red and
+// Madrid White etc if you finish in the top four"): 15 of the continent's best as place-style nicknames +
+// kit colours (same rule as the English clubs), a 16-club knockout - one match a round, played between
+// league matchdays (EURO_AT), level after 90 = penalties (simulated, the better side a bit likelier)
+export const EURO_CLUBS = [
+  { name: 'Madrid White', str: 0.95, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xd4af37), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xd4af37) },
+  { name: 'Munich Red', str: 0.94, kit: K(0xdc052d, 0xdc052d, 0xdc052d, 0xf2f2f2), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xdc052d) },
+  { name: 'Paris Blue', str: 0.92, kit: K(0x004170, 0x004170, 0x004170, 0xda291c, 0x004170, 'sash', 0xda291c), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x004170) },
+  { name: 'Catalan Blue and Claret', str: 0.92, kit: K(0x004d98, 0x004d98, 0x004d98, 0xedbb00, 0x004d98, 'stripes', 0xa50044), away: K(0xf5d21f, 0xf5d21f, 0xf5d21f, 0xa50044) },
+  { name: 'Milan Blue and Black', str: 0.87, kit: K(0x0068a8, 0x1d1d1d, 0x1d1d1d, 0xf2f2f2, 0x0068a8, 'stripes', 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x0068a8) },
+  { name: 'Madrid Red and White', str: 0.85, kit: K(0xcb3524, 0x272e61, 0x272e61, 0xf2f2f2, 0xcb3524, 'stripes', 0xf2f2f2), away: K(0x272e61, 0x272e61, 0x272e61, 0xcb3524) },
+  { name: 'Dortmund Yellow', str: 0.84, kit: K(0xfde100, 0x1d1d1d, 0xfde100, 0x1d1d1d), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xfde100) },
+  { name: 'Turin Stripes', str: 0.83, kit: K(0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 0x1d1d1d, 0xf2f2f2, 'stripes', 0x1d1d1d), away: K(0xf5d21f, 0x1d2f6b, 0xf5d21f, 0x1d2f6b) },
+  { name: 'Milan Red and Black', str: 0.82, kit: K(0xfb090b, 0xf2f2f2, 0x1d1d1d, 0x1d1d1d, 0xfb090b, 'stripes', 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xfb090b) },
+  { name: 'Lisbon Red', str: 0.8, kit: K(0xe20e17, 0xf2f2f2, 0xe20e17, 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0xe20e17) },
+  { name: 'Leverkusen Red', str: 0.8, kit: K(0xe32221, 0x1d1d1d, 0xe32221, 0x1d1d1d), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xe32221) },
+  { name: 'Naples Sky Blue', str: 0.8, kit: K(0x12a0d7, 0xf2f2f2, 0x12a0d7, 0xf2f2f2), away: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x12a0d7) },
+  { name: 'Amsterdam Red and White', str: 0.76, kit: K(0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0xd2122e, 0xf2f2f2, 'halves', 0xd2122e), away: K(0x1d2f6b, 0x1d2f6b, 0x1d2f6b, 0xf2f2f2) },
+  { name: 'Porto Blue and White', str: 0.76, kit: K(0x003b8f, 0x003b8f, 0x003b8f, 0xf2f2f2, 0x003b8f, 'stripes', 0xf2f2f2), away: K(0xf5a800, 0xf5a800, 0xf5a800, 0x003b8f) },
+  { name: 'Glasgow Hoops', str: 0.7, kit: K(0x018749, 0xf2f2f2, 0xf2f2f2, 0xf2f2f2, 0x018749, 'hoops', 0xf2f2f2), away: K(0x1d1d1d, 0x1d1d1d, 0x1d1d1d, 0x018749) },
+];
+export const EURO_AT = [9, 18, 27, 34];   // league matchdays played before each round (round of 16, quarters, semis, final)
+export const EURO_ROUNDS = ['round of 16', 'quarter-final', 'semi-final', 'final'];
+export const EURO_PRIZE = [4, 6, 10, 20];   // £m for winning each round
+export const leagueCount = (c) => c.teams.filter((t) => !t.euro).length;
 // everyone but the lowest-rated (you're in his place), strongest first
 function pickClubs(r, avoid = '') {
   return CLUBS.filter((c) => c.name !== avoid).slice(0, LEAGUE_SIZE - 1);
@@ -88,7 +113,7 @@ export function loadCareer() {
   if (c && c.v === 2) { c.v = 3; c.money ??= START_MONEY; c.up ??= newUpgrades(); }
   if (c) { c.money ??= START_MONEY; fixUpgrades(c); }
   // (the clubs' colours as they are now - older saves have no sleeves)
-  if (c) for (const t of c.teams) { const k = !t.you && CLUBS.find((x) => x.name === t.name); if (k) { t.colours = k.kit; t.away = k.away; } }
+  if (c) for (const t of c.teams) { const k = !t.you && [...CLUBS, ...EURO_CLUBS].find((x) => x.name === t.name); if (k) { t.colours = k.kit; t.away = k.away; } }
   return c;
 }
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
@@ -106,6 +131,7 @@ export function newCareer(name, kit, seed = (Math.random() * 1e9) >>> 0) {
   return c;
 }
 export function newSeason(c, r = rng(c.seed + c.season * 7919)) {
+  c.teams = c.teams.filter((t) => !t.euro);   // (last season's European opponents leave)
   // (an old 8-club league grows to the full 20 at the start of a season)
   if (c.teams.length < LEAGUE_SIZE) {
     const you = c.teams.find((t) => t.you);
@@ -118,6 +144,14 @@ export function newSeason(c, r = rng(c.seed + c.season * 7919)) {
   for (const t of c.teams) if (!t.you) t.str = +Math.max(0.05, Math.min(0.97, (t.base ?? t.str) + (r() - 0.5) * 0.1)).toFixed(2);
   c.fixtures = fixtures(c.teams.length, r);
   c.round = 0;
+  // Europe: a top-four finish last season (the clubs go on after the league, never in the table / fixtures)
+  const last = c.history.at(-1);
+  c.euro = null;
+  if (last && last.pos <= 4) {
+    const first = c.teams.length;
+    for (const k of EURO_CLUBS) c.teams.push({ ...clubTeam(k), euro: true, str: +Math.max(0.05, Math.min(0.97, k.str + (r() - 0.5) * 0.06)).toFixed(2) });
+    c.euro = { round: 0, alive: [...Array(EURO_CLUBS.length).keys()].map((i) => first + i), opp: null, out: false, won: false, log: [] };
+  }
   c.table = c.teams.map(() => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 }));
   c.results = [];   // per round: [{ h, a, hg, ag }]
 }
@@ -136,7 +170,14 @@ function fixtures(n, r) {
   return [...rounds, ...rounds.map((rd) => rd.map(([h, a]) => [a, h]))];
 }
 // this round's match for you: { h, a, home (you're at home), opp }
+export const euroDue = (c) => !!(c.euro && !c.euro.out && !c.euro.won && c.euro.round < EURO_AT.length && c.round >= EURO_AT[c.euro.round]);
 export function yourFixture(c) {
+  if (euroDue(c)) {
+    const e = c.euro;
+    if (e.opp == null) { const r = rng(c.seed + c.season * 313 + e.round * 17); e.opp = e.alive[Math.floor(r() * e.alive.length)]; }
+    const fin = e.round === EURO_AT.length - 1;
+    return { euro: true, stage: e.round, neutral: fin, home: !fin && e.round % 2 === 0, opp: e.opp, h: 0, a: e.opp };
+  }
   const rd = c.fixtures[c.round];
   if (!rd) return null;
   const [h, a] = rd.find(([x, y]) => x === 0 || y === 0);
@@ -144,11 +185,12 @@ export function yourFixture(c) {
 }
 // the table, sorted: [{ i, team, p, w, d, l, gf, ga, gd, pts }]
 export function standings(c) {
-  return c.table.map((t, i) => ({ i, team: c.teams[i], ...t, gd: t.gf - t.ga, pts: t.w * 3 + t.d }))
+  return c.table.map((t, i) => ({ i, team: c.teams[i], ...t, gd: t.gf - t.ga, pts: t.w * 3 + t.d })).filter((s) => !s.team.euro)
     .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.team.name.localeCompare(y.team.name));
 }
 // the round's result: yours, and the others simulated from their strengths
 export function finishRound(c, yourGoals, theirGoals) {
+  if (euroDue(c)) return finishEuro(c, yourGoals, theirGoals);
   const r = rng(c.seed + c.season * 104729 + c.round * 31);
   const res = [];
   for (const [h, a] of c.fixtures[c.round]) {
@@ -164,9 +206,33 @@ export function finishRound(c, yourGoals, theirGoals) {
   c.round++;
   if (c.round >= c.fixtures.length) {
     const pos = standings(c).findIndex((s) => s.team.you) + 1;
-    c.history.push({ season: c.season, pos, of: c.teams.length, pts: standings(c).find((s) => s.team.you).pts });
+    c.history.push({ season: c.season, pos, of: leagueCount(c), pts: standings(c).find((s) => s.team.you).pts, euro: c.euro ? (c.euro.won ? 'won' : EURO_ROUNDS[c.euro.round]) : null });
   }
   return res;
+}
+// a European tie: yours (level = penalties, the better side a little likelier), the rest simulated
+// -> { won, pens, prize }
+function finishEuro(c, us, them) {
+  const e = c.euro, r = rng(c.seed + c.season * 7717 + e.round * 101), opp = e.opp ?? yourFixture(c).opp, stage = e.round;
+  let won = us > them, pens = null;
+  if (us === them) { won = r() < 0.5 + 0.35 * (teamStr(c) - c.teams[opp].str); pens = won ? 'won on penalties' : 'lost on penalties'; }
+  e.log.push({ stage, opp, us, them, pens });
+  e.alive = e.alive.filter((i) => i !== opp);
+  // the other ties (pairs of the rest)
+  const rest = [...e.alive].sort(() => r() - 0.5), next = [];
+  for (let i = 0; i + 1 < rest.length; i += 2) {
+    const a = rest[i], b = rest[i + 1], A = c.teams[a].str, B = c.teams[b].str;
+    const ga = goalsFor(A, B, false, r), gb = goalsFor(B, A, false, r);
+    next.push(ga > gb || (ga === gb && r() < 0.5 + 0.35 * (A - B)) ? a : b);
+  }
+  if (rest.length % 2) next.push(rest.at(-1));
+  e.alive = next; e.opp = null;
+  const prize = won ? EURO_PRIZE[stage] : 0;
+  if (!won) e.out = true;
+  else if (stage === EURO_AT.length - 1) e.won = true;
+  else e.round++;
+  if (won && stage === EURO_AT.length - 1) e.round = EURO_AT.length;
+  return { euro: true, won, pens, prize, stage };
 }
 // (a Poisson draw round 1.35 goals, more for the stronger side, a bit more at home)
 function goalsFor(str, vs, home, r) {
@@ -189,8 +255,12 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // and then when I do win I win 5-0": was start 1.6 (±0.9), decay 0.72, goal 0.2 / conceded 0.18,
 // slope 0.24, chase 0.05 - a bad start or one goal snowballed)
 export const M = {
-  start: 0.5,         // × (P(win) − P(lose)) from the odds, within ±startMax: a long shot away = −0.35 (was 0.9 / ±0.55: user, upgrades swung it too much)
-  startMax: 0.35,
+  // (user, after a season: "momentum should be way less effective... when that was at 100 it just became so easy,
+  // most games should sit more around the middle unless you're playing really well or a very poor opposition"):
+  // the gap between the sides now sets how hard a match is (GAPK); momentum starts near the middle and only
+  // nudges things (slope, diffMom, bandMom)
+  start: 0.25,        // × (P(win) − P(lose)) from the odds, within ±startMax (was 0.5 / ±0.35, before that 0.9 / ±0.55)
+  startMax: 0.15,
   home: 0.08,         // (now in the odds)
   decay: 0.6,         // each chance, the push left over (back to the start quicker)
   goal: 0.12, conceded: 0.12, miss: 0.04,
@@ -199,34 +269,39 @@ export const M = {
   // game where I was struggling"): good momentum is hard to build and hard to keep - a push the right way
   // shrinks as it nears upMax, leads make them push harder (chase, leadBand), a wonder goal's lasting lift
   // is capped (baseMax), and every match is a touch harder (EDGE)
-  upMax: 0.55, baseMax: 0.3, leadBand: 0.025,
-  slope: 0.2,         // P(next chance is yours) = 0.5 + slope × momentum (0.3 .. 0.7)
+  upMax: 0.45, baseMax: 0.2, leadBand: 0.025,
+  slope: 0.06,        // P(next chance is yours) += slope × momentum (was 0.2)
+  diffMom: 0.1,       // your chances' level -= this × momentum (was 0.2)
+  bandMom: 0.03,      // their shots' xGOT -= this × momentum (was 0.07)
   chase: 0.12,        // per goal behind: the side that's losing pushes on (more of the chances)
 };
 // ---- money and upgrades (user: "depending on score you could earn money to spend on upgrades...
 // slowly over many games you'll feel your player and team get better") ----
 export const START_MONEY = 5;    // £m
 export const YOU_STR = 0.45;     // your club's rating before any upgrades (lower half of the table)
-export const UP_MAX = 5;         // levels per upgrade
+// (user: "we'll need to add more upgrade tiers and make the upgrading slower so it takes multiple seasons, I
+// basically maxed mine out in one season"): 10 levels for the players, midfield and defence (the club's
+// stay at 5), dearer as they go: 3, 5, 7 ... 21 (£120m each to max)
+export const UP_MAX = 10;        // levels per upgrade (upMaxOf: the club ones 5)
 // key: where it lives in c.up; area: the group shown; what it does (main.js applies the player ones)
 export const UPGRADES = [
   // (user: "club upgrades... a stadium upgrade, you earn more money for wins and draws and league
   // finish position each time you buy it, so it's an investment... the stadium visibly got nicer")
-  { key: 'club.stadium', area: 'CLUB', name: 'Stadium', desc: 'a bigger, better ground: +25% money for results and the season prize each level, a bit more home advantage', cost: [10, 18, 28, 40, 55] },
+  { key: 'club.stadium', area: 'CLUB', name: 'Stadium', desc: 'a bigger, better ground: +25% money for results and the season prize each level, a bit more home advantage', cost: [10, 18, 28, 40, 55], max: 5 },
   // (user: "fan happiness... affects your income from matches... other upgrades which improve fan happiness")
-  { key: 'club.fanzone', area: 'CLUB', name: 'Fan zone', desc: 'match-day fun: +1.5 fan happiness after every match a level', cost: [5, 9, 14, 20, 27] },
-  { key: 'club.community', area: 'CLUB', name: 'Community', desc: 'the fans stick with you: defeats cost 15% less happiness a level', cost: [4, 7, 11, 15, 20] },
-  { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+4% a level)' },
-  { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+5% a level)' },
-  { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+4% a level)' },
-  { key: 'mid', area: 'MIDFIELD', name: 'Midfield', desc: 'more of the chances are yours, and easier ones' },
-  { key: 'def', area: 'DEFENCE', name: 'Defence', desc: 'they get fewer chances, and worse ones' },
-  { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+4% a level)' },
-  { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+5% a level)' },
-  { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+12% a level)' },
+  { key: 'club.fanzone', area: 'CLUB', name: 'Fan zone', desc: 'match-day fun: +1.5 fan happiness after every match a level', cost: [5, 9, 14, 20, 27], max: 5 },
+  { key: 'club.community', area: 'CLUB', name: 'Community', desc: 'the fans stick with you: defeats cost 15% less happiness a level', cost: [4, 7, 11, 15, 20], max: 5 },
+  { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+2% a level)' },
+  { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+2.5% a level)' },
+  { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+2% a level)' },
+  { key: 'mid', area: 'MIDFIELD', name: 'Midfield', desc: 'a better side: more of the chances yours, and easier ones' },
+  { key: 'def', area: 'DEFENCE', name: 'Defence', desc: 'a better side: they get fewer chances' },
+  { key: 'gk.jump', area: 'KEEPER', name: 'Jumping', desc: 'higher jumps and high dives (+2% a level)' },
+  { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+2.5% a level)' },
+  { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+6% a level)' },
   // (user: "if you want a similar one for keeper you could upgrade how fast he gets up"; side steps faster)
-  { key: 'gk.recover', area: 'KEEPER', name: 'Recovery', desc: 'up off the grass quicker after a dive (+10% a level)' },
-  { key: 'gk.agility', area: 'KEEPER', name: 'Agility', desc: 'quicker side steps and back steps in goal (+7% a level)' },
+  { key: 'gk.recover', area: 'KEEPER', name: 'Recovery', desc: 'up off the grass quicker after a dive (+5% a level)' },
+  { key: 'gk.agility', area: 'KEEPER', name: 'Agility', desc: 'quicker side steps and back steps in goal (+3.5% a level)' },
 ];
 export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0, recover: 0, agility: 0 }, club: { stadium: 0, fanzone: 0, community: 0 } });
 // (older saves: the newer upgrade slots, and the fans)
@@ -239,11 +314,12 @@ export function fixUpgrades(c) {
 export const STADIUM = { money: 0.25, home: 0.03 };   // per stadium level: × money for results / prize, + starting momentum at home
 export function upLevel(c, key) { const [a, b] = key.split('.'); return (b ? c.up?.[a]?.[b] : c.up?.[a]) ?? 0; }
 // £m for the next level: 2, 4, 6, 8, 10 (the club ones have their own prices)
-export const upgradeCost = (lvl, key) => UPGRADES.find((u) => u.key === key)?.cost?.[lvl] ?? 2 + 2 * lvl;
+export const upMaxOf = (key) => UPGRADES.find((u) => u.key === key)?.max ?? UP_MAX;
+export const upgradeCost = (lvl, key) => UPGRADES.find((u) => u.key === key)?.cost?.[lvl] ?? 3 + 2 * lvl;
 export function buyUpgrade(c, key) {
   const lvl = upLevel(c, key), cost = upgradeCost(lvl, key);
   fixUpgrades(c);
-  if (lvl >= UP_MAX || c.money < cost) return false;
+  if (lvl >= upMaxOf(key) || c.money < cost) return false;
   c.money -= cost;
   const [a, b] = key.split('.');
   if (b) c.up[a][b]++; else c.up[a]++;
@@ -255,7 +331,8 @@ export function teamStr(c) {
   const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch + (u.gk.recover ?? 0) + (u.gk.agility ?? 0);
   // (user: "went from losing every game to winning every game after buying some upgrades... the biggest factor
   // should always be the player's skill": was 0.008 / 0.025 a level)
-  return +Math.min(0.95, YOU_STR + 0.005 * player + 0.012 * (u.mid + u.def)).toFixed(3);
+  // (10 levels each: everything maxed = 0.92, a top side - half from the players, half from midfield + defence)
+  return +Math.min(0.95, YOU_STR + 0.47 * (0.5 * player / 80 + 0.5 * (u.mid + u.def) / 20)).toFixed(3);
 }
 // a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal,
 // all × the fans (fansMoney: 0.7 unhappy .. 1.3 delighted)
@@ -298,7 +375,7 @@ const strOf = (c, t) => (t.you ? teamStr(c) : t.str);
 export function rating(c, i) {
   const t = c.teams[i], row = c.table?.[i], str = strOf(c, t);
   if (!row?.p) return str;
-  const avg = c.teams.reduce((s, x) => s + strOf(c, x), 0) / c.teams.length;
+  const lg = c.teams.filter((x) => !x.euro), avg = lg.reduce((s, x) => s + strOf(c, x), 0) / lg.length;
   const expect = 1.37 + 3.2 * (str - avg), ppg = (row.w * 3 + row.d) / row.p;
   const form = Math.max(-1, Math.min(1, (ppg - expect) / FORM.scale)) * Math.min(1, row.p / FORM.full);
   return Math.max(0.05, Math.min(0.99, str + FORM.k * form));
@@ -309,7 +386,7 @@ export const starsOf = (r) => Math.max(0.5, Math.min(5, Math.round((0.5 + (r - 0
 // ---- the bookies (user: "frame the initial momentum... what the bookies' odds are of your team
 // winning"): a quick Poisson model of the match from the strengths + home, a 6% margin
 export function matchOdds(c, f = yourFixture(c)) {
-  const gap = rating(c, 0) - rating(c, f.opp), h = f.home ? 0.18 : -0.18;
+  const gap = rating(c, 0) - rating(c, f.opp), h = f.neutral ? 0 : f.home ? 0.18 : -0.18;
   const mu = Math.max(0.3, 1.35 + 2.2 * gap + h), mt = Math.max(0.3, 1.35 - 2.2 * gap - h);
   const pois = (m, k) => { let p = Math.exp(-m); for (let i = 1; i <= k; i++) p *= m / i; return p; };
   let win = 0, draw = 0, lose = 0;
@@ -348,12 +425,16 @@ export function newMatch(c) {
   const f = yourFixture(c), you = rating(c, 0);
   // (user: "a game we're highly unlikely to win, your momentum should start very low"): from the
   // bookies - their win chance minus their lose chance (home advantage is in it), + the stadium at home
-  const o = matchOdds(c, f), st = f.home ? STADIUM.home * (c.up?.club?.stadium ?? 0) + FANS.home * ((c.fans ?? FANS.start) - FANS.mid) / 50 : 0;   // (+ a happy home crowd)
+  const o = matchOdds(c, f), st = f.home && !f.neutral ? STADIUM.home * (c.up?.club?.stadium ?? 0) + FANS.home * ((c.fans ?? FANS.start) - FANS.mid) / 50 : 0;   // (+ a happy home crowd)
   const base = Math.max(-M.startMax, Math.min(M.startMax, M.start * (o.win - o.lose) + st));
   const r = rng(c.seed + c.season * 7 + c.round * 1009);
   const tempo = TEMPO[0] + (TEMPO[1] - TEMPO[0]) * r();
   const open = OPEN[0] + (OPEN[1] - OPEN[0]) * (tempo - TEMPO[0]) / (TEMPO[1] - TEMPO[0]);
-  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, tempo, open, you, upMid: c.up?.mid ?? 0, upDef: c.up?.def ?? 0,   /* (not .def: main.js keeps the in-goal state in cm.def) */
+  // (how much better you are: what decides how hard it is - being the better side helps only GAPK.ahead as much
+  // as being the worse side hurts: "the bottom teams should be a bit easier but could still definitely cause an
+  // upset, no game is easy")
+  const g0 = you - rating(c, f.opp), gap = g0 > 0 ? g0 * GAPK.ahead : g0;
+  const m = { ...f, us: 0, them: 0, minute: 0, half: 1, base, mom: base, r, tempo, open, you, gap, upMid: c.up?.mid ?? 0, upDef: c.up?.def ?? 0,   /* (not .def: main.js keeps the in-goal state in cm.def) */
     log: [], next: null, over: false, ht: false, ft: false };
   m.next = planChance(m, c, 2 + Math.floor(r() * 5));
   return m;
@@ -361,19 +442,30 @@ export function newMatch(c) {
 // how hard YOUR chances are, 0 easy .. 2 hard (the opposition keeper and defenders)
 // (a touch harder for everyone - the user liked the struggle: your chances' difficulty, their shots' xGOT)
 export const EDGE = { attack: 0.06, defend: 0.03 };
+export const GAPK = { attack: 0.7, defend: 0.25, chances: 0.25, ahead: 0.5 };   // per unit of the gap: your chances' level, their shots' xGOT, your share of the chances
 export function attackDiff(m, opp, k = 0) {
   // (midfield upgrades: easier chances)
   // (gentler since the user's "losing every game to winning every game": momentum 0.35 -> 0.2, midfield 0.05 -> 0.02
   // a level; and no cliffs - the level is picked at random around where x is, e.g. 1.3 = level 1 70%, level 2 30%)
-  const x = opp.str + EDGE.attack - m.mom * 0.2 - k - 0.02 * (m.upMid ?? 0);
+  // (user, after a season: "the quality range should still match the opposition... no game is easy"): from the gap
+  // between the sides (a top side v a top side = even), momentum only a nudge
+  const gap = m.gap ?? (m.you ?? 0.45) - opp.str;
+  const x = 0.5 + EDGE.attack - GAPK.attack * gap - M.diffMom * m.mom - k;
   const f = Math.max(0, Math.min(2, (x - 0.3) / 0.35 + 0.5)), lo = Math.floor(f);
   return Math.min(2, lo + ((m.r ? m.r() : Math.random()) < f - lo ? 1 : 0));
 }
 // THEIR chance: the xGOT band of the shot at you (user: "still finding it very hard to save shots...
 // you might be underestimating the difficulty": was 0.15 + 0.3 str, up to 0.72; defence upgrades lower it)
-export function defendBand(m, opp, k = 0) {
-  const mid = Math.max(0.06, Math.min(0.55, 0.08 + EDGE.defend + 0.25 * opp.str - 0.07 * m.mom + (m.open ?? 0) + k - 0.01 * (m.upDef ?? 0) + M.leadBand * Math.max(0, Math.min(3, (m.us ?? 0) - (m.them ?? 0)))));
-  return [Math.max(0.03, mid - 0.07), Math.min(0.8, mid + 0.07)];
+// (user: "the goalkeeper became boring because we limited their shots to such bad shots... bad teams with few
+// chances can still have good games and score worldies"): each shot's xGOT is drawn from a spread round a
+// middle set by the gap, and now and then (WORLDIE) it's a real test whoever they are; a narrow band round it
+export const WORLDIE = { p: 0.14, band: [0.5, 0.78] };
+export function defendBand(m, opp, k = 0, r = Math.random) {
+  if (r() < WORLDIE.p + k) { const v = WORLDIE.band[0] + (WORLDIE.band[1] - WORLDIE.band[0]) * r(); return [v - 0.05, Math.min(0.85, v + 0.05)]; }
+  const gap = m.gap ?? (m.you ?? 0.45) - opp.str;
+  const mid = Math.max(0.1, Math.min(0.5, 0.26 + EDGE.defend - GAPK.defend * gap - M.bandMom * m.mom + (m.open ?? 0) + k + M.leadBand * Math.max(0, Math.min(3, (m.us ?? 0) - (m.them ?? 0)))));
+  const v = Math.max(0.06, Math.min(0.75, mid + (r() + r() - 1) * 0.2));
+  return [Math.max(0.03, v - 0.05), Math.min(0.85, v + 0.05)];
 }
 // the next chance at `minute` (null minute = pick one): { minute, side 'us' | 'them', kind, ... }
 // - yours: 'ball' (one ball, played out till it's dead), 'scramble' (they keep coming back in
@@ -391,7 +483,8 @@ export function planChance(m, c, minute = null, forced = null) {
   }
   // (never all one way: even on top they get some, and you always get a few)
   // (+ midfield and defence upgrades: more of the chances yours)
-  const pUs = Math.max(0.3, Math.min(0.75, 0.5 + M.slope * m.mom + M.chase * (m.them - m.us) + 0.01 * (m.upMid ?? 0) + 0.008 * (m.upDef ?? 0)));
+  const gap = m.gap ?? (m.you ?? 0.45) - opp.str;
+  const pUs = Math.max(0.3, Math.min(0.7, 0.5 + GAPK.chances * gap + M.slope * m.mom + M.chase * (m.them - m.us)));
   const side = forced?.side ?? (r() < pUs ? 'us' : 'them');
   if (side === 'us') {
     // (user: "my striker's chances are all goalmouth scramble type... would be nice to have
@@ -403,7 +496,7 @@ export function planChance(m, c, minute = null, forced = null) {
   }
   const kind = forced?.kind ?? (r() < 0.45 ? 'cross' : 'shot');
   const k = kind === 'rebound' ? 0.15 : late ? 0.05 : 0;
-  return { minute, side, kind, late, band: defendBand(m, opp, k), shots: late && kind !== 'rebound' ? 2 : 1, cross: r() < 0.5 ? 'Header' : 'Volley' };
+  return { minute, side, kind, late, band: defendBand(m, opp, k, r), shots: late && kind !== 'rebound' ? 2 : 1, cross: r() < 0.5 ? 'Header' : 'Volley' };
 }
 // what happened -> the score, momentum, and the next chance (or half / full time)
 // o: { side: 'us', goals } | { side: 'them', result: 'GOAL' | 'CAUGHT!' | 'SAVED!' | 'Wide' | ..., xg, safe }

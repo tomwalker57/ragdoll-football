@@ -49,6 +49,8 @@ export const ACHIEVEMENTS = [
   { key: 'seasonDone', name: 'The long haul', desc: 'Career: finish a season' },
   { key: 'topFour', name: 'Top four', desc: 'Career: finish a season in the top four' },
   { key: 'champions', name: 'Champions!', desc: 'Career: win the league' },
+  { key: 'euroWin1', name: 'European nights', desc: 'Career: win a tie in the European cup' },
+  { key: 'euroWin', name: 'Champions of Europe', desc: 'Career: win the European cup' },
   // in goal
   { key: 'safeHands', name: 'Safe hands', desc: 'Career: catch a shot' },
   { key: 'worldieSave', name: 'What a save', desc: 'Career: keep out a shot with an xGOT of 0.5 or more' },
