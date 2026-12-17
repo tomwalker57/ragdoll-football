@@ -14,7 +14,7 @@ import { Keeper, KEEPER_LEVELS } from './keeper.js';
 import { Defender, defenderHooks } from './defender.js';
 import { DEFENDER_KIT, playerParts, PLAYER_KIT, MY_KEEPER_KIT } from './looks.js';
 import { KeeperSandbox, KINDS as KEEPER_KINDS, KEEPER_SPOT, CROSS as KEEPER_CROSS } from './keepersandbox.js';
-import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans } from './career.js';
+import { loadCareer, saveCareer, newCareer, newSeason, yourFixture, standings, finishRound, seasonOver, newMatch, applyOutcome, secondHalf, goalStyle, matchOdds, fracOdds, kitClash, UPGRADES, UP_MAX, upLevel, upgradeCost, buyUpgrade, matchMoney, seasonPrize, rating as clubRating, starsOf, CLUB_NAMES, KITS, M as MOMENTUM, STYLE, FANS, fanChange, fansMoney, celebFans, goalFans } from './career.js';
 import { buildScenery } from './scenery.js';
 import { Recorder, Player as ReplayPlayer, REPLAY_FPS, REPLAY_V, VIEW_NAMES, listReplays, saveReplay, loadReplay, deleteReplay, renameReplay, startVideo, videoType } from './replay.js';
 import { Stats, RECORDS, saveRecordReplay, listRecordReplays, loadRecordReplay } from './records.js';
@@ -183,10 +183,11 @@ function checkGoal(dt) {
       wonder = goalStyle(cm.goalQ) >= STYLE.wonder;
       cm.lastWonder = wonder;
       if (wonder) { cm.wonders = (cm.wonders ?? 0) + 1; if (!simulating) earn('wonderGoal'); }
+      cm.lastGoalFans = goalFans(cm.goalQ); cm.fanGoals = (cm.fanGoals ?? 0) + cm.lastGoalFans;   // (a great goal pleases the fans)
     }
     if (!simulating) {
       const xg = curShot && sinceTouch < 3 ? ` · ${xgText(curShot.xg)}` : '';   // (how hard a chance it was)
-      showToast(wonder ? 'WONDER GOAL!' : 'GOAL!', (gameMode === 'career' && cm ? `${career.teams[0].name} ${careerUs()} - ${cm.them} ${career.teams[cm.opp].name}${wonder ? ' · the momentum swings your way' : ''}` : gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) : gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`) + xg);
+      showToast(wonder ? 'WONDER GOAL!' : 'GOAL!', (gameMode === 'career' && cm ? `${career.teams[0].name} ${careerUs()} - ${cm.them} ${career.teams[cm.opp].name}${wonder ? ' · the momentum swings your way' : ''}${cm.lastGoalFans >= 0.5 ? ` · fans +${cm.lastGoalFans.toFixed(1)}` : ''}` : gameMode === 'scramble' ? (scramble.goals > scrambleBest() && scrambleBest() > 0 ? `NEW BEST - ${scramble.goals} in the scramble` : `${scramble.goals} in the scramble`) : gameMode === 'practice' ? (at ? `${practice.scored} / ${practice.played} balls in practice · ○ next` : `${goals} scored`) : `${goals} scored`) + xg);
       sound.cheer();
     }
     queueInstantReplay();
@@ -1270,6 +1271,7 @@ function matchStatsHtml() {
     + row('on target', u.onT, t.onT) + row('big chances (xG 0.3+)', u.big, '–')
     + row('xG / xGOT faced', `xG ${f1(u.xg)}`, `xGOT ${f1(t.xgot)}`)
     + row('keeper saves', t.saved + (u.claims ? ` <small>+${u.claims} claimed</small>` : ''), u.saved)
+    + (cm.fanGoals ? row('great goals', `fans +${cm.fanGoals.toFixed(1)}`, '–') : '')
     + (cm.fanCeleb ? row('celebrations', `fans +${cm.fanCeleb.toFixed(1)}`, '–') : '')
     + row('goals − expected', (u.shots ? (cm.us - u.xg >= 0 ? '+' : '') + f1(cm.us - u.xg) : '–'), (t.onT ? (cm.them - t.xgot >= 0 ? '+' : '') + f1(cm.them - t.xgot) : '–')) + '</table>';
 }

@@ -257,19 +257,23 @@ export function matchMoney(us, them, wonders = 0, stadium = 0, fans = FANS.start
 // after a match: result (win / draw / loss, defeats softened by Community), goals for / against,
 // the match's celebrations (main.js adds them to m.fanCeleb), + the Fan zone; then eased a little
 // back towards `mid` so it never sticks at either end
-export const FANS = { start: 50, win: 6, draw: 0, loss: -7, goal: 1, goalMax: 4, conceded: -1, concededFrom: 2, fanzone: 1.5, community: 0.15, ease: 0.06, mid: 50, money: [0.7, 1.3], home: 0.05 };
+export const FANS = { start: 50, win: 6, draw: 0, loss: -7, goal: 1, goalMax: 4, conceded: -1, concededFrom: 2, fanzone: 1.5, community: 0.15, ease: 0.06, mid: 50, money: [0.7, 1.3], home: 0.05, style: 14 };   // (style: fans per unit of goalStyle - goalFans)
 export const fansMoney = (f) => FANS.money[0] + (FANS.money[1] - FANS.money[0]) * Math.max(0, Math.min(100, f)) / 100;
 export function fanChange(c, m) {
   const u = c.up?.club ?? {};
   let d = m.us > m.them ? FANS.win : m.us === m.them ? FANS.draw : FANS.loss * (1 - FANS.community * (u.community ?? 0));
   d += Math.min(FANS.goalMax, m.us * FANS.goal) + FANS.conceded * Math.max(0, m.them - FANS.concededFrom);
-  d += m.fanCeleb ?? 0;
+  d += (m.fanCeleb ?? 0) + (m.fanGoals ?? 0);   // (celebrations, and how good the goals were: goalFans)
   d += FANS.fanzone * (u.fanzone ?? 0);
   const f0 = c.fans ?? FANS.start, f1 = f0 + d;
   return Math.max(0, Math.min(100, f1 + (FANS.mid - f1) * FANS.ease)) - f0;
 }
 // a celebration's fan happiness: score 0..100 × how much the goal mattered (an equaliser / a goal
 // that puts you ahead, late on, a wonder goal count more)
+// (user: "scoring great goals improves the fans which therefore improves money and the club, so you're
+// incentivised to score really good goals"): each goal's fan happiness by its style (goalStyle: a low-xG
+// chance, acrobatic, a header / volley, a screamer) - a tap-in ~+0.3, an overhead kick from a hard chance ~+5
+export function goalFans(q) { return Math.round(FANS.style * goalStyle(q) * 10) / 10; }
 export function celebFans(score, weight) { return Math.round(score / 100 * 5 * weight * 10) / 10; }
 // the end of the season: prize money by where you finished (top £20m .. bottom £1m, × the stadium)
 export const seasonPrize = (pos, n = LEAGUE_SIZE, stadium = 0) => Math.round(Math.max(1, Math.round(20 * (n - pos) / (n - 1))) * (1 + STADIUM.money * stadium));
