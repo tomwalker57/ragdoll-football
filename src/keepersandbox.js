@@ -8,7 +8,7 @@
 // one trigger with the ball right in that palm (half the window). A squeeze pulls the
 // arms in; letting go quickly throws them out (a punch: the ball comes off livelier).
 // It's only CAUGHT once he's landed and settled with the trigger(s) still held (let go
-// mid-dive = spilled). Then it's held to your chest until you let go of both, and rolled out.
+// mid-dive = spilled). Then it's held to your chest until the next go (once CAUGHT! letting go of the triggers no longer drops it).
 import { launchVelocity } from './deliveries.js';
 import { handPoints } from './keeperplayer.js';
 import { BALL_R, BALL_DRAG } from './ball.js';
@@ -516,8 +516,9 @@ export class KeeperSandbox {
           }
         }
       }
-      // caught: let go of both gloves = roll it out
-      if (this.holding && s.caught && s.held > 0.4 && g && g.L < 0.15 && g.R < 0.15) this.release(true);
+      // (user: "once it says caught he shouldn't let go anymore even if you let go of R2 and L2... save
+      // you having to hold onto it until the very end of the chance"): once CAUGHT! it's his - letting go
+      // of the triggers no longer rolls it out; it stays in his hands until the next go
     }
 
     s.prevV = { x: bv.x, y: bv.y, z: bv.z };
@@ -539,8 +540,8 @@ export class KeeperSandbox {
       const danger = b.z > G.z && d > 0 && ((Math.abs(px) < G.halfW + 5.5 && d < 5.5) || (Math.abs(px) < G.halfW + 2 && d < 12));
       s.safe = !danger; if (s.safe) this.tally.safe++;
       this.toast?.(s.safe ? 'Away from danger' : 'Parried into danger', s.safe ? 'out of the danger area' : 'it\'s still in front of goal - push it wide or over');
-    } else if (!this.holding && (s.resultT += dt) > RESULT_WAIT && !this.level) this.setup(this.n + 1);   // (levels: main.js moves on)
-    else if (this.holding) s.resultT = 0;
+    } else if ((!this.holding || s.caught) && (s.resultT += dt) > RESULT_WAIT && !this.level) this.setup(this.n + 1);   // (levels: main.js moves on)
+    else if (this.holding && !s.caught) s.resultT = 0;
   }
 
   // where a shot from p0 at v0 is going: placement, xGOT, the tally
