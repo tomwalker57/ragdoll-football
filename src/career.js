@@ -80,7 +80,7 @@ export function loadCareer() {
     c.v = 2;
   }
   if (c && c.v === 2) { c.v = 3; c.money ??= START_MONEY; c.up ??= newUpgrades(); }
-  if (c) { c.money ??= START_MONEY; c.up ??= newUpgrades(); }
+  if (c) { c.money ??= START_MONEY; c.up ??= newUpgrades(); c.up.club ??= { stadium: 0 }; }
   return c;
 }
 export function saveCareer(c) { try { if (c) localStorage.setItem(KEY, JSON.stringify(c)); else localStorage.removeItem(KEY); } catch { /* private mode */ } }
@@ -178,8 +178,8 @@ export const seasonOver = (c) => c.round >= c.fixtures.length;
 // cycle... flatten it a little": was decay 0.85, goal / conceded 0.28, slope 0.3, and a side
 // that's ahead now eases off - `chase`)
 export const M = {
-  start: 0.9,         // × (your rating − theirs): a weak side = you start on top (was 0.6 × (0.5 − theirs))
-  home: 0.08,
+  start: 1.6,         // × (P(win) − P(lose)) from the odds: 6/1 away at the best = −0.9 (was 0.9 × the rating gap)
+  home: 0.08,         // (now in the odds)
   decay: 0.72,        // each chance, the push left over
   goal: 0.2, conceded: 0.18, miss: 0.05,
   save: 0.05, saveXg: 0.2, catch: 0.1, catchXg: 0.25,
@@ -193,6 +193,9 @@ export const YOU_STR = 0.45;     // your club's rating before any upgrades (lowe
 export const UP_MAX = 5;         // levels per upgrade
 // key: where it lives in c.up; area: the group shown; what it does (main.js applies the player ones)
 export const UPGRADES = [
+  // (user: "club upgrades... a stadium upgrade, you earn more money for wins and draws and league
+  // finish position each time you buy it, so it's an investment... the stadium visibly got nicer")
+  { key: 'club.stadium', area: 'CLUB', name: 'Stadium', desc: 'a bigger, better ground: +25% money for results and the season prize each level, a bit more home advantage', cost: [10, 18, 28, 40, 55] },
   { key: 'att.jump', area: 'STRIKER', name: 'Jumping', desc: 'higher leaps for headers and overheads (+4% a level)' },
   { key: 'att.kick', area: 'STRIKER', name: 'Shooting', desc: 'kick power (+5% a level)' },
   { key: 'att.pace', area: 'STRIKER', name: 'Pace', desc: 'jog / sprint speed and acceleration (+4% a level)' },
@@ -202,11 +205,14 @@ export const UPGRADES = [
   { key: 'gk.dive', area: 'KEEPER', name: 'Diving', desc: 'further dives (+5% a level)' },
   { key: 'gk.catch', area: 'KEEPER', name: 'Handling', desc: 'a wider catching window (+12% a level)' },
 ];
-export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0 } });
+export const newUpgrades = () => ({ att: { jump: 0, kick: 0, pace: 0 }, mid: 0, def: 0, gk: { jump: 0, dive: 0, catch: 0 }, club: { stadium: 0 } });
+export const STADIUM = { money: 0.25, home: 0.03 };   // per stadium level: × money for results / prize, + starting momentum at home
 export function upLevel(c, key) { const [a, b] = key.split('.'); return (b ? c.up?.[a]?.[b] : c.up?.[a]) ?? 0; }
-export const upgradeCost = (lvl) => 2 + 2 * lvl;   // £m for the next level: 2, 4, 6, 8, 10
+// £m for the next level: 2, 4, 6, 8, 10 (the club ones have their own prices)
+export const upgradeCost = (lvl, key) => UPGRADES.find((u) => u.key === key)?.cost?.[lvl] ?? 2 + 2 * lvl;
 export function buyUpgrade(c, key) {
-  const lvl = upLevel(c, key), cost = upgradeCost(lvl);
+  const lvl = upLevel(c, key), cost = upgradeCost(lvl, key);
+  c.up.club ??= { stadium: 0 };
   if (lvl >= UP_MAX || c.money < cost) return false;
   c.money -= cost;
   const [a, b] = key.split('.');
@@ -219,17 +225,35 @@ export function teamStr(c) {
   const u = c.up ?? newUpgrades(), player = u.att.jump + u.att.kick + u.att.pace + u.gk.jump + u.gk.dive + u.gk.catch;
   return +Math.min(0.95, YOU_STR + 0.008 * player + 0.025 * (u.mid + u.def)).toFixed(3);
 }
-// a match's earnings: win 5 / draw 2 / loss 1, + 1 a goal, + 1 a clean sheet, + 2 a wonder goal
-export function matchMoney(us, them, wonders = 0) {
-  return (us > them ? 5 : us === them ? 2 : 1) + us + (them === 0 ? 1 : 0) + 2 * wonders;
+// a match's earnings: win 5 / draw 2 / loss 1 (× the stadium), + 1 a goal, + 1 a clean sheet, + 2 a wonder goal
+export function matchMoney(us, them, wonders = 0, stadium = 0) {
+  return Math.round((us > them ? 5 : us === them ? 2 : 1) * (1 + STADIUM.money * stadium)) + us + (them === 0 ? 1 : 0) + 2 * wonders;
 }
-// the end of the season: prize money by where you finished (top £20m .. bottom £1m)
-export const seasonPrize = (pos, n = LEAGUE_SIZE) => Math.max(1, Math.round(20 * (n - pos) / (n - 1)));
+// the end of the season: prize money by where you finished (top £20m .. bottom £1m, × the stadium)
+export const seasonPrize = (pos, n = LEAGUE_SIZE, stadium = 0) => Math.round(Math.max(1, Math.round(20 * (n - pos) / (n - 1))) * (1 + STADIUM.money * stadium));
+
+// ---- ratings (user: "not everyone understands odds, every team should also have a star rating
+// out of 5 (including half stars) which can vary depending on how the season pans out... yours
+// starts quite low and varies with your upgrades and your results"): how good a side is right
+// now = its strength (yours: teamStr, the upgrades) nudged by its points a game against what a
+// side that good should get (counts fully after FORM.full games)
+export const FORM = { k: 0.12, full: 8, scale: 1.2 };
+const strOf = (c, t) => (t.you ? teamStr(c) : t.str);
+export function rating(c, i) {
+  const t = c.teams[i], row = c.table?.[i], str = strOf(c, t);
+  if (!row?.p) return str;
+  const avg = c.teams.reduce((s, x) => s + strOf(c, x), 0) / c.teams.length;
+  const expect = 1.37 + 3.2 * (str - avg), ppg = (row.w * 3 + row.d) / row.p;
+  const form = Math.max(-1, Math.min(1, (ppg - expect) / FORM.scale)) * Math.min(1, row.p / FORM.full);
+  return Math.max(0.05, Math.min(0.99, str + FORM.k * form));
+}
+// out of 5 in halves: 0.3 -> ½ .. 0.95 -> 5 (you start on 1½, the giants on 5)
+export const starsOf = (r) => Math.max(0.5, Math.min(5, Math.round((0.5 + (r - 0.3) / 0.65 * 4.5) * 2) / 2));
 
 // ---- the bookies (user: "frame the initial momentum... what the bookies' odds are of your team
 // winning"): a quick Poisson model of the match from the strengths + home, a 6% margin
 export function matchOdds(c, f = yourFixture(c)) {
-  const opp = c.teams[f.opp], gap = (c.teams[0].str ?? 0.5) - opp.str, h = f.home ? 0.18 : -0.18;
+  const gap = rating(c, 0) - rating(c, f.opp), h = f.home ? 0.18 : -0.18;
   const mu = Math.max(0.3, 1.35 + 2.2 * gap + h), mt = Math.max(0.3, 1.35 - 2.2 * gap - h);
   const pois = (m, k) => { let p = Math.exp(-m); for (let i = 1; i <= k; i++) p *= m / i; return p; };
   let win = 0, draw = 0, lose = 0;
@@ -265,8 +289,11 @@ export function goalStyle(q) {
   return Math.min(STYLE.max, s);
 }
 export function newMatch(c) {
-  const f = yourFixture(c), opp = c.teams[f.opp], you = c.teams[0].str ?? YOU_STR;
-  const base = Math.max(-0.7, Math.min(0.7, M.start * (you - opp.str) + (f.home ? M.home : -M.home)));
+  const f = yourFixture(c), you = rating(c, 0);
+  // (user: "a game we're highly unlikely to win, your momentum should start very low"): from the
+  // bookies - their win chance minus their lose chance (home advantage is in it), + the stadium at home
+  const o = matchOdds(c, f), st = f.home ? STADIUM.home * (c.up?.club?.stadium ?? 0) : 0;
+  const base = Math.max(-0.9, Math.min(0.9, M.start * (o.win - o.lose) + st));
   const r = rng(c.seed + c.season * 7 + c.round * 1009);
   const tempo = TEMPO[0] + (TEMPO[1] - TEMPO[0]) * r();
   const open = OPEN[0] + (OPEN[1] - OPEN[0]) * (tempo - TEMPO[0]) / (TEMPO[1] - TEMPO[0]);
